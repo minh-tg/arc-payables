@@ -208,3 +208,27 @@ def test_metrics_keep_the_fee_and_failure_of_a_replaced_attempt(runtime):
     assert after["payment_confirmations"] == {"FAILED": 1, "CONFIRMED": 1}
     settled_fee = runtime["store"].get_payment(invoice_id)["fee_units"]
     assert after["payment_fee_usdc_total"] == (7_000 + settled_fee) / 10**6
+
+
+def test_a_retry_the_provider_cannot_resolve_leaves_the_failure_in_place(runtime):
+    """An expired permit the provider still calls pending must not re-enter the pending set.
+
+    Rewriting the row as uncertain would make it unresolved again and block every other payment.
+    The row stays FAILED and the retry is refused until the provider can answer.
+    """
+    from arc_payables.domain import PaymentStatus, PaymentSubmission
+
+    invoice_id = _fail_first_attempt(runtime)
+    _expire_permit(runtime, invoice_id)
+    failed = runtime["store"].get_payment(invoice_id)
+    runtime["payment"]._payments_by_id[failed["payment_id"]] = PaymentSubmission(PaymentStatus.PENDING, provider_transaction_id="op-1")
+    runtime["workflow"].evaluate(invoice_id)
+
+    response = runtime["client"].post(f"/invoices/{invoice_id}/payment")
+
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "failed_attempt_unresolved"
+    payment = runtime["store"].get_payment(invoice_id)
+    assert payment["state"] == WorkflowState.FAILED.value
+    assert payment["confirmation_status"] == "FAILED"
+    assert runtime["store"].payment_authorization_revision() == 1

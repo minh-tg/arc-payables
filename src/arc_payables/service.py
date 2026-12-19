@@ -596,10 +596,14 @@ class APWorkflow:
             return self._confirm_and_writeback(invoice, failed, inspected)
         if inspected.status in {PaymentStatus.FAILED, PaymentStatus.NOT_FOUND}:
             return None
-        self.store.update_payment(invoice.id, self._submission_updates(inspected, failed) | {"confirmation_status": "UNCERTAIN"},
-                                  WorkflowState.NEEDS_RECONCILIATION.value, "FAILED_ATTEMPT_NOT_RESOLVED",
-                                  {"provider_status": inspected.status.value})
-        return self.get_invoice(invoice.id)
+        # The provider cannot say the old permit is dead. Rewriting the row as uncertain would put it
+        # back among the unresolved authorizations and stop every other payment, so the failure stays
+        # as recorded and only this retry is refused.
+        raise WorkflowError(
+            409,
+            "failed_attempt_unresolved",
+            f"The provider reports the failed attempt as {inspected.status.value}; no new attempt was authorized. Try again later.",
+        )
 
     def _resume_payment(self, invoice: InvoiceRecord, payment: dict) -> dict[str, Any]:
         state = payment.get("state")
