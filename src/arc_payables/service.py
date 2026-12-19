@@ -612,8 +612,19 @@ class APWorkflow:
             return self.get_invoice(invoice.id)
         # NOT_FOUND is safe to retry only because inspect_payment checked provider and/or
         # on-chain payment-ID state. The adapter also checks the guard before broadcasting.
-        if int(payment["permit"]["expiry"]) <= int(time.time()):
-            self.store.update_payment(invoice.id, {"confirmation_status": "EXPIRED_NO_RETRY"}, WorkflowState.NEEDS_RECONCILIATION.value, "EXPIRED_PERMIT_REQUIRES_REVIEW", {})
+        expiry = int(payment["permit"]["expiry"])
+        now = int(time.time())
+        if expiry + self.settings.permit_expiry_margin_seconds <= now:
+            # The guard rejects a permit once block time reaches its expiry, and the provider just
+            # reported it unused, so it can never settle. Closing it as failed releases the queue,
+            # which waits on unresolved authorizations, and lets a person authorize a new attempt.
+            self.store.update_payment(invoice.id, {"confirmation_status": "FAILED", "failure_code": "PERMIT_EXPIRED_UNUSED"},
+                                      WorkflowState.FAILED.value, "EXPIRED_PERMIT_CLOSED", {"expiry": expiry})
+            return self.get_invoice(invoice.id)
+        if expiry <= now:
+            # Expired, but clocks drift: it may still be settling. Ask again after the margin.
+            self.store.update_payment(invoice.id, {"confirmation_status": "UNCERTAIN", "failure_code": "PERMIT_EXPIRY_MARGIN"},
+                                      WorkflowState.NEEDS_RECONCILIATION.value, "EXPIRED_PERMIT_AWAITING_MARGIN", {"expiry": expiry})
             return self.get_invoice(invoice.id)
         return self._send_existing_permit(invoice, payment)
 

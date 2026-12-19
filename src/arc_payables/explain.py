@@ -236,7 +236,7 @@ CONFIRMATIONS: dict[str, dict[str, Any]] = {
     ),
     "EXPIRED_NO_RETRY": _row(
         "The permit expired before settlement. Expired approvals do not come back.",
-        "A person decides whether this is paid again.",
+        "The worker closes it as failed once the expiry margin passes; then a new attempt can be authorized.",
     ),
     "SUBMITTING": _row("Being handed to the provider right now."),
     "NOT_SUBMITTED": _row("Authorized, but not yet handed to the provider."),

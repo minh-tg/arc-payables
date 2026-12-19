@@ -34,7 +34,7 @@ from .service import APWorkflow, WorkflowError
 MAX_ERROR_CHARS = 200
 """Errors go into a database column and a metric label, so they are truncated rather than trusted."""
 
-RESUMABLE_CONFIRMATIONS = {"UNCERTAIN", "PENDING", "UNAVAILABLE", "HASH_MISSING"}
+RESUMABLE_CONFIRMATIONS = {"UNCERTAIN", "PENDING", "UNAVAILABLE", "HASH_MISSING", "EXPIRED_NO_RETRY"}
 """Settled states that are not final. `submit_payment` resumes these without re-authorizing.
 
 `UNAVAILABLE` means the provider could not be asked, and `HASH_MISSING` that it answered without a
@@ -42,6 +42,9 @@ hash. Both are conditions that pass, and asking the provider again is the only t
 either, so leaving them out of this set left them for a human to retry by hand. Neither can resend a
 payment: an unreachable provider raises before the resend branch, and a confirmed result with no
 hash stops there too.
+
+`EXPIRED_NO_RETRY` is a record parked by an earlier release. Resuming it closes it as failed once
+its permit is past the expiry margin and still unused, which is what that release could not do.
 """
 
 UNFINISHED_SUBMISSIONS = {"NOT_SUBMITTED", "SUBMITTING", "APPROVE_RESET_SUBMITTED", "APPROVE_SUBMITTED", "GUARD_SUBMITTED"}
