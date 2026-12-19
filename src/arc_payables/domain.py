@@ -218,6 +218,7 @@ class SettledPayment:
     supplier_id: str
     amount_units: int
     settled_on: date
+    recipient: str | None = None
 
 
 @dataclass(frozen=True)

@@ -118,6 +118,10 @@ CHECKS: dict[str, dict[str, Any]] = {
         "The supplier record was edited recently. A changed payout address is how redirected payments often start, but this check cannot tell which field changed.",
         "Confirm the change with the supplier by a channel you already trust, then acknowledge.",
     ),
+    "supplier_wallet_changed": _row(
+        "The supplier's payout wallet is not the one they were last paid at. Changed payment details are the most common way supplier payments are redirected.",
+        "Confirm the new wallet with the supplier through a channel you already trust, then acknowledge.",
+    ),
     "amount_outlier": _row(
         "The amount is far above what this supplier has been paid before.",
         "Check the invoice against its purchase order, then acknowledge if it is right.",

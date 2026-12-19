@@ -54,6 +54,7 @@ OVERRIDABLE_CHECKS = {
     "receipt_match",
     "invoice_line_total",
     "supplier_record_changed",
+    "supplier_wallet_changed",
     "amount_outlier",
 
 }
@@ -353,7 +354,8 @@ def load_invoice_history(store, invoice: InvoiceRecord, converter: CurrencyConve
             amount_units = converter.settlement_amount_usdc(other.amount_units, other.currency)
         if settled_on is None or amount_units is None or amount_units <= 0:
             continue
-        settled.append(SettledPayment(other.id, other.supplier_id, amount_units, settled_on))
+        recipient = (payment.get("permit") or {}).get("recipient")
+        settled.append(SettledPayment(other.id, other.supplier_id, amount_units, settled_on, recipient))
     return InvoiceHistory(tuple(others), tuple(settled), tuple(other_states))
 
 
@@ -566,6 +568,41 @@ def _supplier_record_changed_check(
     )
 
 
+def _last_paid_wallets(history: InvoiceHistory, supplier_id: str) -> set[str]:
+    """Recipients of this supplier's most recent settled payments (all of that day), lower-cased."""
+    paid = [payment for payment in history.settled_payments if payment.supplier_id == supplier_id and payment.recipient]
+    if not paid:
+        return set()
+    latest = max(payment.settled_on for payment in paid)
+    return {payment.recipient.lower() for payment in paid if payment.settled_on == latest}
+
+
+def _supplier_wallet_changed_check(supplier, history: InvoiceHistory, approval, wallet_ref: str) -> PolicyCheck | None:
+    """The trusted wallet differs from where this supplier was last paid.
+
+    The accounting system's verified flag survives an edit of the address beside it, so a changed
+    payout address would otherwise be paid without anyone looking. A supplier never paid here has no
+    previous wallet to compare with; the verified flag covers that first payment.
+    """
+    previous = _last_paid_wallets(history, supplier.id)
+    if not previous:
+        return None
+    current = (supplier.approved_wallet or "").lower()
+    if current in previous:
+        return PolicyCheck(
+            "supplier_wallet_changed", True,
+            "The trusted wallet is the one this supplier was last paid at.", (wallet_ref,),
+        )
+    acknowledged = _human_ack(approval, "supplier_wallet_changed")
+    detail = (
+        "A reviewer confirmed the supplier's new wallet."
+        if acknowledged
+        else "The trusted wallet differs from the one this supplier was last paid at. Confirm the change "
+        "with the supplier through a channel you already trust."
+    )
+    return PolicyCheck("supplier_wallet_changed", acknowledged, detail, (wallet_ref,), True, True)
+
+
 class DeterministicPolicy:
     def __init__(self, settings: Settings, converter: CurrencyConverter):
         self.settings = settings
@@ -662,6 +699,13 @@ class DeterministicPolicy:
                 missing.append("Verified approved supplier wallet address.")
             elif not supplier.wallet_verified and not _human_ack(current_approval, "wallet_unverified"):
                 missing.append("Human confirmation that the existing supplier-record wallet is the approved payee.")
+            if history is not None:
+                wallet_changed = _supplier_wallet_changed_check(supplier, history, current_approval, wallet_ref)
+                if wallet_changed is not None:
+                    checks.append(wallet_changed)
+                    if not wallet_changed.passed:
+                        conflicts.append("The trusted wallet differs from where this supplier was last paid.")
+                        missing.append("Human confirmation of the supplier's changed wallet.")
             record_changed = _supplier_record_changed_check(supplier, self.settings, current_approval, today, wallet_ref)
             if record_changed is not None:
                 checks.append(record_changed)
