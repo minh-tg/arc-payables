@@ -44,6 +44,14 @@ payment: an unreachable provider raises before the resend branch, and a confirme
 hash stops there too.
 """
 
+UNFINISHED_SUBMISSIONS = {"NOT_SUBMITTED", "SUBMITTING", "APPROVE_RESET_SUBMITTED", "APPROVE_SUBMITTED", "GUARD_SUBMITTED"}
+"""Statuses written while a submission is in progress. A process that dies there leaves them behind.
+
+They are resumed only once the record has been still for `payment_resume_after_seconds`, because a
+live request may be waiting on the provider. Resuming inspects first, and a resend reuses the same
+permit and provider idempotency keys, so the guard's replay check refuses a second settlement.
+"""
+
 @dataclass
 class StepReport:
     """What one step of a pass did."""
@@ -160,6 +168,9 @@ def run_pass(
                 continue
             if not needs_action(payment, state):
                 step.skipped += 1
+                continue
+            if step_name == "reconcile" and not _resume_due(workflow, invoice.id, payment):
+                step.detail["in_flight"] = step.detail.get("in_flight", 0) + 1
                 continue
             step.examined += 1
             if remaining <= 0:
@@ -359,7 +370,16 @@ def _needs_reconcile(payment: dict, state: str) -> bool:
 
     if state in {WorkflowState.ERP_RECORDED.value}:
         return False
-    return str(payment.get("confirmation_status") or "") in RESUMABLE_CONFIRMATIONS
+    status = str(payment.get("confirmation_status") or "")
+    return status in RESUMABLE_CONFIRMATIONS or status in UNFINISHED_SUBMISSIONS
+
+
+def _resume_due(workflow: APWorkflow, invoice_id: str, payment: dict) -> bool:
+    """An unfinished submission waits out its lease; every other resumable status is due now."""
+    if str(payment.get("confirmation_status") or "") not in UNFINISHED_SUBMISSIONS:
+        return True
+    age = workflow.store.payment_age_seconds(invoice_id)
+    return age is not None and age >= workflow.settings.payment_resume_after_seconds
 
 
 #: A writeback disabled from configuration cannot be retried into working: every attempt writes an

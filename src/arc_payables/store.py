@@ -567,6 +567,17 @@ class SQLiteEvidenceStore:
             row = connection.execute("SELECT record_json FROM payments WHERE invoice_id=?", (invoice_id,)).fetchone()
         return json.loads(row["record_json"]) if row else None
 
+    def payment_age_seconds(self, invoice_id: str) -> float | None:
+        """Seconds since this invoice's payment record last changed, or None without one."""
+        with self._connect() as connection:
+            row = connection.execute("SELECT updated_at FROM payments WHERE invoice_id=?", (invoice_id,)).fetchone()
+        if not row:
+            return None
+        updated = datetime.fromisoformat(row["updated_at"])
+        if updated.tzinfo is None:
+            updated = updated.replace(tzinfo=timezone.utc)
+        return (utcnow() - updated).total_seconds()
+
     def find_payment_by_operation(self, provider_transaction_id: str) -> tuple[str, dict] | None:
         """The invoice and payment the provider names as this operation, if one exists.
 

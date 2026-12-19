@@ -110,6 +110,10 @@ class Settings(BaseSettings):
     # to date. Payment stays governed by `worker_autopay`.
     worker_intake: bool = True
     worker_max_actions_per_pass: int = 25
+    # A payment authorized but never confirmed as handed over (a crash between the two) is resumed
+    # only once its record has not moved for this long. It must exceed the longest provider wait,
+    # or a pass would race a submission another process is still waiting on.
+    payment_resume_after_seconds: int = Field(default=300, ge=60)
 
     # Retrying a broken ledger write forever is noise; not retrying it is a silent leak. Back off
     # instead, per payment, and keep the reason on the record.
