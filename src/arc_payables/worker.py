@@ -417,7 +417,7 @@ def _needs_writeback(payment: dict, state: str) -> bool:
 
 def _reconcile_payment(workflow: APWorkflow, invoice) -> None:
     """Ask again what happened to a settlement we could not confirm. Idempotent by design."""
-    workflow.submit_payment(invoice.id)
+    workflow.reconcile_payment(invoice.id)
 
 
 def _retry_writeback(workflow: APWorkflow, invoice) -> None:

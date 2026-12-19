@@ -550,6 +550,21 @@ class APWorkflow:
         self.store.update_payment(invoice_id, {"confirmation_status": "SUBMITTING"}, WorkflowState.SUBMITTED.value, "PAYMENT_SUBMITTED", {"payment_id": payment_id})
         return self._send_existing_permit(invoice, payment)
 
+    def reconcile_payment(self, invoice_id: str) -> dict[str, Any]:
+        """Find out what became of the invoice's existing payment. Never authorizes a new one.
+
+        Resuming may resend the existing permit when the provider and the guard show it unused and
+        unexpired, exactly as before; it never signs a new permit. A failed payment is returned as it
+        is: a new attempt is a decision for POST /payment, not a side effect of checking status.
+        """
+        invoice = self._invoice_or_404(invoice_id)
+        payment = self.store.get_payment(invoice_id)
+        if payment is None:
+            raise WorkflowError(409, "no_payment_to_reconcile", "This invoice has no payment to reconcile; nothing was authorized.")
+        if payment.get("state") == WorkflowState.FAILED.value:
+            return self.get_invoice(invoice_id)
+        return self._resume_payment(invoice, payment)
+
     def _raced_payment(self, invoice: InvoiceRecord, replaces: str | None = None) -> dict[str, Any] | None:
         """Resume a payment another request created while this one was evaluating."""
         raced = self.store.get_payment(invoice.id)

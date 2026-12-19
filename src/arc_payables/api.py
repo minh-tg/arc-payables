@@ -612,9 +612,9 @@ def create_app(
                                        authorization_session_hash=request.state.session_hash if oidc else None)
 
     @app.post("/invoices/{invoice_id}/payment/reconcile", tags=["payments"], dependencies=[Depends(require_api_key)])
-    def reconcile_payment(request: Request, invoice_id: str) -> dict[str, Any]:
-        return workflow.submit_payment(invoice_id, authorization_identity=request.state.identity.record() if oidc else None,
-                                       authorization_session_hash=request.state.session_hash if oidc else None)
+    def reconcile_payment(invoice_id: str) -> dict[str, Any]:
+        """Ask the provider and the chain what became of the existing payment. Never issues a new permit."""
+        return workflow.reconcile_payment(invoice_id)
 
     @app.post("/invoices/{invoice_id}/payment/erp-writeback", tags=["accounting"], dependencies=[Depends(require_api_key)])
     def retry_erp_writeback(invoice_id: str) -> dict[str, Any]:

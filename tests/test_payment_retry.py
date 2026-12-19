@@ -143,3 +143,26 @@ def test_a_failed_row_left_with_a_stale_status_by_an_earlier_release_does_not_bl
 
     runtime["workflow"].evaluate(invoice_id)
     assert runtime["workflow"].submit_payment(invoice_id)["payment"]["confirmation_status"] == "CONFIRMED"
+
+
+def test_reconcile_never_authorizes_a_new_attempt(runtime):
+    """Reconcile asks what became of an existing payment. Only POST /payment issues a new permit."""
+    invoice_id = _fail_first_attempt(runtime)
+    failed_id = runtime["store"].get_payment(invoice_id)["payment_id"]
+    _expire_permit(runtime, invoice_id)
+    runtime["workflow"].evaluate(invoice_id)
+    calls = runtime["payment"].submission_calls
+
+    response = runtime["client"].post(f"/invoices/{invoice_id}/payment/reconcile")
+
+    assert response.status_code == 200
+    assert response.json()["payment"]["payment_id"] == failed_id
+    assert runtime["payment"].submission_calls == calls
+    assert runtime["store"].payment_attempts(invoice_id) == []
+
+
+def test_reconcile_without_a_payment_is_refused(runtime):
+    response = runtime["client"].post(f"/invoices/{runtime['legitimate_id']}/payment/reconcile")
+
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "no_payment_to_reconcile"
