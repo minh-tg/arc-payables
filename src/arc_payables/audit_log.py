@@ -131,23 +131,23 @@ def list_payments(
     """Every payment the agent has authorized, newest first, with what became of it."""
     simulated = workflow.settings.payment_provider == "mock"
     rows: list[dict[str, Any]] = []
+    def wanted(row: dict[str, Any]) -> bool:
+        if confirmation and str(row["confirmation_status"]).upper() != confirmation.upper():
+            return False
+        return not (ledger and str(row["erp_status"] or "").upper() != ledger.upper())
+
     for invoice, state in workflow.store.list_invoices():
         payment = workflow.store.get_payment(invoice.id)
         if payment is None:
             continue
-        row = _row(invoice, state, payment, simulated=simulated)
-        if confirmation and str(row["confirmation_status"]).upper() != confirmation.upper():
-            continue
-        if ledger and str(row["erp_status"] or "").upper() != ledger.upper():
-            continue
-        rows.append(row)
-        for attempt in workflow.store.payment_attempts(invoice.id):
-            earlier = _row(invoice, attempt.get("state") or "FAILED", attempt, simulated=simulated)
-            if confirmation and str(earlier["confirmation_status"]).upper() != confirmation.upper():
-                continue
-            if ledger and str(earlier["erp_status"] or "").upper() != ledger.upper():
-                continue
-            rows.append(earlier)
+        # The live attempt and the ones it replaced are filtered separately, so a failure a later
+        # attempt superseded still appears when the log is filtered for failures.
+        candidates = [_row(invoice, state, payment, simulated=simulated)]
+        candidates += [
+            _row(invoice, attempt.get("state") or "FAILED", attempt, simulated=simulated)
+            for attempt in workflow.store.payment_attempts(invoice.id)
+        ]
+        rows.extend(row for row in candidates if wanted(row))
 
     rows.sort(key=lambda row: (row["settled_at"] or "", row["invoice_number"]), reverse=True)
     # Totals are summed in whole units and converted once. Summing the rendered strings is how a

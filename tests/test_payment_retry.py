@@ -166,3 +166,23 @@ def test_reconcile_without_a_payment_is_refused(runtime):
 
     assert response.status_code == 409
     assert response.json()["error"]["code"] == "no_payment_to_reconcile"
+
+
+def _paid_on_second_attempt(runtime) -> str:
+    invoice_id = _fail_first_attempt(runtime)
+    _expire_permit(runtime, invoice_id)
+    runtime["workflow"].evaluate(invoice_id)
+    runtime["workflow"].submit_payment(invoice_id)
+    return invoice_id
+
+
+def test_filtering_the_log_by_failure_still_shows_a_failure_a_later_attempt_replaced(runtime):
+    _paid_on_second_attempt(runtime)
+
+    failed = runtime["client"].get("/payments", params={"confirmation": "FAILED"}).json()
+    confirmed = runtime["client"].get("/payments", params={"confirmation": "CONFIRMED"}).json()
+
+    assert [row["outcome"]["code"] for row in failed["payments"]] == ["failed"]
+    assert [row["outcome"]["code"] for row in confirmed["payments"]] == ["settled_and_recorded"]
+    export = runtime["client"].get("/payments/export", params={"confirmation": "FAILED"}).text
+    assert len(export.strip().splitlines()) == 2  # header plus the archived failure
