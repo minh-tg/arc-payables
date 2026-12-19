@@ -543,9 +543,12 @@ class SQLiteEvidenceStore:
                     revision = self._authorization_count(connection)
                     if revision != expected_revision:
                         raise ValueError("Treasury authorizations changed during prepayment checks")
+                    # A FAILED row is resolved whatever its status field says; releases before the
+                    # status was kept in step with the state could leave UNCERTAIN on one.
                     pending = connection.execute(
-                        "SELECT 1 FROM payments WHERE COALESCE(json_extract(record_json,'$.confirmation_status'),'') "
-                        "NOT IN ('CONFIRMED','FAILED') LIMIT 1"
+                        "SELECT 1 FROM payments WHERE state != ? AND COALESCE(json_extract(record_json,'$.confirmation_status'),'') "
+                        "NOT IN ('CONFIRMED','FAILED') LIMIT 1",
+                        (WorkflowState.FAILED.value,),
                     ).fetchone()
                     if pending:
                         raise ValueError("Reconcile pending treasury authorizations before new spending")

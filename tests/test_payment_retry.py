@@ -91,3 +91,55 @@ def test_autopay_never_retries_a_failed_payment_by_itself(runtime):
 
     assert runtime["payment"].submission_calls == calls
     assert runtime["store"].get_payment(invoice_id)["state"] == WorkflowState.FAILED.value
+
+
+def _uncertain_then_reported_failed(runtime) -> str:
+    """A submission whose outcome was unknown, which the provider later reports as failed."""
+    from arc_payables.domain import PaymentStatus, PaymentSubmission
+
+    invoice_id = runtime["legitimate_id"]
+    runtime["workflow"].evaluate(invoice_id)
+    provider = runtime["payment"]
+    real_submit = provider.submit_authorized
+
+    def outage(*_args, **_kwargs):
+        raise RuntimeError("rpc timeout")
+
+    provider.submit_authorized = outage
+    runtime["workflow"].submit_payment(invoice_id)
+    provider.submit_authorized = real_submit
+    payment_id = runtime["store"].get_payment(invoice_id)["payment_id"]
+    provider._payments_by_id[payment_id] = PaymentSubmission(PaymentStatus.FAILED, failure_code="CIRCLE_FAILED")
+    worker.run_pass(runtime["workflow"])
+    return invoice_id
+
+
+def test_a_payment_reconciled_to_failed_is_recorded_as_failed(runtime):
+    invoice_id = _uncertain_then_reported_failed(runtime)
+
+    payment = runtime["store"].get_payment(invoice_id)
+    assert payment["state"] == WorkflowState.FAILED.value
+    assert payment["confirmation_status"] == "FAILED"
+
+
+def test_a_payment_reconciled_to_failed_can_be_retried_and_the_worker_leaves_it_alone(runtime):
+    invoice_id = _uncertain_then_reported_failed(runtime)
+    _expire_permit(runtime, invoice_id)
+    calls = runtime["payment"].submission_calls
+
+    report = worker.run_pass(runtime["workflow"])
+    assert next(step for step in report.steps if step.name == "reconcile").examined == 0
+    assert runtime["payment"].submission_calls == calls
+
+    runtime["workflow"].evaluate(invoice_id)
+    assert runtime["workflow"].submit_payment(invoice_id)["payment"]["confirmation_status"] == "CONFIRMED"
+
+
+def test_a_failed_row_left_with_a_stale_status_by_an_earlier_release_does_not_block_its_retry(runtime):
+    invoice_id = _fail_first_attempt(runtime)
+    payment = runtime["store"].get_payment(invoice_id)
+    runtime["store"].update_payment(invoice_id, {"confirmation_status": "UNCERTAIN"}, payment["state"], "TEST_SETUP")
+    _expire_permit(runtime, invoice_id)
+
+    runtime["workflow"].evaluate(invoice_id)
+    assert runtime["workflow"].submit_payment(invoice_id)["payment"]["confirmation_status"] == "CONFIRMED"

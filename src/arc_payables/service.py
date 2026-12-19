@@ -606,7 +606,7 @@ class APWorkflow:
             self.store.update_payment(invoice.id, self._submission_updates(inspected, payment), WorkflowState.SUBMITTED.value, "PAYMENT_CONFIRMATION_PENDING", {"provider_transaction_id": inspected.provider_transaction_id})
             return self.get_invoice(invoice.id)
         if inspected.status == PaymentStatus.FAILED:
-            self.store.update_payment(invoice.id, self._submission_updates(inspected, payment), WorkflowState.FAILED.value, "PAYMENT_FAILED", {"failure_code": inspected.failure_code})
+            self.store.update_payment(invoice.id, self._submission_updates(inspected, payment) | {"confirmation_status": "FAILED"}, WorkflowState.FAILED.value, "PAYMENT_FAILED", {"failure_code": inspected.failure_code})
             return self.get_invoice(invoice.id)
         if inspected.status == PaymentStatus.UNCERTAIN:
             self.store.update_payment(invoice.id, self._submission_updates(inspected, payment), WorkflowState.NEEDS_RECONCILIATION.value, "PAYMENT_RESULT_UNCERTAIN", {"failure_code": inspected.failure_code})

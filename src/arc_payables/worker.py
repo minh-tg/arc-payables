@@ -371,7 +371,8 @@ def _raise_alerts(workflow: APWorkflow, report: PassReport, sink: Any | None) ->
 def _needs_reconcile(payment: dict, state: str) -> bool:
     from .domain import WorkflowState
 
-    if state in {WorkflowState.ERP_RECORDED.value}:
+    if state in {WorkflowState.ERP_RECORDED.value} or payment.get("state") == WorkflowState.FAILED.value:
+        # A failed payment is final for the worker. Only a person authorizes a new attempt.
         return False
     status = str(payment.get("confirmation_status") or "")
     return status in RESUMABLE_CONFIRMATIONS or status in UNFINISHED_SUBMISSIONS
@@ -576,6 +577,7 @@ def _autopay(workflow: APWorkflow, invoices, remaining: int) -> StepReport:
         try:
             unresolved = [invoice.id for invoice, _state in workflow.store.list_invoices()
                           if (payment := workflow.store.get_payment(invoice.id)) is not None
+                          and payment.get("state") != "FAILED"
                           and payment.get("confirmation_status") not in {"CONFIRMED", "FAILED"}]
             if unresolved:
                 step.detail["stopped_reason"] = "pending_settlement"
