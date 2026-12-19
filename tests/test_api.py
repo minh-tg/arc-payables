@@ -115,12 +115,20 @@ def test_idempotency_key_requires_uuid_v4(runtime):
     assert response.json()["detail"]["code"] == "invalid_idempotency_key"
 
 
-def test_events_stream_connects_and_receives_hello(runtime):
-    response = runtime["client"].get("/events/stream?limit=1")
-    assert response.status_code == 200
-    assert "text/event-stream" in response.headers["content-type"]
-    assert "event: connect" in response.text
-    assert '"connected": true' in response.text
+def test_there_is_no_event_stream_holding_a_worker_thread_per_tab(runtime):
+    """The stream held one server thread per open tab: about 45 tabs stalled every other request."""
+    assert runtime["client"].get("/events/stream").status_code == 404
+
+
+def test_an_api_key_in_the_query_string_is_not_accepted(tmp_path):
+    """A key in a URL is written to access logs and proxy logs. Only the header carries it."""
+    from arc_payables.api import create_app
+    from arc_payables.settings import Settings
+    from fastapi.testclient import TestClient
+
+    client = TestClient(create_app(settings=Settings(_env_file=None, database_path=tmp_path / "q.sqlite3", api_key="query-key")))
+    assert client.get("/invoices?api_key=query-key").status_code == 401
+    assert client.get("/invoices", headers={"X-API-Key": "query-key"}).status_code == 200
 
 
 def test_invoice_document_upload_hashes_and_isolates_content(runtime):

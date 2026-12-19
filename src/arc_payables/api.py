@@ -5,7 +5,6 @@ import hashlib
 import hmac
 import json
 import logging
-import queue
 import re
 import time
 import uuid
@@ -14,9 +13,9 @@ from datetime import date
 from decimal import Decimal
 from typing import Annotated, Any
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, status
+from fastapi import Depends, FastAPI, Header, HTTPException, Request, status
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse, PlainTextResponse, RedirectResponse, Response, StreamingResponse
+from fastapi.responses import JSONResponse, PlainTextResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -25,7 +24,7 @@ from .attention import build_attention
 from .audit_log import list_payments, payment_report, verify_payment
 from .circle_adapter import CircleNotificationKeyUnavailable, CircleNotificationKeys, verify_notification_signature
 from .deliberation import build_order_planner
-from .domain import InvoiceLine, InvoiceRecord, WorkflowState, usdc_to_units, utcnow
+from .domain import InvoiceLine, InvoiceRecord, WorkflowState, usdc_to_units
 from .forecast import build_forecast
 from .monitoring import rescreen_suppliers, supplier_risk_overview
 from .prioritisation import PaymentPrioritiser
@@ -80,27 +79,6 @@ def _circle_notification_fields(body: Any) -> tuple[str, str | None, str | None]
         if isinstance(candidate, str) and candidate.strip():
             transaction_id = candidate.strip()
     return event_type.strip(), notification_id, transaction_id
-
-
-class EventBroadcaster:
-    def __init__(self) -> None:
-        self._subscribers: set[queue.Queue] = set()
-
-    def subscribe(self) -> queue.Queue:
-        q: queue.Queue = queue.Queue(maxsize=100)
-        self._subscribers.add(q)
-        return q
-
-    def unsubscribe(self, q: queue.Queue) -> None:
-        self._subscribers.discard(q)
-
-    def broadcast(self, event_type: str, data: dict[str, Any] | None = None) -> None:
-        payload = {"type": event_type, "timestamp": utcnow().isoformat(), "data": data or {}}
-        for q in list(self._subscribers):
-            try:
-                q.put_nowait(payload)
-            except Exception:
-                pass
 
 
 class StrictModel(BaseModel):
@@ -248,8 +226,6 @@ def create_app(
     app.state.workflow = workflow
     app.state.settings = settings
     app.state.store = store
-    broadcaster = EventBroadcaster()
-    app.state.broadcaster = broadcaster
 
     webhook_keys = webhook_key_resolver
     webhook_lookup_lock = asyncio.Lock()
@@ -294,9 +270,9 @@ def create_app(
     def require_api_key(
         request: Request,
         x_api_key: Annotated[str | None, Header(alias="X-API-Key")] = None,
-        api_key_query: Annotated[str | None, Query(alias="api_key")] = None,
     ) -> None:
-        presented = x_api_key or api_key_query
+        # Header only: a key in a URL ends up in access logs, proxy logs and browser history.
+        presented = x_api_key
         if oidc is not None:
             permission = "read" if request.method in {"GET", "HEAD"} else MUTATIONS.get(request.scope["route"].name)
             if permission is None:
@@ -911,7 +887,6 @@ def create_app(
             )
         try:
             tx = setter(True)
-            broadcaster.broadcast("guard_paused", {"paused": True})
             return {"ok": True, "paused": True, "transaction": tx if isinstance(tx, str) else None}
         except Exception as exc:
             raise HTTPException(status_code=500, detail={"code": "guard_pause_failed", "message": str(exc)}) from exc
@@ -927,45 +902,9 @@ def create_app(
             )
         try:
             tx = setter(False)
-            broadcaster.broadcast("guard_unpaused", {"paused": False})
             return {"ok": True, "paused": False, "transaction": tx if isinstance(tx, str) else None}
         except Exception as exc:
             raise HTTPException(status_code=500, detail={"code": "guard_unpause_failed", "message": str(exc)}) from exc
-
-    @app.get("/events/stream", tags=["operations"])
-    def events_stream(
-        request: Request,
-        x_api_key: Annotated[str | None, Header(alias="X-API-Key")] = None,
-        api_key: Annotated[str | None, Query()] = None,
-        limit: Annotated[int, Query(ge=0, le=1000)] = 0,
-    ) -> StreamingResponse:
-        """Server-Sent Events stream for real-time console updates."""
-        require_api_key(request, x_api_key=x_api_key, api_key_query=api_key)
-        q = broadcaster.subscribe()
-
-        def generator():
-            sent = 0
-            try:
-                yield f"event: connect\ndata: {json.dumps({'connected': True, 'time': utcnow().isoformat()})}\n\n"
-                sent += 1
-                if limit and sent >= limit:
-                    return
-                while True:
-                    try:
-                        event = q.get(timeout=10.0)
-                        yield f"event: update\ndata: {json.dumps(event)}\n\n"
-                        sent += 1
-                        if limit and sent >= limit:
-                            return
-                    except queue.Empty:
-                        yield f"event: ping\ndata: {json.dumps({'time': utcnow().isoformat()})}\n\n"
-                        sent += 1
-                        if limit and sent >= limit:
-                            return
-            finally:
-                broadcaster.unsubscribe(q)
-
-        return StreamingResponse(generator(), media_type="text/event-stream")
 
     @app.get("/backups", tags=["operations"], dependencies=[Depends(require_api_key)])
     def list_backup_files() -> dict[str, Any]:
