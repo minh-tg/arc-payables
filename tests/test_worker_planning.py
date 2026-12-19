@@ -205,7 +205,10 @@ def test_changed_approval_evidence_is_not_reapproved_by_worker(tmp_path):
     workflow.approve(discount.id, {"reviewer": "test-human", "approved": True,
                                   "note": "Approved only this evidence", "acknowledged_checks": checks})
     assert store.get_state(discount.id) == WorkflowState.ELIGIBLE.value
-    provider._balance_units += USDC_SCALE  # Makes the scoped human approval stale.
+    # A change to what the reviewer judged makes the scoped approval stale. The treasury balance
+    # alone does not: the reserve check covers it at payment time.
+    supplier = store.get_fixture("supplier", discount.supplier_id)
+    store.seed_fixture("supplier", discount.supplier_id, {**supplier, "name": supplier["name"] + " (renamed)"})
     step = _autopay(workflow)
     assert step.acted == 0 and provider.submission_calls == 0
     assert store.get_state(discount.id) == WorkflowState.ESCALATED.value

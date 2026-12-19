@@ -166,6 +166,26 @@ def _normalized_lines(lines) -> list:
 
 
 def compute_evidence_hash(invoice: InvoiceRecord, accounting: AccountingEvidence, treasury: TreasurySnapshot, screening: ScreeningResult) -> str:
+    payload = _reviewed_evidence(invoice, accounting, screening)
+    payload["treasury"] = {
+        "balance_units": treasury.balance_units,
+        "evidence_id": treasury.evidence_id,
+        "source": treasury.source,
+    }
+    return "0x" + hashlib.sha256(canonical_json(payload).encode()).hexdigest()
+
+
+def compute_review_hash(invoice: InvoiceRecord, accounting: AccountingEvidence, screening: ScreeningResult) -> str:
+    """The evidence a reviewer judges: everything in the evidence hash except the treasury balance.
+
+    An approval is bound to this, so paying another invoice does not void it. The balance is still
+    checked at payment time by the reserve check, and an approval that waived the reserve is bound to
+    the full evidence hash instead.
+    """
+    return "0x" + hashlib.sha256(canonical_json(_reviewed_evidence(invoice, accounting, screening)).encode()).hexdigest()
+
+
+def _reviewed_evidence(invoice: InvoiceRecord, accounting: AccountingEvidence, screening: ScreeningResult) -> dict[str, Any]:
     supplier = accounting.supplier
     payload = {
         "invoice_id": invoice.id,
@@ -204,13 +224,17 @@ def compute_evidence_hash(invoice: InvoiceRecord, accounting: AccountingEvidence
             "response_hash": screening.response_hash,
             "matches": [match.to_dict() for match in screening.matches],
         },
-        "treasury": {
-            "balance_units": treasury.balance_units,
-            "evidence_id": treasury.evidence_id,
-            "source": treasury.source,
-        },
     }
-    return "0x" + hashlib.sha256(canonical_json(payload).encode()).hexdigest()
+    return payload
+
+
+def approval_is_current(approval: dict, evidence_hash: str, review_hash: str) -> bool:
+    """Whether a recorded approval still applies to the evidence being evaluated now."""
+    if "cash_reserve" in approval.get("acknowledged_checks", []) or not approval.get("review_hash"):
+        # A reserve waiver was a judgement about the balance, and an approval recorded before
+        # review hashes existed only knows the full hash.
+        return approval.get("evidence_hash") == evidence_hash
+    return approval.get("review_hash") == review_hash
 
 
 def _human_ack(approval: dict | list | None, code: str) -> bool:
@@ -561,7 +585,8 @@ class DeterministicPolicy:
         today = now or date.today()
         evidence_hash = compute_evidence_hash(invoice, accounting, treasury, screening)
         approvals = approval if isinstance(approval, list) else ([approval] if approval else [])
-        if approvals and approvals[-1].get("evidence_hash") == evidence_hash:
+        review_hash = compute_review_hash(invoice, accounting, screening)
+        if approvals and approval_is_current(approvals[-1], evidence_hash, review_hash):
             current_approval = approval
         else:
             current_approval = None
@@ -948,6 +973,7 @@ class DeterministicPolicy:
             confidence=ConfidenceAssessment(level, basis),
             checks=tuple(checks),
             evidence_hash=evidence_hash,
+            review_hash=review_hash,
             policy_version=self.settings.policy_version,
             advisory={
                 "decided_by": recommendation.decided_by,

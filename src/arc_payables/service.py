@@ -307,6 +307,7 @@ class APWorkflow:
             "acknowledged_checks": sorted(supplied),
             "created_at": utcnow().isoformat(),
             "evidence_hash": decision["evidence_hash"],
+            "review_hash": decision.get("review_hash"),
         }
         if approval.get("reviewer_identity"):
             record["reviewer_identity"] = approval["reviewer_identity"]
