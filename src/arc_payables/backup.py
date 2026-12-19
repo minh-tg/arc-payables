@@ -48,6 +48,7 @@ BACKUP_SUFFIX = ".sqlite3"
 COUNTED_TABLES = (
     "invoices",
     "payments",
+    "payment_attempts",
     "audit_events",
     "worker_runs",
     "screenings",

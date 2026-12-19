@@ -434,8 +434,14 @@ class APWorkflow:
                        authorization_session_hash: str | None = None) -> dict[str, Any]:
         invoice = self._invoice_or_404(invoice_id)
         existing = self.store.get_payment(invoice_id)
+        replaces = None
         if existing:
-            return self._resume_payment(invoice, existing)
+            if existing.get("state") != WorkflowState.FAILED.value:
+                return self._resume_payment(invoice, existing)
+            settled_after_all = self._check_failed_attempt_is_dead(invoice, existing)
+            if settled_after_all is not None:
+                return settled_after_all
+            replaces = existing["payment_id"]
 
         # Read before external evidence. The atomic authorization write checks this revision
         # so concurrent requests cannot spend two obligations against the same old balance.
@@ -460,7 +466,7 @@ class APWorkflow:
             raise WorkflowError(503, "prepayment_evidence_unavailable", "Fresh evidence could not be confirmed; payment was not submitted.") from exc
 
         if prior_snapshot.get("source_invoice_hash") != invoice_fingerprint(invoice):
-            concurrent = self._raced_payment(invoice)
+            concurrent = self._raced_payment(invoice, replaces)
             if concurrent is not None:
                 return concurrent
             state = self._state_for_decision(fresh_decision.action)
@@ -470,7 +476,7 @@ class APWorkflow:
             # Another request may have authorized or settled this invoice, which changes the
             # treasury balance and therefore this decision's evidence. Resuming that payment
             # is correct; a second authorization is not.
-            concurrent = self._raced_payment(invoice)
+            concurrent = self._raced_payment(invoice, replaces)
             if concurrent is not None:
                 return concurrent
             state = self._state_for_decision(fresh_decision.action)
@@ -534,6 +540,7 @@ class APWorkflow:
                 expected_invoice_hash=invoice_fingerprint(invoice), expected_approval=approval_snapshot,
                 expected_reviewers=[item["reviewer_identity"] for item in (approval or []) if item.get("reviewer_identity")],
                 expected_requester=authorization_identity, expected_session_hash=authorization_session_hash,
+                replaces_failed_payment_id=replaces,
             )
         except Exception as exc:
             raise WorkflowError(409, "payment_authorization_conflict", "Treasury or invoice authorization changed, or another settlement is pending; reconcile and evaluate again.") from exc
@@ -542,10 +549,41 @@ class APWorkflow:
         self.store.update_payment(invoice_id, {"confirmation_status": "SUBMITTING"}, WorkflowState.SUBMITTED.value, "PAYMENT_SUBMITTED", {"payment_id": payment_id})
         return self._send_existing_permit(invoice, payment)
 
-    def _raced_payment(self, invoice: InvoiceRecord) -> dict[str, Any] | None:
+    def _raced_payment(self, invoice: InvoiceRecord, replaces: str | None = None) -> dict[str, Any] | None:
         """Resume a payment another request created while this one was evaluating."""
         raced = self.store.get_payment(invoice.id)
-        return self._resume_payment(invoice, raced) if raced else None
+        if not raced or raced.get("payment_id") == replaces:
+            return None
+        return self._resume_payment(invoice, raced)
+
+    def _check_failed_attempt_is_dead(self, invoice: InvoiceRecord, failed: dict) -> dict[str, Any] | None:
+        """Refuse a new attempt while the failed permit could still settle; resume it if it did.
+
+        Returns the invoice when the provider says the "failed" permit settled after all, so the
+        caller confirms that one instead of authorizing a second payment. Returns None when the old
+        permit is expired past the margin and the provider reports it failed or unused.
+        """
+        expiry = int(failed["permit"]["expiry"])
+        clear_at = expiry + self.settings.permit_expiry_margin_seconds
+        if int(time.time()) < clear_at:
+            raise WorkflowError(
+                409,
+                "failed_permit_still_valid",
+                "The failed attempt's permit has not expired yet; a new attempt is possible after "
+                f"{datetime.fromtimestamp(clear_at).astimezone().isoformat(timespec='seconds')}.",
+            )
+        try:
+            inspected = self.payment_provider.inspect_payment(failed)
+        except Exception as exc:
+            raise WorkflowError(503, "provider_unavailable", "The provider could not confirm the failed attempt is unused; nothing was authorized.") from exc
+        if inspected.status == PaymentStatus.CONFIRMED and inspected.transaction_hash:
+            return self._confirm_and_writeback(invoice, failed, inspected)
+        if inspected.status in {PaymentStatus.FAILED, PaymentStatus.NOT_FOUND}:
+            return None
+        self.store.update_payment(invoice.id, self._submission_updates(inspected, failed) | {"confirmation_status": "UNCERTAIN"},
+                                  WorkflowState.NEEDS_RECONCILIATION.value, "FAILED_ATTEMPT_NOT_RESOLVED",
+                                  {"provider_status": inspected.status.value})
+        return self.get_invoice(invoice.id)
 
     def _resume_payment(self, invoice: InvoiceRecord, payment: dict) -> dict[str, Any]:
         state = payment.get("state")
@@ -911,6 +949,20 @@ class APWorkflow:
                 "method": "POST",
                 "path": f"{base}/payment/erp-writeback",
                 "reason": "Settlement is confirmed but the ERPNext writeback has not completed. This cannot resubmit funds.",
+            }]
+        if payment and payment.get("state") == WorkflowState.FAILED.value:
+            if state == WorkflowState.ELIGIBLE.value and decision["action"] == DecisionAction.PAY_NOW.value:
+                return [{
+                    "action": "authorize_payment",
+                    "method": "POST",
+                    "path": f"{base}/payment",
+                    "reason": "The last attempt failed. A new one-time authorization can be issued once the failed permit has expired.",
+                }]
+            return [{
+                "action": "evaluate",
+                "method": "POST",
+                "path": f"{base}/evaluate",
+                "reason": "The last attempt failed. Evaluate again before a new attempt.",
             }]
         if payment and state == WorkflowState.NEEDS_RECONCILIATION.value:
             return [{

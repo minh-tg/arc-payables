@@ -141,6 +141,13 @@ def list_payments(
         if ledger and str(row["erp_status"] or "").upper() != ledger.upper():
             continue
         rows.append(row)
+        for attempt in workflow.store.payment_attempts(invoice.id):
+            earlier = _row(invoice, attempt.get("state") or "FAILED", attempt, simulated=simulated)
+            if confirmation and str(earlier["confirmation_status"]).upper() != confirmation.upper():
+                continue
+            if ledger and str(earlier["erp_status"] or "").upper() != ledger.upper():
+                continue
+            rows.append(earlier)
 
     rows.sort(key=lambda row: (row["settled_at"] or "", row["invoice_number"]), reverse=True)
     # Totals are summed in whole units and converted once. Summing the rendered strings is how a

@@ -1,0 +1,93 @@
+"""A definite failure is not the end of an invoice.
+
+Running out of gas, a paused guard or a reverted call leaves FAILED. The invoice could never be paid
+afterwards, because one payment row per invoice was the whole model. A new attempt is allowed only
+once the failed permit can no longer settle: it has expired past the margin and the provider still
+reports it unused. The failed attempt stays in the settlement log and the audit chain.
+"""
+
+from __future__ import annotations
+
+import time
+
+from arc_payables import worker
+from arc_payables.domain import WorkflowState
+
+
+def _fail_first_attempt(runtime) -> str:
+    invoice_id = runtime["legitimate_id"]
+    runtime["workflow"].evaluate(invoice_id)
+    runtime["payment"].failure_mode = "insufficient_balance"
+    runtime["workflow"].submit_payment(invoice_id)
+    runtime["payment"].failure_mode = None
+    assert runtime["store"].get_payment(invoice_id)["state"] == WorkflowState.FAILED.value
+    return invoice_id
+
+
+def _expire_permit(runtime, invoice_id: str) -> None:
+    payment = runtime["store"].get_payment(invoice_id)
+    permit = dict(payment["permit"])
+    permit["expiry"] = int(time.time()) - runtime["settings"].permit_expiry_margin_seconds - 1
+    runtime["store"].update_payment(invoice_id, {"permit": permit}, payment["state"], "TEST_SETUP")
+
+
+def test_a_new_attempt_waits_until_the_failed_permit_cannot_settle(runtime):
+    invoice_id = _fail_first_attempt(runtime)
+    runtime["workflow"].evaluate(invoice_id)
+
+    response = runtime["client"].post(f"/invoices/{invoice_id}/payment")
+
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "failed_permit_still_valid"
+
+
+def test_an_invoice_whose_payment_failed_can_be_paid_with_a_new_permit(runtime):
+    invoice_id = _fail_first_attempt(runtime)
+    failed_id = runtime["store"].get_payment(invoice_id)["payment_id"]
+    _expire_permit(runtime, invoice_id)
+
+    evaluated = runtime["workflow"].evaluate(invoice_id)
+    assert evaluated["decision"]["action"] == "PAY_NOW"
+    assert evaluated["state"] == WorkflowState.ELIGIBLE.value
+
+    paid = runtime["workflow"].submit_payment(invoice_id)
+
+    payment = runtime["store"].get_payment(invoice_id)
+    assert paid["state"] == WorkflowState.ERP_RECORDED.value
+    assert payment["payment_id"] != failed_id
+    assert [attempt["payment_id"] for attempt in runtime["store"].payment_attempts(invoice_id)] == [failed_id]
+    log = runtime["client"].get("/payments").json()
+    assert {row["outcome"]["code"] for row in log["payments"]} == {"settled_and_recorded", "failed"}
+    authorized = [event for event in runtime["store"].events(invoice_id) if event["type"] == "PAYMENT_AUTHORIZED"]
+    assert len(authorized) == 2
+
+
+def test_a_failed_record_the_provider_reports_settled_is_resumed_not_repaid(runtime):
+    invoice_id = _fail_first_attempt(runtime)
+    _expire_permit(runtime, invoice_id)
+    payment = runtime["store"].get_payment(invoice_id)
+    from arc_payables.domain import PaymentStatus, PaymentSubmission
+
+    runtime["payment"]._payments_by_id[payment["payment_id"]] = PaymentSubmission(
+        PaymentStatus.CONFIRMED, "0x" + "ab" * 32, "mock-op"
+    )
+    calls = runtime["payment"].submission_calls
+
+    runtime["workflow"].evaluate(invoice_id)
+    runtime["workflow"].submit_payment(invoice_id)
+
+    assert runtime["store"].get_payment(invoice_id)["payment_id"] == payment["payment_id"]
+    assert runtime["store"].get_payment(invoice_id)["confirmation_status"] == "CONFIRMED"
+    assert runtime["store"].payment_attempts(invoice_id) == []
+    assert runtime["payment"].submission_calls == calls
+
+
+def test_autopay_never_retries_a_failed_payment_by_itself(runtime):
+    invoice_id = _fail_first_attempt(runtime)
+    _expire_permit(runtime, invoice_id)
+    calls = runtime["payment"].submission_calls
+
+    worker.run_pass(runtime["workflow"], autopay=True)
+
+    assert runtime["payment"].submission_calls == calls
+    assert runtime["store"].get_payment(invoice_id)["state"] == WorkflowState.FAILED.value

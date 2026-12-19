@@ -226,7 +226,10 @@ CONFIRMATIONS: dict[str, dict[str, Any]] = {
         "The provider could not be asked. Our record says nothing about the money.",
         "Try again when the provider is reachable.",
     ),
-    "FAILED": _row("The settlement failed. The agent stopped and will not retry on its own."),
+    "FAILED": _row(
+        "The settlement failed. The agent stopped and will not retry on its own.",
+        "Once the failed permit has expired, evaluate again and authorize a new attempt.",
+    ),
     "HASH_MISSING": _row(
         "Confirmed, but the hash is missing from the record, so the Explorer link cannot be built.",
         "Reconcile the provider transaction and repair the record.",
