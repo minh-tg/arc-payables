@@ -265,7 +265,7 @@ def test_discovery_asks_the_ledger_for_what_is_still_owed():
 
     assert connector.list_open_payables() == ["ACC-PINV-1", "ACC-PINV-2"]
     # A draft, a cancelled invoice or a settled one cannot satisfy this filter.
-    assert seen["filters"] == [["docstatus", "=", 1], ["outstanding_amount", ">", 0]]
+    assert seen["filters"] == [["docstatus", "=", 1], ["outstanding_amount", ">", 0], ["company", "=", COMPANY]]
     assert seen["fields"] == ["name"]
 
 
@@ -771,3 +771,63 @@ def test_fee_expense_declares_multi_currency_only_when_the_accounts_differ_in_cu
     )
     connector.create_fee_expense(_invoice(currency="USD"), "0x" + "cd" * 32, 10_000, same_currency)
     assert "multi_currency" not in fee_entries["JV-1"]
+
+
+def _company_handler(company: str | None, seen: dict | None = None):
+    doc = _erp_invoice_doc()
+    if company is None:
+        doc.pop("company", None)
+    else:
+        doc["company"] = company
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        path = _path(request)
+        if path == "/api/method/frappe.auth.get_logged_user":
+            return httpx.Response(200, json={"message": "ap-agent@example.test"})
+        if path == "/api/resource/Purchase Invoice/PINV-1":
+            return httpx.Response(200, json={"data": doc})
+        if path == "/api/resource/Supplier/SUP-1":
+            return httpx.Response(200, json={"data": {
+                "name": "SUP-1", "supplier_name": "Acme",
+                "custom_usdc_wallet_address": "0x1111111111111111111111111111111111111111",
+                "custom_usdc_wallet_verified": 1, "modified": "2026-01-02",
+            }})
+        if path == "/api/resource/Purchase Order/PO-1":
+            return httpx.Response(200, json={"data": {"name": "PO-1", "supplier": "SUP-1", "status": "Submitted", "docstatus": 1, "items": [{"name": "POL-1", "item_code": "FILTER", "qty": 10, "amount": 250}]}})
+        if path == "/api/resource/Purchase Receipt/PR-1":
+            return httpx.Response(200, json={"data": {"name": "PR-1", "supplier": "SUP-1", "status": "Completed", "docstatus": 1, "items": [{"name": "PRL-1", "item_code": "FILTER", "qty": 10, "purchase_order_item": "POL-1"}]}})
+        if path == "/api/resource/Purchase Invoice":
+            if seen is not None:
+                seen["filters"] = json.loads(request.url.params["filters"])
+            return httpx.Response(200, json={"data": [{"name": "PINV-1"}]})
+        raise AssertionError(f"unexpected request {request.method} {request.url}")
+
+    return handler
+
+
+def test_discovery_only_lists_the_configured_companys_payables():
+    """One ERPNext site can hold several companies; this deployment pays for exactly one."""
+    seen: dict = {}
+    connector = FrappeAccountingConnector(_settings(), httpx.Client(transport=httpx.MockTransport(_company_handler(COMPANY, seen))))
+
+    connector.list_open_payables()
+
+    assert ["company", "=", COMPANY] in seen["filters"]
+
+
+@pytest.mark.parametrize("company", ["Another Company Ltd", None])
+def test_an_invoice_of_another_company_is_not_payable(company):
+    connector = FrappeAccountingConnector(_settings(), httpx.Client(transport=httpx.MockTransport(_company_handler(company))))
+    invoice, _ = connector.import_invoice("PINV-1")
+
+    evidence = connector.get_invoice_evidence(invoice)
+
+    assert evidence.invoice_status == "OTHER COMPANY"
+    assert evidence.invoice_status not in PAYABLE_INVOICE_STATUSES
+
+
+def test_an_invoice_of_the_configured_company_keeps_its_status():
+    connector = FrappeAccountingConnector(_settings(), httpx.Client(transport=httpx.MockTransport(_company_handler(COMPANY))))
+    invoice, _ = connector.import_invoice("PINV-1")
+
+    assert connector.get_invoice_evidence(invoice).invoice_status == "UNPAID"
