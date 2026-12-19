@@ -186,3 +186,25 @@ def test_filtering_the_log_by_failure_still_shows_a_failure_a_later_attempt_repl
     assert [row["outcome"]["code"] for row in confirmed["payments"]] == ["settled_and_recorded"]
     export = runtime["client"].get("/payments/export", params={"confirmation": "FAILED"}).text
     assert len(export.strip().splitlines()) == 2  # header plus the archived failure
+
+
+def test_metrics_keep_the_fee_and_failure_of_a_replaced_attempt(runtime):
+    from arc_payables.metrics import collect
+
+    invoice_id = runtime["legitimate_id"]
+    runtime["workflow"].evaluate(invoice_id)
+    runtime["payment"].approve_fee_units = 7_000
+    runtime["payment"].failure_mode = "reverted"
+    runtime["workflow"].submit_payment(invoice_id)
+    runtime["payment"].failure_mode = None
+    before = collect(runtime["workflow"])
+    assert before["payment_confirmations"] == {"FAILED": 1}
+
+    _expire_permit(runtime, invoice_id)
+    runtime["workflow"].evaluate(invoice_id)
+    runtime["workflow"].submit_payment(invoice_id)
+    after = collect(runtime["workflow"])
+
+    assert after["payment_confirmations"] == {"FAILED": 1, "CONFIRMED": 1}
+    settled_fee = runtime["store"].get_payment(invoice_id)["fee_units"]
+    assert after["payment_fee_usdc_total"] == (7_000 + settled_fee) / 10**6
