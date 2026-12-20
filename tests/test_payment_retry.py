@@ -424,3 +424,20 @@ def test_a_failed_invoice_is_in_the_plan_and_the_forecast_as_owed_but_not_agent_
     assert "retry_requires_person" in excluded[invoice_id]["reasons"]
     owed = {row["invoice_id"]: row for row in forecast["obligations"]}
     assert owed[invoice_id]["payable_by_agent"] is False
+
+
+def test_a_failed_invoice_still_blocks_a_duplicate_numbered_invoice(runtime):
+    """A failed payment leaves the bill owed and retryable, so a second copy must not be paid."""
+    from dataclasses import replace
+
+    import uuid as _uuid
+
+    invoice_id = _fail_first_attempt(runtime)
+    original = runtime["store"].get_invoice(invoice_id)
+    copy = replace(original, id=str(_uuid.uuid4()), invoice_number=original.invoice_number.lower().replace("-", " "))
+    copy_id = runtime["workflow"].create_invoice(copy, str(_uuid.uuid4()))[0].id
+
+    decision = runtime["workflow"].evaluate(copy_id)["decision"]
+
+    assert decision["action"] != "PAY_NOW"
+    assert "duplicate_number_same_supplier" in [c["code"] for c in decision["policy_checks"] if not c["passed"]]

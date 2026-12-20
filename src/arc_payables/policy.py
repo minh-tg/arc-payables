@@ -102,6 +102,8 @@ DUPLICATE_LIVE_STATES = frozenset(
         WorkflowState.CONFIRMED.value,
         WorkflowState.ERP_PENDING.value,
         WorkflowState.ERP_RECORDED.value,
+        # A failed payment leaves the bill owed and payable again, so it is still a live obligation.
+        WorkflowState.FAILED.value,
         "OPEN",
         "PAID",
         *PAYABLE_INVOICE_STATUSES,
