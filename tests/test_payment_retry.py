@@ -320,3 +320,44 @@ def test_a_provider_operation_of_a_replaced_attempt_is_still_found(runtime):
 
     assert found is not None and found[0] == invoice_id
     assert found[1]["state"] == WorkflowState.FAILED.value
+
+
+def test_a_slow_answer_from_a_worker_never_overwrites_the_attempt_that_replaced_it(runtime):
+    """The worker asks about attempt 1; meanwhile a person fails it and attempt 2 settles."""
+    from arc_payables.domain import PaymentStatus, PaymentSubmission
+
+    invoice_id = runtime["legitimate_id"]
+    runtime["workflow"].evaluate(invoice_id)
+    provider = runtime["payment"]
+    real_submit = provider.submit_authorized
+
+    def outage(*_args, **_kwargs):
+        raise RuntimeError("rpc timeout")
+
+    provider.submit_authorized = outage
+    runtime["workflow"].submit_payment(invoice_id)
+    provider.submit_authorized = real_submit
+    first_id = runtime["store"].get_payment(invoice_id)["payment_id"]
+    real_inspect = provider.inspect_payment
+    slow = {"pending": True}
+
+    def inspect(payment):
+        if payment["payment_id"] == first_id and slow["pending"]:
+            slow["pending"] = False
+            runtime["store"].update_payment(invoice_id, {"confirmation_status": "FAILED"}, WorkflowState.FAILED.value, "TEST_OPERATOR")
+            _expire_permit(runtime, invoice_id)
+            runtime["workflow"].evaluate(invoice_id)
+            runtime["workflow"].submit_payment(invoice_id)
+            return PaymentSubmission(PaymentStatus.FAILED, failure_code="LATE_ANSWER", provider_transaction_id="op-1")
+        return real_inspect(payment)
+
+    provider.inspect_payment = inspect
+
+    report = worker.run_pass(runtime["workflow"])
+
+    live = runtime["store"].get_payment(invoice_id)
+    assert live["payment_id"] != first_id
+    assert live["confirmation_status"] == "CONFIRMED"
+    assert live.get("failure_code") != "LATE_ANSWER"
+    reconcile = next(step for step in report.steps if step.name == "reconcile")
+    assert reconcile.detail["refusals"] == {"payment_attempt_changed": 1}
