@@ -441,3 +441,25 @@ def test_a_failed_invoice_still_blocks_a_duplicate_numbered_invoice(runtime):
 
     assert decision["action"] != "PAY_NOW"
     assert "duplicate_number_same_supplier" in [c["code"] for c in decision["policy_checks"] if not c["passed"]]
+
+
+def test_a_failed_invoice_can_be_relinked_to_its_accounting_record(runtime):
+    """Correcting the ERP link is part of fixing a failure; only a live payment forbids it."""
+    invoice_id = _fail_first_attempt(runtime)
+    purchase_invoice_id = runtime["store"].get_invoice(invoice_id).purchase_invoice_id
+
+    result = runtime["workflow"].link_to_purchase_invoice(invoice_id, purchase_invoice_id, "controller")
+
+    assert result["decision"]["action"] == "PAY_NOW"
+
+
+def test_an_invoice_with_a_live_payment_still_cannot_be_relinked(runtime):
+    from arc_payables.service import WorkflowError
+
+    invoice_id = runtime["legitimate_id"]
+    runtime["workflow"].evaluate(invoice_id)
+    runtime["workflow"].submit_payment(invoice_id)
+
+    with pytest.raises(WorkflowError) as refused:
+        runtime["workflow"].link_to_purchase_invoice(invoice_id, runtime["store"].get_invoice(invoice_id).purchase_invoice_id, "controller")
+    assert refused.value.code == "invoice_already_settled"

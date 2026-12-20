@@ -349,7 +349,9 @@ class APWorkflow:
         the deterministic policy result.
         """
         invoice = self._invoice_or_404(invoice_id)
-        if self.store.get_payment(invoice_id):
+        existing = self.store.get_payment(invoice_id)
+        if existing and existing.get("state") != WorkflowState.FAILED.value:
+            # A failed payment leaves the invoice owed, and correcting its link is part of fixing it.
             raise WorkflowError(409, "invoice_already_settled", "This invoice already has an authorization and cannot be relinked.")
         try:
             payable, _evidence = self.accounting.import_invoice(purchase_invoice_id)
