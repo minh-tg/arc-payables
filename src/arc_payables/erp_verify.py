@@ -97,6 +97,9 @@ def verify_settlement(
     allow_missing_fee: bool = False,
 ) -> Report:
     report = Report(tx_hash=tx_hash)
+    # The reference prefix is the configured network's. That equals the prefix the writeback used,
+    # which comes from the payment's own chain: a database is bound to one Arc network
+    # (store.bind_network), so every payment it holds was signed for the configured chain.
     try:
         entry = connector.find_payment_entry(connector.payment_reference(tx_hash))
     except FrappeAdapterError as exc:
