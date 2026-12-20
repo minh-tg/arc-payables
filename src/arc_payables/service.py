@@ -1018,19 +1018,16 @@ class APWorkflow:
                 "reason": "Settlement is confirmed but the ERPNext writeback has not completed. This cannot resubmit funds.",
             }]
         if payment and payment.get("state") == WorkflowState.FAILED.value:
-            if state == WorkflowState.ELIGIBLE.value and decision["action"] == DecisionAction.PAY_NOW.value:
+            if state == WorkflowState.FAILED.value:
                 return [{
-                    "action": "authorize_payment",
+                    "action": "evaluate",
                     "method": "POST",
-                    "path": f"{base}/payment",
-                    "reason": "The last attempt failed. A new one-time authorization can be issued once the failed permit has expired.",
+                    "path": f"{base}/evaluate",
+                    "reason": "The last attempt failed. Evaluate again before a new attempt.",
                 }]
-            return [{
-                "action": "evaluate",
-                "method": "POST",
-                "path": f"{base}/evaluate",
-                "reason": "The last attempt failed. Evaluate again before a new attempt.",
-            }]
+            # Re-evaluated since the failure: the new decision says what comes next, exactly as for an
+            # invoice that was never paid. A new authorization still waits for the old permit's expiry.
+            payment = None
         if payment and state == WorkflowState.NEEDS_RECONCILIATION.value:
             return [{
                 "action": "reconcile_payment",

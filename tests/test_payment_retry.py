@@ -9,6 +9,7 @@ reports it unused. The failed attempt stays in the settlement log and the audit 
 from __future__ import annotations
 
 import time
+from decimal import Decimal
 
 import pytest
 
@@ -373,3 +374,18 @@ def test_the_csv_export_marks_which_row_was_replaced(runtime):
 
     assert sorted(row["attempt"] for row in rows) == ["live", "replaced"]
     assert sum(float(row["amount_usdc"]) for row in rows if row["attempt"] == "live") == float(rows[0]["amount_usdc"])
+
+
+def test_next_actions_after_a_failure_follow_the_new_decision(runtime):
+    invoice_id = _fail_first_attempt(runtime)
+    assert [a["action"] for a in runtime["workflow"].get_invoice(invoice_id)["next_actions"]] == ["evaluate"]
+    _expire_permit(runtime, invoice_id)
+
+    runtime["workflow"].settings.max_invoice_usdc = Decimal("1")
+    escalated = runtime["workflow"].evaluate(invoice_id)
+    assert escalated["decision"]["action"] == "ESCALATE"
+    assert [a["action"] for a in escalated["next_actions"]] == ["review"]
+
+    runtime["workflow"].settings.max_invoice_usdc = Decimal("1000")
+    eligible = runtime["workflow"].evaluate(invoice_id)
+    assert [a["action"] for a in eligible["next_actions"]] == ["authorize_payment"]
