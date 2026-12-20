@@ -382,16 +382,23 @@ def create_app(
         provider_configured = settings.payment_provider == "mock" or (
             bool(settings.circle_ready) if settings.payment_provider == "circle" else bool(settings.local_payment_ready)
         )
-        frappe_configured = settings.accounting_provider != "frappe" or bool(getattr(accounting, "configured", False))
+        # Asked of the connector, not decided by its name, so a plug-in reports itself correctly. A
+        # connector without a `configured` attribute is taken as configured; the mock never writes back.
+        accounting_configured = settings.accounting_provider == "mock" or bool(getattr(accounting, "configured", True))
+        try:
+            check = getattr(accounting, "writeback_blocker", None)
+            writeback_ready = settings.accounting_provider != "mock" and (check() if check else None) is None
+        except Exception:
+            writeback_ready = False
         identity_ready = oidc is not None or (settings.auth_mode == "demo" and demo_allowed) or (settings.auth_mode == "testnet_tokens" and bool(settings.api_key))
-        ready_value = db_ready and provider_configured and frappe_configured and identity_ready
+        ready_value = db_ready and provider_configured and accounting_configured and identity_ready
         response = {
             "status": "ready" if ready_value else "not_ready",
             "database": db_ready,
             "identity_configured": identity_ready,
             "payment_provider_configured": provider_configured,
-            "accounting_connector_configured": frappe_configured,
-            "live_erp_writeback_enabled": bool(settings.accounting_provider == "frappe" and settings.frappe_accounting_ready),
+            "accounting_connector_configured": accounting_configured,
+            "live_erp_writeback_enabled": writeback_ready,
             "chain_id": settings.network.chain_id if settings.payment_provider in {"circle", "local"} else None,
         }
         if not ready_value:

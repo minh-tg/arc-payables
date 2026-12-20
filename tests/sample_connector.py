@@ -24,3 +24,14 @@ class ProbedLedger(SampleLedger):
 
 def create_probed(settings, store):
     return ProbedLedger(store)
+
+
+class UnconfiguredLedger(SampleLedger):
+    configured = False
+
+    def writeback_blocker(self):
+        return "SAMPLE_NOT_CONFIGURED"
+
+
+def create_unconfigured(settings, store):
+    return UnconfiguredLedger(store)

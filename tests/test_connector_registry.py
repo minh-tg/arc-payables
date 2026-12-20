@@ -112,3 +112,27 @@ def test_a_setting_no_installed_connector_claims_is_still_refused(tmp_path, monk
     for line in ("QUICKBOOKS_CLIENT_ID=abc", "XEROX_CLIENT_ID=abc", "MIN_RESERVE_USD=5"):
         with pytest.raises(RuntimeError, match="Extra inputs are not permitted"):
             _start_with_dotenv(tmp_path, monkeypatch, line)
+
+
+def _ready(tmp_path, plugins, factory):
+    from fastapi.testclient import TestClient
+
+    from arc_payables.api import create_app
+
+    plugins(sampleledger=factory)
+    settings = Settings(_env_file=None, database_path=tmp_path / "db.sqlite3", accounting_provider="sampleledger")
+    response = TestClient(create_app(settings=settings)).get("/ready")
+    return response.json().get("detail", response.json())
+
+
+def test_ready_reports_a_plugin_connectors_writeback_from_the_connector(tmp_path, plugins):
+    body = _ready(tmp_path, plugins, "sample_connector:create")
+    assert body["accounting_connector_configured"] is True
+    assert body["live_erp_writeback_enabled"] is True
+
+
+def test_ready_reports_an_unconfigured_or_blocked_plugin_connector(tmp_path, plugins):
+    body = _ready(tmp_path, plugins, "sample_connector:create_unconfigured")
+    assert body["accounting_connector_configured"] is False
+    assert body["live_erp_writeback_enabled"] is False
+    assert body["status"] == "not_ready"
