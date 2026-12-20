@@ -53,6 +53,18 @@ Read these before you deploy this version over an existing one.
 - On mainnet, worker autopay also needs `WORKER_MAINNET_AUTOPAY=true`, and
   `arc-payables-live-run --confirm` needs `--operator <name>`.
 - `/setup` reports `network` and `network_label`, and explorer links follow each payment's own chain.
+- **Accounting connector plug-ins.** A package can add an accounting system by registering a
+  connector in the `arc_payables.accounting_connectors` entry-point group, and
+  `ACCOUNTING_PROVIDER` selects any installed connector by name. The package ships a conformance
+  kit, `arc_payables.testing.connector_contract`, that every connector must pass. See
+  [docs/connectors.md](docs/connectors.md).
+
+### Changed
+
+- ERPNext references take their network prefix from the chain each payment was signed for.
+- The simulated ledger marks a payable as paid once its payment is recorded, as ERPNext does.
+- Settings in `.env` that start with an installed plug-in connector's name (for example `XERO_` for
+  a connector named `xero`) are left to that connector instead of being refused.
 
 ### Fixed
 

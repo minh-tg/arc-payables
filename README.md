@@ -603,6 +603,13 @@ It verifies the chain ID is `5042002`, that the documented USDC address has byte
 
 The backend refuses an RPC whose chain ID is not the configured network's (`5042002` on testnet). For mainnet, follow [docs/mainnet.md](docs/mainnet.md) instead. Circle wallet/entity secrets and the policy signing key are read only by server adapters and never logged or serialized into the agent decision.
 
+## Other accounting systems
+
+ERPNext is the built-in connector. Another accounting system can be added as a separate Python
+package that registers a connector, and `ACCOUNTING_PROVIDER` then selects it by name.
+[docs/connectors.md](docs/connectors.md) describes the contract, how to register one, and the
+conformance tests that ship with this package.
+
 ## Frappe / ERPNext adapter
 
 The adapter uses Frappe REST API v1 (`/api/resource/...`) and the supported whitelisted submit method (`POST /api/method/frappe.client.submit`). It reads Supplier, Purchase Invoice, linked Purchase Order, and Purchase Receipt. The trusted wallet comes only from configured Supplier custom fields (`FRAPPE_SUPPLIER_WALLET_FIELD` and `FRAPPE_SUPPLIER_WALLET_VERIFIED_FIELD`); invoice payee fields remain untrusted.
