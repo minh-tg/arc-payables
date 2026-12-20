@@ -110,3 +110,27 @@ def test_the_settlement_log_links_each_payment_to_its_own_network(runtime):
         report = payment_report(runtime["workflow"], invoice_id)
         assert row["explorer_url"].startswith(explorer)
         assert report["settlement"]["explorer_url"].startswith(explorer)
+
+
+@pytest.mark.skipif(NODE is None, reason="node is required for console behavior checks")
+def test_the_console_pays_through_a_plugin_connector_and_names_it(tmp_path):
+    source = (WEB / "app.js").read_text()
+    match = re.search(r"export async function deploymentContext\(.*?\n\}\n", source, re.S)
+    assert match, "deploymentContext not found"
+    script = tmp_path / "plugin.mjs"
+    script.write_text(_console(("ledgerLabel",), "") + """
+class ApiError extends Error { constructor(status, body) { super(body.message); this.body = body; } }
+let setup;
+async function api() { return setup; }
+""" + match.group().replace("export ", "", 1) + """
+setup = {deployment: {payment_provider: 'circle', accounting_provider: 'xero', network: 'testnet'}};
+const deployment = await deploymentContext();
+assert.equal(deployment.accounting_provider, 'xero');
+assert.match(ledgerLabel(deployment), /xero/);
+assert.match(ledgerLabel({accounting_provider: 'frappe'}), /ERPNext/);
+assert.equal(ledgerLabel({accounting_provider: 'mock'}), 'Simulated ledger');
+setup = {deployment: {payment_provider: 'circle', accounting_provider: ''}};
+await assert.rejects(deploymentContext());
+""")
+    result = subprocess.run([NODE, str(script)], capture_output=True, text=True, timeout=15)
+    assert result.returncode == 0, result.stderr

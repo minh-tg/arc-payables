@@ -783,11 +783,19 @@ export function deploymentLabel(deployment) {
 export async function deploymentContext() {
   const setup = await api('/setup');
   const deployment = setup.deployment;
+  // Any installed accounting connector may be named; only an empty or missing one is unknown.
   if (!deployment || !['mock', 'circle', 'local'].includes(deployment.payment_provider)
-      || !['mock', 'frappe'].includes(deployment.accounting_provider)) {
+      || typeof deployment.accounting_provider !== 'string' || !deployment.accounting_provider.trim()) {
     throw new ApiError(0, { code: 'environment_unknown', message: 'Cannot confirm payment mode. Check Setup before continuing.' });
   }
   return deployment;
+}
+
+// Which ledger a payment will be written to, named as the operator configured it.
+export function ledgerLabel(deployment) {
+  if (deployment.accounting_provider === 'mock') return 'Simulated ledger';
+  if (deployment.accounting_provider === 'frappe') return 'ERPNext · writes to the configured ledger';
+  return `${deployment.accounting_provider} · writes to the configured ledger`;
 }
 
 // The payment dialog's words. Mainnet is named in all three, because that payment cannot be undone.
@@ -814,7 +822,7 @@ export function confirmPayment(invoice, supplier, deployment) {
         h('dt', {}, 'Invoice'), h('dd', {}, invoice.invoice_number),
         h('dt', {}, 'Exact amount'), h('dd', {}, money(invoice.amount)),
         h('dt', {}, 'Trusted destination'), h('dd', { class: 'mono' }, supplier.wallet),
-        h('dt', {}, 'Accounting'), h('dd', {}, deployment.accounting_provider === 'mock' ? 'Simulated ledger' : 'ERPNext · writes to the configured ledger'),
+        h('dt', {}, 'Accounting'), h('dd', {}, ledgerLabel(deployment)),
       ),
       h('p', { class: 'guide-note' }, 'The server rechecks the evidence and guard limits before authorizing. Approval cannot change this destination.'),
       h('div', { class: 'action-row' },
