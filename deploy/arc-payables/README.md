@@ -34,6 +34,12 @@ chmod 600 .secret
 
 Edit `.secret` for the target environment. It is git-ignored and excluded from the image build context. Do not put credentials in the Compose file or the Prometheus configuration. Keep `WORKER_AUTOPAY=false` unless unattended payment is an explicit operating decision. A command-line `--autopay` enables it for one worker process. `--no-autopay` disables it even when the environment setting is true.
 
+Each release publishes the image at `ghcr.io/minh-tg/arc-payables` with tags `X.Y.Z`, `X.Y` and
+`latest`. To run a release instead of building from your checkout, set `image:` on both services to
+a pinned tag such as `ghcr.io/minh-tg/arc-payables:0.2.0` and leave out `--build` below. Pin a full
+version, not `latest`, so an upgrade happens when you change the tag and after you have read the
+changelog's **Upgrading** section.
+
 Validate and start the stack:
 
 ```sh

@@ -36,6 +36,9 @@ Read these before you deploy this version over an existing one.
 
 ### Added
 
+- **A published container image**, `ghcr.io/minh-tg/arc-payables`, for amd64 and arm64, tagged
+  with each release's version. `docker run -p 127.0.0.1:8000:8000 ghcr.io/minh-tg/arc-payables:0.2.0`
+  starts the mock deployment with no settings. Releases also attach the wheel and source archive.
 - **Arc mainnet** (chain ID 5042), opt-in with `ARC_NETWORK=mainnet`. It refuses to start without
   `ARC_MAINNET_ACKNOWLEDGE_UNAUDITED_GUARD=true`, individual sign-in (`AUTH_MODE=oidc`), a real
   payment provider and a real accounting provider. See [docs/mainnet.md](docs/mainnet.md). No

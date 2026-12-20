@@ -37,6 +37,24 @@ a changed default) under **Upgrading**, and write it for someone running the ser
 reviewer of the diff. Tests, refactors and internal tooling need no entry. A release renames
 **Unreleased** to the version number and date.
 
+## Releasing
+
+A maintainer cuts a release from `main`:
+
+1. Open a pull request that sets `version` in `pyproject.toml` to the new X.Y.Z, runs `uv lock`, and
+   renames **Unreleased** in `CHANGELOG.md` to `[X.Y.Z] - YYYY-MM-DD` with a new empty
+   **Unreleased** above it. Merge it.
+2. Tag the merge commit and push the tag: `git tag vX.Y.Z && git push origin vX.Y.Z`.
+
+The tag starts `.github/workflows/release.yml`. It publishes nothing unless the tag equals `v` plus
+the pyproject version and the changelog section is dated. It then pushes
+`ghcr.io/minh-tg/arc-payables:X.Y.Z`, `:X.Y` and `:latest`, and creates the GitHub release with the
+changelog section as its notes and the wheel and source archive attached. Pre-release versions are
+refused. After the first release, check that the package at
+<https://github.com/users/minh-tg/packages/container/package/arc-payables> is public; GitHub may
+create it private, and then `docker pull` fails for everyone else. A failed run publishes what finished before the failure; fix the cause, delete the release
+and the tag if they were created, and push the tag again.
+
 ## Testing it by hand
 
 Three commands, no credentials, and nothing leaves the machine. The demo adapters are used unless a
