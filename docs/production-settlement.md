@@ -138,6 +138,6 @@ substitute for any of them.
 | Operational ownership | Alerting must be delivered and acted on by a named person. | Alert delivery proven, on-call named, incident runbook walked through once. |
 | Accounting validation | Needs a real chart of accounts and an accountant. | PR 5 of this series: accountant-approved mappings, complete fee booking, least-privilege ERP user. |
 
-Until those are done, the accurate description of this project remains what the README says: an Arc
+Until those are done, the accurate description of this project remains what [limitations.md](limitations.md) says: an Arc
 Testnet system, with Circle custody and a contract-bounded budget, that is not holding anyone's
 production treasury.

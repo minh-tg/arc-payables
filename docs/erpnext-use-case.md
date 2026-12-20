@@ -3,7 +3,7 @@
 A company keeps its payables in ERPNext. Arc Payables reads a submitted Purchase Invoice, checks
 it against the Supplier, Purchase Order and Purchase Receipt, pays it in USDC through the
 `PaymentGuard` contract on Arc Testnet, and books the result back into ERPNext. This page covers
-that path only. The decision layer and the contract are described in the [README](../README.md).
+that path only. The decision layer is described in [Decision layers](decision-layers.md) and the contract in [How it works](how-it-works.md).
 
 **Scope: a disposable ERPNext v15 sandbox and test USDC.** It is not a production deployment and
 no business uses it. The [gates at the end](#what-is-not-done) are the work that remains.
