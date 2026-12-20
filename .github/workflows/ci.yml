@@ -122,23 +122,6 @@ jobs:
       - name: Build the image the release publishes
         run: docker build -f deploy/arc-payables/Dockerfile -t arc-payables:ci .
       # The same read-only, non-root container a user pulls, started with no settings at all: the
-      # defaults must give a working mock deployment, and the version it reports must be the
-      # package's.
+      # defaults must give a working mock deployment reporting the package's version.
       - name: Start it with default settings and check it answers
-        run: |
-          set -euo pipefail
-          docker run -d --name api -p 127.0.0.1:8000:8000 --read-only \
-            --tmpfs /app/data:rw,mode=1777 --tmpfs /tmp:rw,mode=1777 arc-payables:ci
-          for _ in $(seq 1 30); do
-            curl -fsS http://127.0.0.1:8000/ready >/dev/null 2>&1 && break
-            sleep 2
-          done
-          curl -fsS http://127.0.0.1:8000/ready
-          curl -fsS http://127.0.0.1:8000/console/ -o /dev/null
-          expected="$(python3 -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')"
-          reported="$(curl -fsS http://127.0.0.1:8000/openapi.json | python3 -c 'import json, sys; print(json.load(sys.stdin)["info"]["version"])')"
-          echo "pyproject $expected, image $reported"
-          test "$expected" = "$reported"
-      - name: Container log
-        if: always()
-        run: docker logs api || true
+        run: bash script/container-smoke.sh arc-payables:ci
