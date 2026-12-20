@@ -138,6 +138,12 @@ def preflight(workflow, settings: Settings, invoice_id: str, *, rpc: RpcClient |
 
 def run(args, settings: Settings | None = None) -> int:
     settings = settings or get_settings()
+    operator = (getattr(args, "operator", None) or "").strip() or None
+    if args.confirm and settings.network.name == "mainnet" and not operator:
+        # A command-line payment has no signed-in identity, so on mainnet the person running it says
+        # who they are, and that name is recorded on the payment.
+        print("Refusing to pay on Arc mainnet without --operator <name>. Nothing was signed or sent.")
+        return 2
     app = create_app(settings=settings)
     workflow = app.state.workflow
 
@@ -159,7 +165,11 @@ def run(args, settings: Settings | None = None) -> int:
     if evaluated["state"] != "ELIGIBLE":
         print(f"Refusing to pay: the fresh evaluation returned {evaluated['state']} ({evaluated['decision']['reason']})")
         return 1
-    outcome = workflow.submit_payment(args.invoice)
+    outcome = workflow.submit_payment(
+        args.invoice,
+        authorized_by={"kind": "operator", "name": operator, "via": "arc-payables-live-run"} if operator
+        else {"kind": "command_line", "via": "arc-payables-live-run"},
+    )
     tx_hash = (outcome.get("payment") or {}).get("transaction_hash")
     print(f"Result: {outcome['state']}")
     if tx_hash:
@@ -172,6 +182,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Preflight and optionally send one real Arc payment on the configured network")
     parser.add_argument("--invoice", required=True, help="Local invoice id to pay")
     parser.add_argument("--confirm", action="store_true", help="Actually sign and send; without it this is a dry run")
+    parser.add_argument("--operator", default=None, help="Who is running this payment; required with --confirm on Arc mainnet and recorded on the payment")
     args = parser.parse_args()
     raise SystemExit(run(args))
 

@@ -143,3 +143,48 @@ def test_ledger_references_name_the_network():
     assert testnet.payment_reference("0xab") == "ARC-TESTNET:0xab"
     assert mainnet.payment_reference("0xab") == "ARC:0xab"
     assert mainnet.fee_reference("0xab") == "ARC-FEE:0xab"
+
+
+class _Args:
+    def __init__(self, invoice, confirm, operator=None):
+        self.invoice, self.confirm, self.operator = invoice, confirm, operator
+
+
+def _live_run_workspace(tmp_path, chain):
+    from decimal import Decimal
+
+    settings = _local_settings(chain, **MAINNET, database_path=tmp_path / "live.sqlite3", min_reserve_usdc=Decimal("0"))
+    store = SQLiteEvidenceStore(settings.database_path)
+    store.initialize()
+    invoice_id, _ = seed_demo(store)
+    return settings, store, invoice_id
+
+
+def test_live_run_on_mainnet_refuses_to_pay_without_an_operator(tmp_path, mainnet, capsys):
+    from arc_payables.live_run import run
+
+    settings, store, invoice_id = _live_run_workspace(tmp_path, mainnet)
+
+    assert run(_Args(invoice_id, confirm=True), settings=settings) == 2
+    assert store.get_payment(invoice_id) is None
+    assert "--operator" in capsys.readouterr().out
+
+
+def test_live_run_on_mainnet_records_the_named_operator(tmp_path, mainnet):
+    from arc_payables.live_run import run
+
+    settings, store, invoice_id = _live_run_workspace(tmp_path, mainnet)
+
+    assert run(_Args(invoice_id, confirm=True, operator="Dana Ortiz"), settings=settings) == 0
+    assert store.get_payment(invoice_id)["authorized_by"] == {
+        "kind": "operator", "name": "Dana Ortiz", "via": "arc-payables-live-run",
+    }
+
+
+def test_a_mainnet_dry_run_needs_no_operator(tmp_path, mainnet):
+    from arc_payables.live_run import run
+
+    settings, store, invoice_id = _live_run_workspace(tmp_path, mainnet)
+
+    assert run(_Args(invoice_id, confirm=False), settings=settings) == 0
+    assert store.get_payment(invoice_id) is None
