@@ -66,6 +66,9 @@ Read these before you deploy this version over an existing one.
 - The simulated ledger marks a payable as paid once its payment is recorded, as ERPNext does.
 - Settings in `.env` that start with an installed plug-in connector's name (for example `XERO_` for
   a connector named `xero`) are left to that connector instead of being refused.
+- The README is written for people running the service. Its detailed sections moved to pages under
+  `docs/` (how it works, decision layers, console, worker, testnet, ERPNext, limitations), and the
+  hackathon judging material moved to `docs/hackathon.md`.
 
 ### Fixed
 

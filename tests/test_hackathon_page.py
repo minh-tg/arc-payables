@@ -1,12 +1,11 @@
-"""The README For judges guide: real links, four ordered rows, legend-only states, no em dashes."""
+"""The hackathon judging guide: real links, four ordered rows, legend-only states, no em dashes."""
 
 from __future__ import annotations
 
 import re
 from pathlib import Path
 
-README = Path(__file__).resolve().parents[1] / "README.md"
-HEADING = "## For judges"
+PAGE = Path(__file__).resolve().parents[1] / "docs" / "hackathon.md"
 CRITERIA = ["Agentic Sophistication", "Traction", "Circle tool usage", "Innovation"]
 LEGEND_WORDS = {"mock", "testnet", "saved evidence", "unverified"}
 LEGEND_LINE = re.compile(r"^- \*\*(.+?)\*\* \((.+)\)$")
@@ -14,10 +13,11 @@ LINK = re.compile(r"\[[^\]]+\]\(([^)]+)\)")
 
 
 def section() -> str:
-    lines = README.read_text(encoding="utf-8").splitlines()
-    start = lines.index(HEADING)
+    """The text between the page title and the first section heading, where the guide lives."""
+    lines = PAGE.read_text(encoding="utf-8").splitlines()
+    assert lines[0].startswith("# ")
     body = []
-    for line in lines[start + 1 :]:
+    for line in lines[1:]:
         if line.startswith("## "):
             break
         body.append(line)
@@ -37,9 +37,8 @@ def table() -> list[list[str]]:
     return rows
 
 
-def test_the_heading_comes_before_every_other_section():
-    headings = [line for line in README.read_text(encoding="utf-8").splitlines() if line.startswith("## ")]
-    assert headings[0] == HEADING
+def test_the_guide_comes_before_every_other_section():
+    assert "| Criterion |" in section()
 
 
 def test_the_table_is_the_four_criteria_rows_in_order():
@@ -50,7 +49,7 @@ def test_the_table_is_the_four_criteria_rows_in_order():
 
 
 def test_every_relative_link_target_exists():
-    root = README.parent
+    root = PAGE.parent
     targets = LINK.findall(section())
     assert targets, "the section links to no file"
     for target in targets:

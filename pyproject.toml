@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "arc-payables"
 version = "0.1.0"
-description = "Arc Payables — Arc Canteen Hackathon workspace"
+description = "Self-hosted accounts payable agent that pays supplier invoices in USDC on Arc through a capped guard contract"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
