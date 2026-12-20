@@ -48,7 +48,8 @@ A maintainer cuts a release from `main`:
 
 The tag starts `.github/workflows/release.yml`. It publishes nothing unless the tag equals `v` plus
 the pyproject version and the changelog section is dated. It then pushes
-`ghcr.io/minh-tg/arc-payables:X.Y.Z`, `:X.Y` and `:latest`, and creates the GitHub release with the
+`ghcr.io/minh-tg/arc-payables:X.Y.Z` and `:X.Y`, plus `:latest` when the tag is the highest version
+(a patch on an older line leaves `:latest` alone), and creates the GitHub release with the
 changelog section as its notes and the wheel and source archive attached. Pre-release versions are
 refused. After the first release, check that the package at
 <https://github.com/users/minh-tg/packages/container/package/arc-payables> is public; GitHub may
