@@ -580,9 +580,13 @@ class SQLiteEvidenceStore:
                     if session is None:
                         raise ValueError("Requesting identity session ended before authorization")
                 if existing:
+                    # Only a FAILED row is archived. Its status field is set to match, because a row
+                    # from an earlier release can still say UNCERTAIN and would read as unresolved.
+                    archived = json.loads(existing["record_json"])
+                    archived["confirmation_status"] = "FAILED"
                     connection.execute(
                         "INSERT INTO payment_attempts(payment_id,invoice_id,record_json,state,archived_at) VALUES(?,?,?,?,?)",
-                        (existing["payment_id"], invoice_id, existing["record_json"], existing["state"], utcnow().isoformat()),
+                        (existing["payment_id"], invoice_id, canonical_json(archived), existing["state"], utcnow().isoformat()),
                     )
                     connection.execute("DELETE FROM payments WHERE payment_id=?", (existing["payment_id"],))
                     self._append_event(connection, invoice_id, "PAYMENT_ATTEMPT_ARCHIVED", WorkflowState.FAILED.value,

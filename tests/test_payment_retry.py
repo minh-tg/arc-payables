@@ -265,3 +265,16 @@ def test_a_late_answer_about_the_old_permit_is_never_written_onto_its_replacemen
     assert replacement["payment_id"] != failed_id
     assert replacement["transaction_hash"] != "0x" + "cd" * 32
     assert replacement["confirmation_status"] == "CONFIRMED"
+
+
+def test_an_attempt_archived_with_a_stale_status_is_logged_as_failed(runtime):
+    invoice_id = _fail_first_attempt(runtime)
+    payment = runtime["store"].get_payment(invoice_id)
+    runtime["store"].update_payment(invoice_id, {"confirmation_status": "UNCERTAIN"}, payment["state"], "TEST_SETUP")
+    _expire_permit(runtime, invoice_id)
+    runtime["workflow"].evaluate(invoice_id)
+    runtime["workflow"].submit_payment(invoice_id)
+
+    assert [a["confirmation_status"] for a in runtime["store"].payment_attempts(invoice_id)] == ["FAILED"]
+    failed = runtime["client"].get("/payments", params={"confirmation": "FAILED"}).json()
+    assert [row["outcome"]["code"] for row in failed["payments"]] == ["failed"]
