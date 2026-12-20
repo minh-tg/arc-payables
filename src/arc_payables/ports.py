@@ -60,6 +60,31 @@ class PaymentMapping:
 
 
 @dataclass(frozen=True)
+class Settlement:
+    """A confirmed on-chain payment, as the workflow hands it to an accounting connector.
+
+    Everything a connector needs to book the payment and the network fee in its own ledger, in its
+    own terms. The connector decides accounts, currencies and document types; the workflow decides
+    nothing about the ledger beyond this.
+    """
+
+    payment_id: str
+    transaction_hash: str
+    chain_id: int
+    """The chain the permit was signed for, so a reference can name its own network."""
+
+    amount_units: int
+    """What the supplier received, in USDC units (6 decimals)."""
+
+    fee_units: int
+    """The network fee this deployment absorbed, in USDC units; 0 when none was measured."""
+
+    settled_on: date | None
+    simulated: bool
+    """True when no transaction exists on chain (the mock payment provider)."""
+
+
+@dataclass(frozen=True)
 class AgentRecommendation:
     """An advisory opinion. It is never sufficient to authorize a payment.
 
@@ -130,6 +155,40 @@ class EvidenceStore(Protocol):
 
 
 class AccountingConnector(Protocol):
+    """An accounting system the workflow reads payables from and writes settlements to.
+
+    Reads supply evidence for the deterministic policy; they never authorize anything. Writes happen
+    only after a settlement is confirmed, and must be idempotent by the settlement's transaction:
+    recording the same settlement twice returns the first entry with ``already_existed=True``.
+    """
+
+    name: str
+    """The name ACCOUNTING_PROVIDER selects this connector by."""
+
+    requires_measured_fee: bool
+    """True when the ledger books the network fee and must wait for the measured figure."""
+
+    # Optional, required on mainnet: ``supports_mainnet = True``, a ``configured`` attribute and a
+    # ``probe()`` method. Arc mainnet refuses a connector without all three.
+
+    def writeback_blocker(self) -> str | None:
+        """None when settlements can be recorded, otherwise a stable code saying why not.
+
+        A blocker is configuration, not a passing condition: the worker does not retry it.
+        """
+        ...
+
+    def record_payment(self, invoice: InvoiceRecord, settlement: Settlement) -> ERPWriteResult:
+        """Book the supplier payment for exactly ``settlement.amount_units`` against the payable."""
+        ...
+
+    def record_fee(self, invoice: InvoiceRecord, settlement: Settlement) -> ERPWriteResult | None:
+        """Book the absorbed network fee as this deployment's own expense; None when there is none."""
+        ...
+
+    # Optional: ``probe() -> str`` makes one harmless read that proves the connector can reach its
+    # ledger, returning a short description or raising. The Setup screen's live checks call it.
+
     def get_invoice_evidence(self, invoice: InvoiceRecord) -> AccountingEvidence: ...
     def import_invoice(self, external_id: str) -> tuple[InvoiceRecord, AccountingEvidence]: ...
     def list_receivables(self) -> list[Receivable]:
@@ -144,25 +203,6 @@ class AccountingConnector(Protocol):
         the agent's authority. Defaults to none when a connector has no way to enumerate.
         """
         return []
-    def find_payment_entry(self, payment_reference: str) -> dict | None: ...
-    def create_payment_entry(
-        self,
-        invoice: InvoiceRecord,
-        tx_hash: str,
-        mapping: PaymentMapping,
-        posting_date: date | None = None,
-    ) -> ERPWriteResult: ...
-
-    def create_fee_expense(
-        self,
-        invoice: InvoiceRecord,
-        tx_hash: str,
-        fee_units: int,
-        mapping: PaymentMapping,
-        posting_date: date | None = None,
-    ) -> ERPWriteResult | None:
-        """Book the network fee we absorbed as our own expense. ``None`` when there is no fee."""
-        ...
 
 
 class PaymentProvider(Protocol):

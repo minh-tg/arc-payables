@@ -44,6 +44,16 @@ class MockAccountingConnector:
         self.entries: dict[str, dict[str, Any]] = {}
         self.fail_next_write = False
 
+def create_accounting_connector(settings, store) -> "MockAccountingConnector":
+    """Entry-point factory for ACCOUNTING_PROVIDER=mock."""
+    return MockAccountingConnector(
+        store,
+        invoice_currency=settings.frappe_invoice_currency or "USD",
+        settlement_currency=settings.settlement_currency,
+        settlement_to_invoice_rate=settings.settlement_to_invoice_rate,
+    )
+
+
 class MockErpError(RuntimeError):
     """A mock connector failure that says which kind it is.
 
@@ -68,6 +78,8 @@ class MockAccountingConnector:
     such a payable, and stays unpayable while it has none.
     """
 
+    name = "mock"
+
     def __init__(
         self,
         store: SQLiteEvidenceStore,
@@ -75,8 +87,14 @@ class MockAccountingConnector:
         invoice_currency: str = "USD",
         settlement_currency: str = "USDC",
         settlement_to_invoice_rate: Decimal = Decimal(1),
+        requires_measured_fee: bool = False,
+        writeback_blocker: str | None = None,
     ):
         self.store = store
+        # A simulated ledger books whatever fee it is handed. Tests that exercise the path where the
+        # ledger must wait for a measured fee, or refuses writeback, turn these on.
+        self.requires_measured_fee = requires_measured_fee
+        self._writeback_blocker = writeback_blocker
         self.entries: dict[str, dict[str, Any]] = {}
         self.fee_entries: dict[str, dict[str, Any]] = {}
         # Refused before anything was written: definite, so the retry backs off.
@@ -222,6 +240,34 @@ class MockAccountingConnector:
     def find_payment_entry(self, payment_reference: str) -> dict | None:
         return self.entries.get(payment_reference)
 
+    def writeback_blocker(self) -> str | None:
+        return self._writeback_blocker
+
+    def mapping(self) -> PaymentMapping:
+        """A demo ledger with the same shape as ERPNext's, so the fee logic is exercised identically."""
+        return PaymentMapping(
+            company="Demo Company",
+            paid_from="USDC Wallet - Demo",
+            paid_to="Accounts Payable - Demo",
+            mode_of_payment="Arc Testnet",
+            source_currency="USDC",
+            target_currency="USD",
+            company_currency="USD",
+            invoice_currency="USD",
+            source_exchange_rate="1",
+            target_exchange_rate="1",
+            fee_account="Network Fees - Demo",
+            fee_currency="USD",
+            cost_center="Main - Demo",
+        )
+
+    def record_payment(self, invoice: InvoiceRecord, settlement) -> ERPWriteResult:
+        return self.create_payment_entry(invoice, settlement.transaction_hash, self.mapping(), settlement.settled_on)
+
+    def record_fee(self, invoice: InvoiceRecord, settlement) -> ERPWriteResult | None:
+        return self.create_fee_expense(invoice, settlement.transaction_hash, settlement.fee_units, self.mapping(),
+                                       settlement.settled_on)
+
     def create_payment_entry(
         self,
         invoice: InvoiceRecord,
@@ -245,6 +291,11 @@ class MockAccountingConnector:
             "docstatus": 1,
             "mapping": mapping.__dict__,
         }
+        # A ledger that records a payment no longer owes the payable, exactly as ERPNext reports a
+        # fully allocated Purchase Invoice as paid. Without this the payable stayed open for ever.
+        payable = self.payable(invoice.purchase_invoice_id)
+        if payable is not None:
+            self.store.seed_fixture("erp_payable", invoice.purchase_invoice_id, {**payable, "status": "PAID"})
         if self.unsure_next_write:
             self.unsure_next_write = False
             raise MockErpError("mock ERPNext lost the response after its idempotent write committed", uncertain=True)

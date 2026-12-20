@@ -831,3 +831,22 @@ def test_an_invoice_of_the_configured_company_keeps_its_status():
     invoice, _ = connector.import_invoice("PINV-1")
 
     assert connector.get_invoice_evidence(invoice).invoice_status == "UNPAID"
+
+
+def test_a_settlement_is_referenced_by_its_own_chain_not_the_configured_network():
+    """The reference names the network the payment was signed for, whatever the deployment says now."""
+    from arc_payables.domain import ARC_TESTNET_CHAIN_ID
+
+    from mainnet_settings import MAINNET
+
+    mainnet = FrappeAccountingConnector(_settings(**MAINNET))
+    assert mainnet.payment_reference("0xab", ARC_TESTNET_CHAIN_ID) == "ARC-TESTNET:0xab"
+    assert mainnet.fee_reference("0xab", ARC_TESTNET_CHAIN_ID) == "ARC-TESTNET-FEE:0xab"
+    assert mainnet.payment_reference("0xab") == "ARC:0xab"
+
+
+def test_the_connector_owns_its_mapping_and_reports_what_blocks_writeback():
+    ready = FrappeAccountingConnector(_settings())
+    assert ready.writeback_blocker() is None
+    assert ready.mapping().company == COMPANY and ready.mapping().fee_account == FEE_ACCOUNT
+    assert FrappeAccountingConnector(_settings(frappe_company=None)).writeback_blocker() == "ACCOUNTING_MAPPING_INCOMPLETE"

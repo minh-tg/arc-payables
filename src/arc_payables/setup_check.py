@@ -119,11 +119,20 @@ def _accounting_group(settings: Any) -> Group:
                 Requirement("FRAPPE_TARGET_EXCHANGE_RATE", "frappe_target_exchange_rate", "The party-currency rate is unstated."),
             ),
         )
+    if settings.accounting_provider == "mock":
+        return Group(
+            "Accounting (mock)",
+            "Nothing to configure: the connector reads the records in the local database.",
+            (
+                Requirement("ACCOUNTING_PROVIDER", "accounting_provider", "The payable would be read from ERPNext."),
+            ),
+        )
     return Group(
-        "Accounting (mock)",
-        "Nothing to configure: the connector reads the records in the local database.",
+        f"Accounting ({settings.accounting_provider})",
+        "An installed connector package. Its own settings are described in that package's documentation; "
+        "Setup checks show whether it can reach the ledger.",
         (
-            Requirement("ACCOUNTING_PROVIDER", "accounting_provider", "The payable would be read from ERPNext."),
+            Requirement("ACCOUNTING_PROVIDER", "accounting_provider", "The payable would be read from mock records."),
         ),
     )
 
@@ -402,15 +411,13 @@ def _chain_check(settings: Any, *, rpc: Any, provider_view: Any, verify: Any) ->
 
 def _accounting_check(workflow: Any, settings: Any) -> dict[str, Any]:
     connector = workflow.accounting
-    if settings.accounting_provider != "frappe":
+    if settings.accounting_provider == "mock":
         return {"name": "accounting", "ok": True, "detail": "the mock connector reads local records; there is nothing to reach."}
-    reader = getattr(connector, "list_documents", None)
-    if reader is None:
+    probe = getattr(connector, "probe", None)
+    if probe is None:
         return {"name": "accounting", "ok": True, "detail": "this connector has no read to probe."}
     try:
-        # One read that proves the URL, the credentials and the permissions together, and whose
-        # failure the connector already classifies.
-        rows = reader("Company", [], ["name"], limit=1)
+        detail = probe()
     except Exception as exc:
         return {"name": "accounting", "ok": False, "detail": f"{type(exc).__name__}: {exc}"[:200]}
-    return {"name": "accounting", "ok": True, "detail": f"the ledger answered with {len(rows)} company record(s)"}
+    return {"name": "accounting", "ok": True, "detail": str(detail)[:200]}

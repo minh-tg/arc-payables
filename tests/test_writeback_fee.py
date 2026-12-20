@@ -54,8 +54,8 @@ def _step(report, name):
 def _runtime(tmp_path: Path, *, deferred_fee: bool = True, accounting_ready: bool = True):
     """A Frappe-configured workflow over a mock connector, so the fee path is real and offline.
 
-    Only `accounting_provider` decides that the network fee has to be booked as its own expense
-    entry, and that is the path where an unreadable fee disables the writeback.
+    The connector decides that the network fee must be measured before it is booked, and whether
+    writeback is configured; the mock is told to behave as ERPNext does here.
     """
     values = dict(FRAPPE_READY)
     if not accounting_ready:
@@ -69,7 +69,11 @@ def _runtime(tmp_path: Path, *, deferred_fee: bool = True, accounting_ready: boo
     store = SQLiteEvidenceStore(settings.database_path)
     store.initialize()
     legitimate_id, _ = seed_demo(store)
-    accounting = MockAccountingConnector(store, invoice_currency="USD", settlement_to_invoice_rate=Decimal("1"))
+    accounting = MockAccountingConnector(
+        store, invoice_currency="USD", settlement_to_invoice_rate=Decimal("1"),
+        requires_measured_fee=True,
+        writeback_blocker=None if accounting_ready else "ACCOUNTING_MAPPING_INCOMPLETE",
+    )
     payment = MockPaymentProvider(store, fee_units=10_000, deferred_fee=deferred_fee)
     app = create_app(settings=settings, store=store, accounting=accounting, payment_provider=payment)
     return {

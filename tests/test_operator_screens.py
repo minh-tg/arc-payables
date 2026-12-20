@@ -208,8 +208,8 @@ def test_a_broken_accounting_probe_is_reported_not_raised(runtime, monkeypatch):
     def broken(*args, **kwargs):
         raise RuntimeError("the ledger refused the credentials")
 
-    # The mock connector has no read to probe at all, so the probe is attached to the instance.
-    monkeypatch.setattr(runtime["accounting"], "list_documents", broken, raising=False)
+    # The mock connector has no probe of its own, so a failing one is attached to the instance.
+    monkeypatch.setattr(runtime["accounting"], "probe", broken, raising=False)
     outcome = live_checks(runtime["workflow"], settings)
 
     accounting = next(check for check in outcome["checks"] if check["name"] == "accounting")

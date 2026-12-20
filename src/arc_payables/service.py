@@ -28,7 +28,7 @@ from .domain import (
     utcnow,
 )
 from .policy import OVERRIDABLE_CHECKS, DeterministicPolicy, accounting_source_consistency, load_invoice_history
-from .ports import AccountingConnector, AgentRecommendation, PaymentMapping, PaymentProvider, PermitSigner
+from .ports import AccountingConnector, AgentRecommendation, PaymentProvider, PermitSigner, Settlement
 from .screening import FixtureScreeningProvider, ScreeningResult
 from .settings import Settings
 from .store import DuplicateInvoiceNumber, PaymentAttemptChanged, ReviewerRevoked, SQLiteEvidenceStore, canonical_json, invoice_to_dict
@@ -784,8 +784,8 @@ class APWorkflow:
         fails, the first is remembered, so a retry books only what is missing rather than resubmitting
         the payment.
         """
-        is_frappe = self.settings.accounting_provider == "frappe"
-        if is_frappe and payment.get("fee_units") is None:
+        requires_fee = bool(getattr(self.accounting, "requires_measured_fee", False))
+        if requires_fee and payment.get("fee_units") is None:
             # Before concluding the fee is unknowable, ask once more. This is the only thing that can
             # move a payment disabled for a missing fee, and without it no retry ever can.
             payment = self._reread_settlement_fee(invoice, payment) or payment
@@ -794,10 +794,29 @@ class APWorkflow:
         if payment.get("erp_entry_id") and not fee_outstanding:
             self._update_payment(invoice.id, payment, {"erp_status": "RECORDED", "erp_claimed_at": None}, WorkflowState.ERP_RECORDED.value, "ERP_WRITEBACK_ALREADY_RECORDED", {"payment_entry_id": payment["erp_entry_id"]})
             return "ALREADY_RECORDED"
-        if is_frappe and not self.settings.frappe_accounting_ready:
-            self._update_payment(invoice.id, payment, {"erp_status": "DISABLED", "erp_error_code": "ACCOUNTING_MAPPING_INCOMPLETE"}, WorkflowState.ERP_PENDING.value, "ERP_WRITEBACK_DISABLED", {"reason": "accounting mapping not configured"})
+        # Plug-in code, run after the money moved: a connector that raises here records a writeback
+        # failure to retry, and one without the method is treated as ready.
+        check = getattr(self.accounting, "writeback_blocker", None)
+        try:
+            blocker = check() if check is not None else None
+        except Exception as exc:
+            # This call has not taken the writeback claim yet, so it must not release one another
+            # writer holds.
+            return self._record_erp_failure(invoice, payment, exc, "erp_status", release_claim=False)
+        if blocker:
+            # Configuration, not a passing condition: the worker skips a blocked payment until a person
+            # retries it, so a blocker is recorded once instead of on every pass.
+            self._update_payment(invoice.id, payment, {"erp_status": "DISABLED", "erp_error_code": blocker, "erp_blocked": True}, WorkflowState.ERP_PENDING.value, "ERP_WRITEBACK_DISABLED", {"reason": blocker})
             return "DISABLED"
-        if is_frappe and payment.get("fee_units") is None:
+        if payment.get("erp_blocked") or (
+            payment.get("erp_status") == "DISABLED" and payment.get("erp_error_code") in {"ACCOUNTING_MAPPING_INCOMPLETE"}
+        ):
+            # The blocker cleared. Drop the mark and its code before anything else is written, so a
+            # passing failure from here on is retried by the worker like any other.
+            self._update_payment(invoice.id, payment, {"erp_blocked": None, "erp_error_code": None, "erp_status": "PENDING"},
+                                 payment.get("state") or WorkflowState.ERP_PENDING.value, "ERP_WRITEBACK_UNBLOCKED", {})
+            payment = self.store.get_payment(invoice.id) or payment
+        if requires_fee and payment.get("fee_units") is None:
             # A fee the provider cannot name is a deferral, not a failure. Back off like a failed
             # writeback rather than re-reading the provider on every pass and writing an event each
             # time, and leave it retryable so the payment is not stranded in the ledger's debt.
@@ -819,14 +838,21 @@ class APWorkflow:
             return "DISABLED"
         if not self.store.claim_erp_writeback(invoice.id, lease_seconds=self.settings.writeback_lease_seconds):
             return "IN_PROGRESS"
-        mapping = self._payment_mapping()
-        settled_on = self._settlement_date(payment)
+        settlement = Settlement(
+            payment_id=payment["payment_id"],
+            transaction_hash=payment["transaction_hash"],
+            chain_id=int(payment["permit"]["chain_id"]),
+            amount_units=int(payment["permit"]["amount_units"]),
+            fee_units=fee_units,
+            settled_on=self._settlement_date(payment),
+            simulated=self.settings.payment_provider == "mock",
+        )
 
         payment_entry_id = payment.get("erp_entry_id")
         already_existed = False
         if not payment_entry_id:
             try:
-                result = self.accounting.create_payment_entry(invoice, payment["transaction_hash"], mapping, settled_on)
+                result = self.accounting.record_payment(invoice, settlement)
             except Exception as exc:
                 return self._record_erp_failure(invoice, payment, exc, "erp_status")
             payment_entry_id = result.payment_entry_id
@@ -835,7 +861,7 @@ class APWorkflow:
         fee_entry_id = payment.get("erp_fee_entry_id")
         if fee_outstanding:
             try:
-                fee_result = self.accounting.create_fee_expense(invoice, payment["transaction_hash"], fee_units, mapping, settled_on)
+                fee_result = self.accounting.record_fee(invoice, settlement)
             except Exception as exc:
                 # The payment is in the ledger; only the fee expense is missing. Record the payment
                 # entry so the retry cannot book it twice, and leave the invoice short of ERP_RECORDED.
@@ -873,6 +899,7 @@ class APWorkflow:
 
         updates = {
             "erp_status": "RECORDED",
+            "erp_blocked": None,
             "erp_entry_id": payment_entry_id,
             "erp_claimed_at": None,
             "erp_fee_status": "RECORDED" if fee_units > 0 else "NOT_APPLICABLE",
@@ -895,7 +922,8 @@ class APWorkflow:
         )
         return "RECORDED"
 
-    def _record_erp_failure(self, invoice: InvoiceRecord, payment: dict, exc: Exception, status_field: str) -> str:
+    def _record_erp_failure(self, invoice: InvoiceRecord, payment: dict, exc: Exception, status_field: str,
+                            *, release_claim: bool = True) -> str:
         """Record a failed writeback, and decide when it is worth trying again.
 
         An uncertain failure is not the same as a refusal. The write may have committed, so the retry
@@ -914,7 +942,8 @@ class APWorkflow:
         else:
             updates["erp_attempts"] = attempts + 1
             updates["erp_next_attempt_at"] = self._next_writeback_attempt(attempts + 1)
-            updates["erp_claimed_at"] = None
+            if release_claim:
+                updates["erp_claimed_at"] = None
         self._update_payment(
             invoice.id,
             payment,
@@ -946,40 +975,6 @@ class APWorkflow:
             cap=self.settings.writeback_backoff_max_seconds,
         )
         return (utcnow() + timedelta(seconds=delay)).isoformat()
-
-    def _payment_mapping(self) -> PaymentMapping:
-        if self.settings.accounting_provider == "frappe":
-            return PaymentMapping(
-                company=self.settings.frappe_company or "",
-                paid_from=self.settings.frappe_paid_from_account or "",
-                paid_to=self.settings.frappe_paid_to_account or "",
-                mode_of_payment=self.settings.frappe_mode_of_payment or "",
-                source_currency=self.settings.frappe_settlement_currency or "",
-                target_currency=self.settings.frappe_target_currency or "",
-                company_currency=self.settings.frappe_company_currency or "",
-                invoice_currency=self.settings.frappe_invoice_currency or "",
-                source_exchange_rate=str(self.settings.frappe_source_exchange_rate),
-                target_exchange_rate=str(self.settings.frappe_target_exchange_rate),
-                fee_account=self.settings.frappe_fee_account or "",
-                fee_currency=self.settings.frappe_fee_currency or "",
-                cost_center=self.settings.frappe_cost_center or "",
-            )
-        # Mock accounting mirrors the same shape so the fee logic is exercised identically.
-        return PaymentMapping(
-            company="Demo Company",
-            paid_from="USDC Wallet - Demo",
-            paid_to="Accounts Payable - Demo",
-            mode_of_payment="Arc Testnet",
-            source_currency="USDC",
-            target_currency="USD",
-            company_currency="USD",
-            invoice_currency="USD",
-            source_exchange_rate="1",
-            target_exchange_rate="1",
-            fee_account="Network Fees - Demo",
-            fee_currency="USD",
-            cost_center="Main - Demo",
-        )
 
     def get_invoice(self, invoice_id: str) -> dict[str, Any]:
         invoice = self._invoice_or_404(invoice_id)

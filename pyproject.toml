@@ -40,6 +40,10 @@ arc-payables-alert-test = "arc_payables.alert_cli:main"
 arc-payables-anchor = "arc_payables.anchor:main"
 arc-payables-dossier = "arc_payables.dossier:main"
 
+[project.entry-points."arc_payables.accounting_connectors"]
+mock = "arc_payables.mock_adapters:create_accounting_connector"
+frappe = "arc_payables.frappe_adapter:create_accounting_connector"
+
 [tool.hatch.build.targets.wheel]
 packages = ["src/arc_payables"]
 

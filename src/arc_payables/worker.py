@@ -417,7 +417,13 @@ def _needs_writeback(payment: dict, state: str) -> bool:
         return False
     if payment.get("confirmation_status") != "CONFIRMED":
         return False
-    if payment.get("erp_error_code") in PERMANENT_WRITEBACK_DISABLES:
+    if payment.get("erp_status") == "DISABLED" and (
+        payment.get("erp_blocked") or payment.get("erp_error_code") in PERMANENT_WRITEBACK_DISABLES
+    ):
+        # Skipped only while the writeback is still disabled by a connector's blocker, whatever its
+        # code; records from before erp_blocked existed are recognised by the built-in's one code.
+        # Any later attempt moves erp_status off DISABLED, so a leftover mark or code never keeps a
+        # retryable failure out of the worker.
         return False
     return True
 

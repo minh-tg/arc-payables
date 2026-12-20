@@ -47,6 +47,11 @@ so the books must not present it as an Arc transaction."""
 SIMULATED_FEE_REFERENCE = "SIMULATED-FEE:{tx_hash}"
 
 
+def create_accounting_connector(settings, store) -> "FrappeAccountingConnector":
+    """Entry-point factory for ACCOUNTING_PROVIDER=frappe."""
+    return FrappeAccountingConnector(settings)
+
+
 class FrappeAdapterError(RuntimeError):
     def __init__(self, status_code: int | None, operation: str, *, uncertain: bool | None = None):
         self.status_code = status_code
@@ -56,6 +61,12 @@ class FrappeAdapterError(RuntimeError):
 
 class FrappeAccountingConnector:
     """Frappe REST API v1 adapter; it never creates ERP documents before settlement."""
+
+    name = "frappe"
+    #: ERPNext books the fee as its own Journal Entry, so it waits for the measured figure.
+    requires_measured_fee = True
+    #: Exercised against a live ERPNext sandbox, including a real Arc Testnet payment booked from a bill.
+    supports_mainnet = True
 
     def __init__(self, settings: Settings, client: httpx.Client | None = None):
         self.settings = settings
@@ -68,15 +79,57 @@ class FrappeAccountingConnector:
         """True when payments come from the mock provider and no transaction exists on chain."""
         return str(getattr(self.settings, "payment_provider", "") or "").lower() == "mock"
 
-    def payment_reference(self, tx_hash: str) -> str:
+    def _reference_prefix(self, chain_id: int | None) -> str:
+        """The network prefix for a settlement on this chain, or the configured network's."""
+        from .domain import network_for_chain_id
+
+        network = network_for_chain_id(chain_id) if chain_id is not None else None
+        return (network or self.settings.network).reference_prefix
+
+    def payment_reference(self, tx_hash: str, chain_id: int | None = None) -> str:
         """The Payment Entry reference for a settlement. Writing and finding use this one method."""
         return (SIMULATED_PAYMENT_REFERENCE if self.simulated else PAYMENT_REFERENCE).format(
-            prefix=self.settings.network.reference_prefix, tx_hash=tx_hash)
+            prefix=self._reference_prefix(chain_id), tx_hash=tx_hash)
 
-    def fee_reference(self, tx_hash: str) -> str:
+    def fee_reference(self, tx_hash: str, chain_id: int | None = None) -> str:
         """The fee Journal Entry reference for a settlement."""
         return (SIMULATED_FEE_REFERENCE if self.simulated else FEE_REFERENCE).format(
-            prefix=self.settings.network.reference_prefix, tx_hash=tx_hash)
+            prefix=self._reference_prefix(chain_id), tx_hash=tx_hash)
+
+    def writeback_blocker(self) -> str | None:
+        return None if self.settings.frappe_accounting_ready else "ACCOUNTING_MAPPING_INCOMPLETE"
+
+    def probe(self) -> str:
+        """One read that proves the URL, the credentials and the permissions together."""
+        rows = self.list_documents("Company", [], ["name"], limit=1)
+        return f"the ledger answered with {len(rows)} company record(s)"
+
+    def mapping(self) -> PaymentMapping:
+        """The configured ERPNext accounts, currencies and rates a settlement is booked with."""
+        settings = self.settings
+        return PaymentMapping(
+            company=settings.frappe_company or "",
+            paid_from=settings.frappe_paid_from_account or "",
+            paid_to=settings.frappe_paid_to_account or "",
+            mode_of_payment=settings.frappe_mode_of_payment or "",
+            source_currency=settings.frappe_settlement_currency or "",
+            target_currency=settings.frappe_target_currency or "",
+            company_currency=settings.frappe_company_currency or "",
+            invoice_currency=settings.frappe_invoice_currency or "",
+            source_exchange_rate=str(settings.frappe_source_exchange_rate),
+            target_exchange_rate=str(settings.frappe_target_exchange_rate),
+            fee_account=settings.frappe_fee_account or "",
+            fee_currency=settings.frappe_fee_currency or "",
+            cost_center=settings.frappe_cost_center or "",
+        )
+
+    def record_payment(self, invoice: InvoiceRecord, settlement) -> ERPWriteResult:
+        return self.create_payment_entry(invoice, settlement.transaction_hash, self.mapping(), settlement.settled_on,
+                                         chain_id=settlement.chain_id)
+
+    def record_fee(self, invoice: InvoiceRecord, settlement) -> ERPWriteResult | None:
+        return self.create_fee_expense(invoice, settlement.transaction_hash, settlement.fee_units, self.mapping(),
+                                       settlement.settled_on, chain_id=settlement.chain_id)
 
     def fee_source(self) -> str:
         """Where the fee figure comes from, for the remark on the fee entry."""
@@ -344,8 +397,10 @@ class FrappeAccountingConnector:
         tx_hash: str,
         mapping: PaymentMapping,
         posting_date: date | None = None,
+        *,
+        chain_id: int | None = None,
     ) -> ERPWriteResult:
-        reference = self.payment_reference(tx_hash)
+        reference = self.payment_reference(tx_hash, chain_id)
         existing = self.find_payment_entry(reference)
         if existing:
             self._verify_existing_entry(existing, invoice, mapping)
@@ -412,6 +467,8 @@ class FrappeAccountingConnector:
         fee_units: int,
         mapping: PaymentMapping,
         posting_date: date | None = None,
+        *,
+        chain_id: int | None = None,
     ) -> ERPWriteResult | None:
         """Book the Arc network fee as our own expense, keyed to the transaction.
 
@@ -421,7 +478,7 @@ class FrappeAccountingConnector:
         """
         if fee_units <= 0:
             return None
-        reference = self.fee_reference(tx_hash)
+        reference = self.fee_reference(tx_hash, chain_id)
         existing = self.find_fee_expense(reference)
         if existing:
             self._verify_existing_fee_entry(existing, fee_units, mapping)

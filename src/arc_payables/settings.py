@@ -6,8 +6,8 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field, model_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic import Field, field_validator, model_validator
+from pydantic_settings import BaseSettings, PydanticBaseSettingsSource, SettingsConfigDict
 
 # Live endpoints and credentials the hosted demo profile refuses. The failure names the variable
 # and never reads its value into the message, because a startup log must not carry a secret.
@@ -82,6 +82,29 @@ def _hosted_violation(values: dict[str, object]) -> str | None:
     return None
 
 
+class _WithoutConnectorSettings(PydanticBaseSettingsSource):
+    """The .env source minus settings that belong to an installed plug-in connector.
+
+    A connector reads its own settings, named with its entry-point name as prefix (XERO_* for a
+    connector named xero). Without this, putting them in .env would stop the service starting,
+    because unknown names are refused to catch typos; that refusal still applies to everything else.
+    """
+
+    def __init__(self, settings_cls, inner: PydanticBaseSettingsSource):
+        super().__init__(settings_cls)
+        self.inner = inner
+
+    def get_field_value(self, field, field_name):  # pragma: no cover - __call__ is used instead
+        return None, field_name, False
+
+    def __call__(self) -> dict[str, object]:
+        from .connectors import BUILT_IN, available
+
+        prefixes = tuple(f"{name}_" for name in available() if name not in BUILT_IN)
+        return {key: value for key, value in self.inner().items()
+                if not (prefixes and key.lower().startswith(prefixes) and key.lower() not in Settings.model_fields)}
+
+
 class Settings(BaseSettings):
     # `extra="forbid"`: a settings name that does not exist must fail, not be dropped. The unit
     # values (`max_invoice_units`, `min_reserve_units`) are derived properties, so passing them as
@@ -91,6 +114,10 @@ class Settings(BaseSettings):
         env_file=".env", env_file_encoding="utf-8", case_sensitive=False, extra="forbid"
     )
 
+    @classmethod
+    def settings_customise_sources(cls, settings_cls, init_settings, env_settings, dotenv_settings, file_secret_settings):
+        return init_settings, env_settings, _WithoutConnectorSettings(settings_cls, dotenv_settings), file_secret_settings
+
     app_name: str = "Arc Payables AP Agent"
     environment: str = "local"
     # Hosted demo profile. HOSTED_DEMO=1 must refuse to start with a live provider or a live
@@ -99,7 +126,9 @@ class Settings(BaseSettings):
     hosted_demo: bool = False
     database_path: Path = Path("data/arc_payables.sqlite3")
     payment_provider: Literal["mock", "circle", "local"] = "mock"
-    accounting_provider: Literal["mock", "frappe"] = "mock"
+    # Any installed accounting connector by name; "mock" and "frappe" are built in. See
+    # arc_payables.connectors for how a package registers one.
+    accounting_provider: str = "mock"
     # Which Arc network payments are signed for and sent on. Mainnet moves real USDC through a
     # guard contract that has not had an external audit, so it also needs the acknowledgement below.
     arc_network: Literal["testnet", "mainnet"] = "testnet"
@@ -214,6 +243,18 @@ class Settings(BaseSettings):
             if "approver" in roles and ({"operator", "payer", "admin"} & set(roles)):
                 raise ValueError("Approver credentials must be separate from operator, payer and admin credentials.")
         return self
+
+    @field_validator("accounting_provider")
+    @classmethod
+    def known_accounting_connector(cls, value: str) -> str:
+        from .connectors import available
+
+        name = value.strip().lower()
+        if name not in available():
+            raise ValueError(
+                f"ACCOUNTING_PROVIDER={name!r} names no installed connector; installed: {', '.join(sorted(available()))}."
+            )
+        return name
 
     @model_validator(mode="after")
     def validate_network(self):
