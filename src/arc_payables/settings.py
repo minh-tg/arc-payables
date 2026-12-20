@@ -74,6 +74,8 @@ def _hosted_violation(values: dict[str, object]) -> str | None:
         return "Hosted demo requires ACCOUNTING_PROVIDER=mock."
     if values.get("screening_provider") != "fixture":
         return "Hosted demo requires SCREENING_PROVIDER=fixture."
+    if (values.get("arc_network") or "testnet") != "testnet":
+        return "Hosted demo requires ARC_NETWORK=testnet."
     for name in hosted_forbidden_fields():
         if values.get(name):
             return f"Hosted demo must not set {name.upper()}."
@@ -98,6 +100,10 @@ class Settings(BaseSettings):
     database_path: Path = Path("data/arc_payables.sqlite3")
     payment_provider: Literal["mock", "circle", "local"] = "mock"
     accounting_provider: Literal["mock", "frappe"] = "mock"
+    # Which Arc network payments are signed for and sent on. Mainnet moves real USDC through a
+    # guard contract that has not had an external audit, so it also needs the acknowledgement below.
+    arc_network: Literal["testnet", "mainnet"] = "testnet"
+    arc_mainnet_acknowledge_unaudited_guard: bool = False
     policy_version: str = "arc-payables-ap-v1"
     # Background worker. The loop reconciles, retries and re-screens on its own; paying on its own
     # is opt-in, because deciding when to spend unattended is a policy choice and not a default.
@@ -207,6 +213,30 @@ class Settings(BaseSettings):
         return self
 
     @model_validator(mode="after")
+    def validate_network(self):
+        """Fill network defaults, and refuse mainnet unless it was asked for in full."""
+        network = self.network
+        if not self.circle_rpc_url:
+            self.circle_rpc_url = network.rpc_url
+        if not self.local_payment_rpc_url:
+            self.local_payment_rpc_url = network.rpc_url
+        if self.arc_network == "mainnet":
+            if not self.arc_mainnet_acknowledge_unaudited_guard:
+                raise ValueError(
+                    "ARC_NETWORK=mainnet moves real USDC through a PaymentGuard contract that has not been "
+                    "audited. Set ARC_MAINNET_ACKNOWLEDGE_UNAUDITED_GUARD=true to accept that."
+                )
+            if self.payment_provider == "mock":
+                raise ValueError("ARC_NETWORK=mainnet needs PAYMENT_PROVIDER=circle or local; mock payments are testnet only.")
+        return self
+
+    @property
+    def network(self):
+        from .domain import arc_network
+
+        return arc_network(self.arc_network)
+
+    @model_validator(mode="after")
     def validate_hosted_profile(self):
         """HOSTED_DEMO=1 is mock-only: it refuses every live provider and credential.
 
@@ -220,6 +250,7 @@ class Settings(BaseSettings):
                 "payment_provider": self.payment_provider,
                 "accounting_provider": self.accounting_provider,
                 "screening_provider": self.screening_provider,
+                "arc_network": self.arc_network,
                 **{name: getattr(self, name) for name in hosted_forbidden_fields()},
             }
         )
@@ -309,7 +340,8 @@ class Settings(BaseSettings):
     circle_wallet_id: str | None = None
     circle_wallet_address: str | None = None
     circle_guard_address: str | None = None
-    circle_rpc_url: str = "https://rpc.testnet.arc.io"
+    # Empty means the configured network's public endpoint.
+    circle_rpc_url: str | None = None
     # Circle's real API base by default; overridable so the documented integration can be
     # exercised against the local credential-free test executor.
     circle_api_base_url: str = "https://api.circle.com/v1/w3s"
@@ -333,7 +365,7 @@ class Settings(BaseSettings):
     # only, and the guard's on-chain budget limits apply exactly as they do for Circle.
     local_payment_private_key: str | None = Field(default=None, repr=False)
     local_payment_address: str | None = None
-    local_payment_rpc_url: str = "https://rpc.testnet.arc.io"
+    local_payment_rpc_url: str | None = None
     local_payment_guard_address: str | None = None
     local_payment_timeout_seconds: float = 20.0
     local_payment_receipt_timeout_seconds: float = 90.0
@@ -455,6 +487,7 @@ def get_settings() -> Settings:
             "payment_provider": os.environ.get("PAYMENT_PROVIDER") or "mock",
             "accounting_provider": os.environ.get("ACCOUNTING_PROVIDER") or "mock",
             "screening_provider": os.environ.get("SCREENING_PROVIDER") or "fixture",
+            "arc_network": os.environ.get("ARC_NETWORK") or "testnet",
             **{name: os.environ.get(name.upper()) for name in hosted_forbidden_fields()},
         }
     )

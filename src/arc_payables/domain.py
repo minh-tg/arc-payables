@@ -12,6 +12,65 @@ ARC_TESTNET_CHAIN_ID = 5_042_002
 ARC_TESTNET_USDC = "0x3600000000000000000000000000000000000000"
 ARC_TESTNET_EXPLORER = "https://testnet.arcscan.app"
 
+
+@dataclass(frozen=True)
+class ArcNetwork:
+    """One Arc network: what a payment is signed for, where it is sent, and how it is shown.
+
+    A permit, a guard and a ledger reference are each bound to exactly one of these, so a record
+    made on testnet can never be read as a mainnet payment or the reverse.
+    """
+
+    name: str
+    label: str
+    chain_id: int
+    rpc_url: str
+    usdc: str
+    explorer: str
+    circle_blockchain: str
+    """The blockchain name Circle's Wallets API uses for this network."""
+
+    reference_prefix: str
+    """Prefix of the payment reference written to the accounting system."""
+
+
+ARC_TESTNET = ArcNetwork(
+    name="testnet",
+    label="Arc Testnet",
+    chain_id=ARC_TESTNET_CHAIN_ID,
+    rpc_url="https://rpc.testnet.arc.io",
+    usdc=ARC_TESTNET_USDC,
+    explorer=ARC_TESTNET_EXPLORER,
+    circle_blockchain="ARC-TESTNET",
+    reference_prefix="ARC-TESTNET",
+)
+
+ARC_MAINNET = ArcNetwork(
+    name="mainnet",
+    label="Arc mainnet",
+    chain_id=5_042,
+    rpc_url="https://rpc.mainnet.arc.io",
+    # The USDC ERC-20 interface has the same address on both networks.
+    usdc="0x3600000000000000000000000000000000000000",
+    explorer="https://explorer.arc.io",
+    circle_blockchain="ARC",
+    reference_prefix="ARC",
+)
+
+ARC_NETWORKS = {network.name: network for network in (ARC_TESTNET, ARC_MAINNET)}
+
+
+def arc_network(name: str) -> ArcNetwork:
+    """The network a deployment is configured for. An unknown name is a configuration error."""
+    try:
+        return ARC_NETWORKS[name]
+    except KeyError as exc:
+        raise ValueError(f"unknown Arc network {name!r}; expected one of {sorted(ARC_NETWORKS)}") from exc
+
+
+def network_for_chain_id(chain_id: int) -> ArcNetwork | None:
+    return next((network for network in ARC_NETWORKS.values() if network.chain_id == chain_id), None)
+
 #: Accounting states in which a payable may be paid. One definition, three readers: the
 #: deterministic policy, the advisory agent, and the connector's own discovery, so discovery
 #: cannot surface something the policy would refuse on its state alone. A partly paid invoice is
