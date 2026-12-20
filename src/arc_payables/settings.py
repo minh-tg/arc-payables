@@ -109,6 +109,9 @@ class Settings(BaseSettings):
     # is opt-in, because deciding when to spend unattended is a policy choice and not a default.
     worker_interval_seconds: int = 60
     worker_autopay: bool = False
+    # On Arc mainnet, unattended payment moves real USDC with no person on record, so it needs this
+    # second, explicit opt-in on top of WORKER_AUTOPAY.
+    worker_mainnet_autopay: bool = False
     # Discovery is a separate switch from payment. It imports and evaluates what the ledger still
     # owes, so the queue stays current without a person, but it never approves anything: an invoice
     # that fails a policy check escalates exactly as a hand-imported one would. Off in `run_pass`
