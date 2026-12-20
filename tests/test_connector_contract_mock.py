@@ -44,3 +44,25 @@ class TestMockConnector(AccountingConnectorContract):
     @pytest.fixture
     def ledger(self, tmp_path):
         return MockLedger(tmp_path)
+
+
+_shared: dict = {}
+
+
+class TestMockConnectorOnALedgerThatKeepsItsData(AccountingConnectorContract):
+    """A real sandbox keeps every payable and entry between tests; the contract must still pass."""
+
+    @pytest.fixture
+    def ledger(self, tmp_path_factory):
+        if "ledger" not in _shared:
+            _shared["ledger"] = MockLedger(tmp_path_factory.mktemp("persistent"))
+        return _shared["ledger"]
+
+
+def test_each_payable_is_settled_under_its_own_transaction():
+    from arc_payables.testing.connector_contract import _settlement
+
+    first = Payable("PINV-A", "SUP", "A", 1, "0x" + "11" * 20)
+    second = Payable("PINV-B", "SUP", "B", 1, "0x" + "11" * 20)
+    assert _settlement(first).transaction_hash != _settlement(second).transaction_hash
+    assert _settlement(first).transaction_hash == _settlement(first, fee_units=5).transaction_hash

@@ -17,6 +17,7 @@ with the ledger's own record, or a write that is not idempotent, can pay a suppl
 
 from __future__ import annotations
 
+import hashlib
 from dataclasses import dataclass, replace
 from datetime import date
 from typing import Any, Protocol
@@ -27,7 +28,6 @@ from ..domain import PAYABLE_INVOICE_STATUSES
 from ..policy import accounting_source_consistency
 from ..ports import Settlement
 
-TRANSACTION = "0x" + "c0" * 32
 CHAIN_ID = 5_042_002
 
 
@@ -55,10 +55,14 @@ class LedgerHarness(Protocol):
         ...
 
 
-def _settlement(payable: Payable, *, fee_units: int = 0, transaction: str = TRANSACTION) -> Settlement:
+def _settlement(payable: Payable, *, fee_units: int = 0) -> Settlement:
+    """A settlement for this payable. Its transaction and payment ids are derived from the payable,
+    so each payable has its own and repeated writes for one payable share them, on a sandbox that
+    keeps every entry between runs as well as on a fresh one."""
+    digest = hashlib.sha256(f"arc-payables-contract:{payable.external_id}".encode()).hexdigest()
     return Settlement(
-        payment_id="0x" + "ab" * 32,
-        transaction_hash=transaction,
+        payment_id="0x" + hashlib.sha256(digest.encode()).hexdigest(),
+        transaction_hash="0x" + digest,
         chain_id=CHAIN_ID,
         amount_units=payable.settlement_units,
         fee_units=fee_units,
