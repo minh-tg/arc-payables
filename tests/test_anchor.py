@@ -447,3 +447,34 @@ def test_the_anchor_rpc_defaults_to_the_configured_network():
     assert anchor.config_from_environment({"AUDIT_ANCHOR_ADDRESS": ANCHOR_ADDRESS}).rpc_url == "https://rpc.testnet.arc.io"
     mainnet = anchor.config_from_environment({"AUDIT_ANCHOR_ADDRESS": ANCHOR_ADDRESS}, default_rpc_url="https://rpc.mainnet.arc.io")
     assert mainnet.rpc_url == "https://rpc.mainnet.arc.io"
+
+
+def test_the_anchor_command_refuses_a_database_bound_to_the_other_network(tmp_path, monkeypatch, capsys):
+    """Publishing a testnet head to a mainnet anchor would spend real gas on the wrong record."""
+    import os
+
+    from arc_payables.runtime import build_workflow
+    from arc_payables.settings import Settings, get_settings
+
+    db = tmp_path / "testnet.sqlite3"
+    build_workflow(Settings(_env_file=None, database_path=db))
+    for name in list(os.environ):
+        if name.startswith(("ARC_", "AUTH_", "OIDC_", "PAYMENT_", "LOCAL_PAYMENT_", "DATABASE_")):
+            monkeypatch.delenv(name, raising=False)
+    monkeypatch.chdir(tmp_path)
+    for name, value in {
+        "DATABASE_PATH": str(db), "AUDIT_ANCHOR_ADDRESS": ANCHOR_ADDRESS, "ARC_NETWORK": "mainnet",
+        "ARC_MAINNET_ACKNOWLEDGE_UNAUDITED_GUARD": "true", "PAYMENT_PROVIDER": "local", "AUTH_MODE": "oidc",
+        "OIDC_ISSUER": "https://identity.example", "OIDC_CLIENT_ID": "test",
+        "OIDC_REDIRECT_URI": "https://payables.example/auth/callback", "OIDC_SUBJECT_ROLES": '{"p": ["payer"]}',
+    }.items():
+        monkeypatch.setenv(name, value)
+    get_settings.cache_clear()
+    try:
+        with pytest.raises(SystemExit) as stopped:
+            anchor.main(["verify"])
+    finally:
+        get_settings.cache_clear()
+
+    assert stopped.value.code == 2
+    assert "DATABASE_PATH" in capsys.readouterr().err
