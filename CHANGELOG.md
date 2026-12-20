@@ -7,7 +7,7 @@ a release renames that section to the new version.
 
 ## [Unreleased]
 
-The next release will be 0.2.0.
+## [0.2.0] - 2026-12-20
 
 ### Upgrading
 
