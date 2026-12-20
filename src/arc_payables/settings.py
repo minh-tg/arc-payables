@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Literal
 
 from pydantic import Field, field_validator, model_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import BaseSettings, PydanticBaseSettingsSource, SettingsConfigDict
 
 # Live endpoints and credentials the hosted demo profile refuses. The failure names the variable
 # and never reads its value into the message, because a startup log must not carry a secret.
@@ -82,6 +82,29 @@ def _hosted_violation(values: dict[str, object]) -> str | None:
     return None
 
 
+class _WithoutConnectorSettings(PydanticBaseSettingsSource):
+    """The .env source minus settings that belong to an installed plug-in connector.
+
+    A connector reads its own settings, named with its entry-point name as prefix (XERO_* for a
+    connector named xero). Without this, putting them in .env would stop the service starting,
+    because unknown names are refused to catch typos; that refusal still applies to everything else.
+    """
+
+    def __init__(self, settings_cls, inner: PydanticBaseSettingsSource):
+        super().__init__(settings_cls)
+        self.inner = inner
+
+    def get_field_value(self, field, field_name):  # pragma: no cover - __call__ is used instead
+        return None, field_name, False
+
+    def __call__(self) -> dict[str, object]:
+        from .connectors import BUILT_IN, available
+
+        prefixes = tuple(f"{name}_" for name in available() if name not in BUILT_IN)
+        return {key: value for key, value in self.inner().items()
+                if not (prefixes and key.lower().startswith(prefixes) and key.lower() not in Settings.model_fields)}
+
+
 class Settings(BaseSettings):
     # `extra="forbid"`: a settings name that does not exist must fail, not be dropped. The unit
     # values (`max_invoice_units`, `min_reserve_units`) are derived properties, so passing them as
@@ -90,6 +113,10 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_file=".env", env_file_encoding="utf-8", case_sensitive=False, extra="forbid"
     )
+
+    @classmethod
+    def settings_customise_sources(cls, settings_cls, init_settings, env_settings, dotenv_settings, file_secret_settings):
+        return init_settings, env_settings, _WithoutConnectorSettings(settings_cls, dotenv_settings), file_secret_settings
 
     app_name: str = "Arc Payables AP Agent"
     environment: str = "local"

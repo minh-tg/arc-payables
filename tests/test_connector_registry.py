@@ -86,3 +86,29 @@ def test_the_live_check_asks_a_connector_that_can_probe(tmp_path, plugins):
     workflow = build_workflow(settings)
 
     assert _accounting_check(workflow, settings) == {"name": "accounting", "ok": True, "detail": "the sample ledger answered"}
+
+
+def _start_with_dotenv(tmp_path, monkeypatch, line: str):
+    from arc_payables.settings import get_settings
+
+    (tmp_path / ".env").write_text(line + "\n")
+    monkeypatch.chdir(tmp_path)
+    get_settings.cache_clear()
+    try:
+        return get_settings()
+    finally:
+        get_settings.cache_clear()
+
+
+def test_an_installed_connectors_own_settings_may_live_in_dotenv(tmp_path, monkeypatch, plugins):
+    plugins(xero="sample_connector:create")
+    settings = _start_with_dotenv(tmp_path, monkeypatch, "XERO_CLIENT_ID=abc")
+    assert settings.accounting_provider == "mock"
+
+
+def test_a_setting_no_installed_connector_claims_is_still_refused(tmp_path, monkeypatch, plugins):
+    """The refusal of unknown names catches typos; it must survive for everything else."""
+    plugins(xero="sample_connector:create")
+    for line in ("QUICKBOOKS_CLIENT_ID=abc", "XEROX_CLIENT_ID=abc", "MIN_RESERVE_USD=5"):
+        with pytest.raises(RuntimeError, match="Extra inputs are not permitted"):
+            _start_with_dotenv(tmp_path, monkeypatch, line)
