@@ -333,3 +333,22 @@ def test_verify_arc_refuses_a_testnet_node_for_a_mainnet_deployment():
     ok, findings = verify(_rpc(), _settings(**MAINNET))
     assert ok is False
     assert any("expected Arc mainnet (5042)" in line and "refusing" in line for line in findings)
+
+
+def test_check_paymaster_refuses_a_node_that_is_not_arc_testnet():
+    """The documented paymaster transaction is on testnet; another chain's answer would mislead."""
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    from arc_payables.fake_circle import AnvilChain
+
+    root = Path(__file__).resolve().parents[1]
+    with AnvilChain(chain_id=5_042) as chain:
+        result = subprocess.run(
+            [sys.executable, str(root / "script" / "check-paymaster.py"), "--rpc-url", chain.url],
+            capture_output=True, text=True, timeout=60, cwd=root,
+            env={"PATH": __import__("os").environ["PATH"], "PYTHONPATH": str(root / "src"), "HOME": str(root)},
+        )
+    assert result.returncode == 3, result.stdout + result.stderr
+    assert "not Arc Testnet" in result.stdout
