@@ -44,6 +44,16 @@ class MockAccountingConnector:
         self.entries: dict[str, dict[str, Any]] = {}
         self.fail_next_write = False
 
+def create_accounting_connector(settings, store) -> "MockAccountingConnector":
+    """Entry-point factory for ACCOUNTING_PROVIDER=mock."""
+    return MockAccountingConnector(
+        store,
+        invoice_currency=settings.frappe_invoice_currency or "USD",
+        settlement_currency=settings.settlement_currency,
+        settlement_to_invoice_rate=settings.settlement_to_invoice_rate,
+    )
+
+
 class MockErpError(RuntimeError):
     """A mock connector failure that says which kind it is.
 

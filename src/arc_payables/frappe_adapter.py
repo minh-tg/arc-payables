@@ -47,6 +47,11 @@ so the books must not present it as an Arc transaction."""
 SIMULATED_FEE_REFERENCE = "SIMULATED-FEE:{tx_hash}"
 
 
+def create_accounting_connector(settings, store) -> "FrappeAccountingConnector":
+    """Entry-point factory for ACCOUNTING_PROVIDER=frappe."""
+    return FrappeAccountingConnector(settings)
+
+
 class FrappeAdapterError(RuntimeError):
     def __init__(self, status_code: int | None, operation: str, *, uncertain: bool | None = None):
         self.status_code = status_code
@@ -91,6 +96,11 @@ class FrappeAccountingConnector:
 
     def writeback_blocker(self) -> str | None:
         return None if self.settings.frappe_accounting_ready else "ACCOUNTING_MAPPING_INCOMPLETE"
+
+    def probe(self) -> str:
+        """One read that proves the URL, the credentials and the permissions together."""
+        rows = self.list_documents("Company", [], ["name"], limit=1)
+        return f"the ledger answered with {len(rows)} company record(s)"
 
     def mapping(self) -> PaymentMapping:
         """The configured ERPNext accounts, currencies and rates a settlement is booked with."""

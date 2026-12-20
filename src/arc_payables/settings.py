@@ -6,7 +6,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field, model_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # Live endpoints and credentials the hosted demo profile refuses. The failure names the variable
@@ -99,7 +99,9 @@ class Settings(BaseSettings):
     hosted_demo: bool = False
     database_path: Path = Path("data/arc_payables.sqlite3")
     payment_provider: Literal["mock", "circle", "local"] = "mock"
-    accounting_provider: Literal["mock", "frappe"] = "mock"
+    # Any installed accounting connector by name; "mock" and "frappe" are built in. See
+    # arc_payables.connectors for how a package registers one.
+    accounting_provider: str = "mock"
     # Which Arc network payments are signed for and sent on. Mainnet moves real USDC through a
     # guard contract that has not had an external audit, so it also needs the acknowledgement below.
     arc_network: Literal["testnet", "mainnet"] = "testnet"
@@ -214,6 +216,18 @@ class Settings(BaseSettings):
             if "approver" in roles and ({"operator", "payer", "admin"} & set(roles)):
                 raise ValueError("Approver credentials must be separate from operator, payer and admin credentials.")
         return self
+
+    @field_validator("accounting_provider")
+    @classmethod
+    def known_accounting_connector(cls, value: str) -> str:
+        from .connectors import available
+
+        name = value.strip().lower()
+        if name not in available():
+            raise ValueError(
+                f"ACCOUNTING_PROVIDER={name!r} names no installed connector; installed: {', '.join(sorted(available()))}."
+            )
+        return name
 
     @model_validator(mode="after")
     def validate_network(self):

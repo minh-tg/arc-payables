@@ -13,9 +13,8 @@ from .circle_adapter import CircleDeveloperControlledWalletProvider
 from .currency import MultiCurrencyConverter, USDCOnlyConverter
 from .ports import CurrencyConverter
 from .domain import ScreeningStatus
-from .frappe_adapter import FrappeAccountingConnector
 from .local_payment import LocalKeyPaymentProvider
-from .mock_adapters import MockAccountingConnector, MockPaymentProvider
+from .mock_adapters import MockPaymentProvider
 from .policy import DeterministicPolicy
 from .screening import build_screening_provider
 from .security import EIP712PermitSigner, build_permit_signer
@@ -64,16 +63,9 @@ def build_workflow(
     store.bind_network(settings.network.name, settings.network.chain_id, settings.network.label)
 
     if accounting is None:
-        accounting = (
-            FrappeAccountingConnector(settings)
-            if settings.accounting_provider == "frappe"
-            else MockAccountingConnector(
-                store,
-                invoice_currency=settings.frappe_invoice_currency or "USD",
-                settlement_currency=settings.settlement_currency,
-                settlement_to_invoice_rate=settings.settlement_to_invoice_rate,
-            )
-        )
+        from . import connectors
+
+        accounting = connectors.create(settings.accounting_provider, settings, store)
     if payment_provider is None:
         if settings.payment_provider == "circle":
             if settings.circle_ready:

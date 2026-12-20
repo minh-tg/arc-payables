@@ -183,6 +183,9 @@ class AccountingConnector(Protocol):
         """Book the absorbed network fee as this deployment's own expense; None when there is none."""
         ...
 
+    # Optional: ``probe() -> str`` makes one harmless read that proves the connector can reach its
+    # ledger, returning a short description or raising. The Setup screen's live checks call it.
+
     def get_invoice_evidence(self, invoice: InvoiceRecord) -> AccountingEvidence: ...
     def import_invoice(self, external_id: str) -> tuple[InvoiceRecord, AccountingEvidence]: ...
     def list_receivables(self) -> list[Receivable]:
