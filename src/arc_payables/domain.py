@@ -218,6 +218,7 @@ class SettledPayment:
     supplier_id: str
     amount_units: int
     settled_on: date
+    recipient: str | None = None
 
 
 @dataclass(frozen=True)
@@ -273,6 +274,8 @@ class Decision:
     advisory: dict[str, Any] = field(default_factory=dict)
     """Which advisory layer produced the recommendation, and on what basis. Recorded for the
     audit; it has no authority over the decision itself."""
+    review_hash: str = ""
+    """The evidence hash without the treasury balance. A human approval is bound to this."""
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -284,6 +287,7 @@ class Decision:
             "confidence": asdict(self.confidence),
             "policy_checks": [asdict(check) for check in self.checks],
             "evidence_hash": self.evidence_hash,
+            "review_hash": self.review_hash,
             "policy_version": self.policy_version,
             "evaluated_at": self.evaluated_at.isoformat(),
             "advisory": self.advisory,

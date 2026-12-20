@@ -480,6 +480,7 @@ const HUMAN_TERMS = {
   payment_timing: 'Payment due window',
   duplicate_number_same_supplier: 'Same invoice number, same supplier',
   supplier_record_changed: 'Supplier record changed recently',
+  supplier_wallet_changed: 'Supplier wallet changed since last payment',
   amount_outlier: 'Amount above supplier history',
   duplicate_number_other_supplier: 'Same invoice number, other supplier',
   similar_amount_recent: 'Similar recent amount, same supplier',
@@ -913,21 +914,4 @@ export function startRouter() {
   route();
   // Refresh health without re-rendering forms or discarding an operator's unsaved review.
   setInterval(() => { if (!document.hidden) refreshShell(); }, 30000);
-
-  // Live Server-Sent Events stream for instant console updates
-  if (typeof EventSource !== 'undefined') {
-    const key = apiKey();
-    const url = key ? `/events/stream?api_key=${encodeURIComponent(key)}` : '/events/stream';
-    try {
-      const stream = new EventSource(url);
-      stream.addEventListener('update', () => {
-        refreshShell();
-      });
-      stream.onerror = () => {
-        // Fall back gracefully to background polling interval
-      };
-    } catch (e) {
-      // EventSource fallback
-    }
-  }
 }

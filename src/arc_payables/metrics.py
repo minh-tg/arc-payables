@@ -65,6 +65,12 @@ def collect(workflow: APWorkflow, *, now: datetime | None = None) -> dict[str, A
             stuck_erp += 1
         if payment.get("fee_units") is not None:
             fee_units_total += int(payment["fee_units"])
+        # Attempts a new permit replaced are final failures. Their gas was spent and their failure
+        # happened, so both stay counted and the fee total never goes down.
+        for attempt in store.payment_attempts(invoice.id):
+            confirmations["FAILED"] = confirmations.get("FAILED", 0) + 1
+            if attempt.get("fee_units") is not None:
+                fee_units_total += int(attempt["fee_units"])
 
     # Treasury and the contract's own budgets, when the provider can report them.
     balance_units: int | None = None

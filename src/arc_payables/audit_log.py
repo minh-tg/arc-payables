@@ -131,16 +131,23 @@ def list_payments(
     """Every payment the agent has authorized, newest first, with what became of it."""
     simulated = workflow.settings.payment_provider == "mock"
     rows: list[dict[str, Any]] = []
+    def wanted(row: dict[str, Any]) -> bool:
+        if confirmation and str(row["confirmation_status"]).upper() != confirmation.upper():
+            return False
+        return not (ledger and str(row["erp_status"] or "").upper() != ledger.upper())
+
     for invoice, state in workflow.store.list_invoices():
         payment = workflow.store.get_payment(invoice.id)
         if payment is None:
             continue
-        row = _row(invoice, state, payment, simulated=simulated)
-        if confirmation and str(row["confirmation_status"]).upper() != confirmation.upper():
-            continue
-        if ledger and str(row["erp_status"] or "").upper() != ledger.upper():
-            continue
-        rows.append(row)
+        # The live attempt and the ones it replaced are filtered separately, so a failure a later
+        # attempt superseded still appears when the log is filtered for failures.
+        candidates = [{**_row(invoice, state, payment, simulated=simulated), "replaced": False}]
+        candidates += [
+            {**_row(invoice, attempt.get("state") or "FAILED", attempt, simulated=simulated), "replaced": True}
+            for attempt in workflow.store.payment_attempts(invoice.id)
+        ]
+        rows.extend(row for row in candidates if wanted(row))
 
     rows.sort(key=lambda row: (row["settled_at"] or "", row["invoice_number"]), reverse=True)
     # Totals are summed in whole units and converted once. Summing the rendered strings is how a
@@ -152,8 +159,11 @@ def list_payments(
             "settled": sum(1 for row in rows if row["outcome"]["code"] == SETTLED),
             "settled_not_recorded": sum(1 for row in rows if row["outcome"]["code"] == SETTLED_NOT_RECORDED),
             "unconfirmed": sum(1 for row in rows if row["outcome"]["code"] == UNCONFIRMED),
-            "failed": sum(1 for row in rows if row["outcome"]["code"] in {FAILED, REJECTED}),
-            "value_usdc": units_to_usdc(sum(int(row["amount_units"]) for row in rows)),
+            # A failure a retry replaced is closed; it stays in the log but needs nobody's attention.
+            "failed": sum(1 for row in rows if row["outcome"]["code"] in {FAILED, REJECTED} and not row["replaced"]),
+            "replaced_failures": sum(1 for row in rows if row["replaced"]),
+            # One amount per invoice: a replaced attempt is the same obligation, not a second one.
+            "value_usdc": units_to_usdc(sum(int(row["amount_units"]) for row in rows if not row["replaced"])),
             "fees_usdc": units_to_usdc(sum(int(row["fee_units"] or 0) for row in rows)),
         },
         "payments": rows[:limit],
@@ -179,6 +189,13 @@ def _match(workflow: Any, reference: str) -> tuple[Any, str, dict | None, str]:
         for invoice, state, payment in with_payments:
             if matcher(invoice, payment):
                 return invoice, state, payment, kind
+    # An attempt a new permit replaced is still shown in the log, so its own identifiers must open it.
+    for invoice, _state in invoices:
+        for attempt in workflow.store.payment_attempts(invoice.id):
+            if str(attempt.get("payment_id") or "") == wanted:
+                return invoice, attempt.get("state") or "FAILED", attempt, "payment_id"
+            if lowered and str(attempt.get("transaction_hash") or "").lower() == lowered:
+                return invoice, attempt.get("state") or "FAILED", attempt, "transaction_hash"
     raise LookupError(f"no payment matches {reference!r} by invoice id, transaction hash, payment id or invoice number")
 
 

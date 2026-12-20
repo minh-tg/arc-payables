@@ -37,6 +37,7 @@ from .domain import WorkflowState
 EXCLUDED_NOT_ELIGIBLE = "not_payable_now"
 EXCLUDED_BELOW_RESERVE = "would_breach_the_reserve_floor"
 EXCLUDED_EVIDENCE_UNAVAILABLE = "evidence_unavailable"
+EXCLUDED_RETRY_REQUIRES_PERSON = "retry_requires_person"
 
 DISCOUNT_RANK_WINDOW_DAYS = 3
 DUE_IMMINENT_DAYS = 1
@@ -204,7 +205,17 @@ class PaymentPrioritiser:
         for invoice, state in self.workflow.store.list_invoices():
             # Advice cannot rank an already-authorized payment as a new obligation. The worker
             # also cannot promote a received, held or human-escalated invoice by planning it.
-            if invoice.id in self.omitted or self.workflow.store.get_payment(invoice.id) is not None:
+            if invoice.id in self.omitted:
+                continue
+            payment = self.workflow.store.get_payment(invoice.id)
+            if payment is not None:
+                # A failed payment leaves the invoice owed, so the plan and the forecast still show it,
+                # as an obligation only a person can pay again. The worker never plans a retry.
+                if payment.get("state") == WorkflowState.FAILED.value and not self.worker_only:
+                    blocked.append(_blocked(
+                        invoice, EXCLUDED_RETRY_REQUIRES_PERSON,
+                        "The last payment attempt failed. A person evaluates it again and authorizes a new attempt.",
+                    ))
                 continue
             if self.worker_only:
                 prior = self.workflow.store.get_decision(invoice.id) or {}

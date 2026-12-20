@@ -198,7 +198,7 @@ class FrappeAccountingConnector:
             purchase_orders=orders,
             receipts=receipts,
             duplicate_invoice_id=duplicate,
-            invoice_status=self._invoice_status(raw),
+            invoice_status=self._payable_status(raw),
             screening=ScreeningStatus.UNAVAILABLE,
             invoice_linked=True,
             source_invoice_amount_units=grand_total,
@@ -254,7 +254,7 @@ class FrappeAccountingConnector:
             orders,
             receipts,
             duplicate,
-            self._invoice_status(raw),
+            self._payable_status(raw),
             ScreeningStatus.UNAVAILABLE,
             True,
             source_amount,
@@ -275,12 +275,12 @@ class FrappeAccountingConnector:
         """
         if not self.configured:
             return []
-        rows = self.list_documents(
-            "Purchase Invoice",
-            [["docstatus", "=", 1], ["outstanding_amount", ">", 0]],
-            ["name"],
-            limit=200,
-        )
+        filters = [["docstatus", "=", 1], ["outstanding_amount", ">", 0]]
+        if self.settings.frappe_company:
+            # One site can hold several companies. Paying another company's bill from this wallet
+            # would only fail at writeback, after the money moved.
+            filters.append(["company", "=", self.settings.frappe_company])
+        rows = self.list_documents("Purchase Invoice", filters, ["name"], limit=200)
         return [str(row["name"]) for row in rows if row.get("name")]
 
     def list_receivables(self) -> list[Receivable]:
@@ -673,6 +673,16 @@ class FrappeAccountingConnector:
         if mapping.fee_currency.upper() != mapping.company_currency.upper():
             # ERPNext refuses a deduction whose account currency is not the company currency.
             raise FrappeAdapterError(None, "the network-fee account must be in the company currency")
+
+    def _payable_status(self, raw: dict) -> str:
+        """The invoice status, or OTHER COMPANY when it is not this deployment's company's bill.
+
+        A missing company field counts as another company: the policy cannot confirm whose bill it is.
+        """
+        company = self.settings.frappe_company
+        if company and str(raw.get("company") or "") != company:
+            return "OTHER COMPANY"
+        return self._invoice_status(raw)
 
     @staticmethod
     def _invoice_status(raw: dict) -> str:

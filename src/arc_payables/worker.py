@@ -34,7 +34,7 @@ from .service import APWorkflow, WorkflowError
 MAX_ERROR_CHARS = 200
 """Errors go into a database column and a metric label, so they are truncated rather than trusted."""
 
-RESUMABLE_CONFIRMATIONS = {"UNCERTAIN", "PENDING", "UNAVAILABLE", "HASH_MISSING"}
+RESUMABLE_CONFIRMATIONS = {"UNCERTAIN", "PENDING", "UNAVAILABLE", "HASH_MISSING", "EXPIRED_NO_RETRY"}
 """Settled states that are not final. `submit_payment` resumes these without re-authorizing.
 
 `UNAVAILABLE` means the provider could not be asked, and `HASH_MISSING` that it answered without a
@@ -42,6 +42,17 @@ hash. Both are conditions that pass, and asking the provider again is the only t
 either, so leaving them out of this set left them for a human to retry by hand. Neither can resend a
 payment: an unreachable provider raises before the resend branch, and a confirmed result with no
 hash stops there too.
+
+`EXPIRED_NO_RETRY` is a record parked by an earlier release. Resuming it closes it as failed once
+its permit is past the expiry margin and still unused, which is what that release could not do.
+"""
+
+UNFINISHED_SUBMISSIONS = {"NOT_SUBMITTED", "SUBMITTING", "APPROVE_RESET_SUBMITTED", "APPROVE_SUBMITTED", "GUARD_SUBMITTED"}
+"""Statuses written while a submission is in progress. A process that dies there leaves them behind.
+
+They are resumed only once the record has been still for `payment_resume_after_seconds`, because a
+live request may be waiting on the provider. Resuming inspects first, and a resend reuses the same
+permit and provider idempotency keys, so the guard's replay check refuses a second settlement.
 """
 
 @dataclass
@@ -160,6 +171,9 @@ def run_pass(
                 continue
             if not needs_action(payment, state):
                 step.skipped += 1
+                continue
+            if step_name == "reconcile" and not _resume_due(workflow, invoice.id, payment):
+                step.detail["in_flight"] = step.detail.get("in_flight", 0) + 1
                 continue
             step.examined += 1
             if remaining <= 0:
@@ -357,9 +371,19 @@ def _raise_alerts(workflow: APWorkflow, report: PassReport, sink: Any | None) ->
 def _needs_reconcile(payment: dict, state: str) -> bool:
     from .domain import WorkflowState
 
-    if state in {WorkflowState.ERP_RECORDED.value}:
+    if state in {WorkflowState.ERP_RECORDED.value} or payment.get("state") == WorkflowState.FAILED.value:
+        # A failed payment is final for the worker. Only a person authorizes a new attempt.
         return False
-    return str(payment.get("confirmation_status") or "") in RESUMABLE_CONFIRMATIONS
+    status = str(payment.get("confirmation_status") or "")
+    return status in RESUMABLE_CONFIRMATIONS or status in UNFINISHED_SUBMISSIONS
+
+
+def _resume_due(workflow: APWorkflow, invoice_id: str, payment: dict) -> bool:
+    """An unfinished submission waits out its lease; every other resumable status is due now."""
+    if str(payment.get("confirmation_status") or "") not in UNFINISHED_SUBMISSIONS:
+        return True
+    age = workflow.store.payment_age_seconds(invoice_id)
+    return age is not None and age >= workflow.settings.payment_resume_after_seconds
 
 
 #: A writeback disabled from configuration cannot be retried into working: every attempt writes an
@@ -393,7 +417,7 @@ def _needs_writeback(payment: dict, state: str) -> bool:
 
 def _reconcile_payment(workflow: APWorkflow, invoice) -> None:
     """Ask again what happened to a settlement we could not confirm. Idempotent by design."""
-    workflow.submit_payment(invoice.id)
+    workflow.reconcile_payment(invoice.id)
 
 
 def _retry_writeback(workflow: APWorkflow, invoice) -> None:
@@ -553,6 +577,7 @@ def _autopay(workflow: APWorkflow, invoices, remaining: int) -> StepReport:
         try:
             unresolved = [invoice.id for invoice, _state in workflow.store.list_invoices()
                           if (payment := workflow.store.get_payment(invoice.id)) is not None
+                          and payment.get("state") != "FAILED"
                           and payment.get("confirmation_status") not in {"CONFIRMED", "FAILED"}]
             if unresolved:
                 step.detail["stopped_reason"] = "pending_settlement"

@@ -118,6 +118,10 @@ CHECKS: dict[str, dict[str, Any]] = {
         "The supplier record was edited recently. A changed payout address is how redirected payments often start, but this check cannot tell which field changed.",
         "Confirm the change with the supplier by a channel you already trust, then acknowledge.",
     ),
+    "supplier_wallet_changed": _row(
+        "The supplier's payout wallet is not the one they were last paid at. Changed payment details are the most common way supplier payments are redirected.",
+        "Confirm the new wallet with the supplier through a channel you already trust, then acknowledge.",
+    ),
     "amount_outlier": _row(
         "The amount is far above what this supplier has been paid before.",
         "Check the invoice against its purchase order, then acknowledge if it is right.",
@@ -226,14 +230,17 @@ CONFIRMATIONS: dict[str, dict[str, Any]] = {
         "The provider could not be asked. Our record says nothing about the money.",
         "Try again when the provider is reachable.",
     ),
-    "FAILED": _row("The settlement failed. The agent stopped and will not retry on its own."),
+    "FAILED": _row(
+        "The settlement failed. The agent stopped and will not retry on its own.",
+        "Once the failed permit has expired, evaluate again and authorize a new attempt.",
+    ),
     "HASH_MISSING": _row(
         "Confirmed, but the hash is missing from the record, so the Explorer link cannot be built.",
         "Reconcile the provider transaction and repair the record.",
     ),
     "EXPIRED_NO_RETRY": _row(
         "The permit expired before settlement. Expired approvals do not come back.",
-        "A person decides whether this is paid again.",
+        "The worker closes it as failed once the expiry margin passes; then a new attempt can be authorized.",
     ),
     "SUBMITTING": _row("Being handed to the provider right now."),
     "NOT_SUBMITTED": _row("Authorized, but not yet handed to the provider."),

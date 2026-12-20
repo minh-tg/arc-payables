@@ -33,7 +33,7 @@ from .policy import OVERRIDABLE_CHECKS, DeterministicPolicy, accounting_source_c
 from .ports import AccountingConnector, AgentRecommendation, PaymentMapping, PaymentProvider, PermitSigner
 from .screening import FixtureScreeningProvider, ScreeningResult
 from .settings import Settings
-from .store import DuplicateInvoiceNumber, ReviewerRevoked, SQLiteEvidenceStore, canonical_json, invoice_to_dict
+from .store import DuplicateInvoiceNumber, PaymentAttemptChanged, ReviewerRevoked, SQLiteEvidenceStore, canonical_json, invoice_to_dict
 
 
 class WorkflowError(RuntimeError):
@@ -69,6 +69,20 @@ def _merged_fee(payment: dict, result: PaymentSubmission) -> dict[str, Any]:
     if not breakdown:
         return {"fee_units": result.fee_units, "fee_breakdown": None}
     return {"fee_units": sum(breakdown.values()), "fee_breakdown": breakdown}
+
+
+def _refuse_on_replaced_attempt(method):
+    """Turn a write about an attempt that was replaced meanwhile into a 409, not a crash."""
+    import functools
+
+    @functools.wraps(method)
+    def guarded(self, *args, **kwargs):
+        try:
+            return method(self, *args, **kwargs)
+        except PaymentAttemptChanged as exc:
+            raise WorkflowError(409, "payment_attempt_changed", "Another request replaced this payment attempt; reload the invoice.") from exc
+
+    return guarded
 
 
 def invoice_fingerprint(invoice: InvoiceRecord) -> str:
@@ -144,9 +158,11 @@ class APWorkflow:
         does not move the invoice: the decision, the state machine and the payment path are
         untouched by anything here.
         """
-        if self.store.get_payment(invoice.id) is not None:
-            # A settled invoice cannot be corrected into a payment, so a case on it would read as
-            # outstanding work that does not exist. The payment record is not modified here.
+        payment = self.store.get_payment(invoice.id)
+        if payment is not None and payment.get("state") != WorkflowState.FAILED.value:
+            # A settled or in-flight invoice cannot be corrected into a payment, so a case on it would
+            # read as outstanding work that does not exist. A failed payment is different: the invoice
+            # is still owed and can be paid again, so its held checks need an owner like any other.
             return
         failing = [check for check in decision.get("policy_checks", []) if not check.get("passed")]
         held = decision.get("action") in {DecisionAction.ESCALATE.value, DecisionAction.HOLD.value} and bool(failing)
@@ -307,6 +323,7 @@ class APWorkflow:
             "acknowledged_checks": sorted(supplied),
             "created_at": utcnow().isoformat(),
             "evidence_hash": decision["evidence_hash"],
+            "review_hash": decision.get("review_hash"),
         }
         if approval.get("reviewer_identity"):
             record["reviewer_identity"] = approval["reviewer_identity"]
@@ -332,7 +349,9 @@ class APWorkflow:
         the deterministic policy result.
         """
         invoice = self._invoice_or_404(invoice_id)
-        if self.store.get_payment(invoice_id):
+        existing = self.store.get_payment(invoice_id)
+        if existing and existing.get("state") != WorkflowState.FAILED.value:
+            # A failed payment leaves the invoice owed, and correcting its link is part of fixing it.
             raise WorkflowError(409, "invoice_already_settled", "This invoice already has an authorization and cannot be relinked.")
         try:
             payable, _evidence = self.accounting.import_invoice(purchase_invoice_id)
@@ -430,12 +449,19 @@ class APWorkflow:
             ) from exc
         return self.evaluate(invoice_id)
 
+    @_refuse_on_replaced_attempt
     def submit_payment(self, invoice_id: str, *, authorization_identity: dict | None = None,
                        authorization_session_hash: str | None = None) -> dict[str, Any]:
         invoice = self._invoice_or_404(invoice_id)
         existing = self.store.get_payment(invoice_id)
+        replaces = None
         if existing:
-            return self._resume_payment(invoice, existing)
+            if existing.get("state") != WorkflowState.FAILED.value:
+                return self._resume_payment(invoice, existing)
+            settled_after_all = self._check_failed_attempt_is_dead(invoice, existing)
+            if settled_after_all is not None:
+                return settled_after_all
+            replaces = existing["payment_id"]
 
         # Read before external evidence. The atomic authorization write checks this revision
         # so concurrent requests cannot spend two obligations against the same old balance.
@@ -460,7 +486,7 @@ class APWorkflow:
             raise WorkflowError(503, "prepayment_evidence_unavailable", "Fresh evidence could not be confirmed; payment was not submitted.") from exc
 
         if prior_snapshot.get("source_invoice_hash") != invoice_fingerprint(invoice):
-            concurrent = self._raced_payment(invoice)
+            concurrent = self._raced_payment(invoice, replaces)
             if concurrent is not None:
                 return concurrent
             state = self._state_for_decision(fresh_decision.action)
@@ -470,7 +496,7 @@ class APWorkflow:
             # Another request may have authorized or settled this invoice, which changes the
             # treasury balance and therefore this decision's evidence. Resuming that payment
             # is correct; a second authorization is not.
-            concurrent = self._raced_payment(invoice)
+            concurrent = self._raced_payment(invoice, replaces)
             if concurrent is not None:
                 return concurrent
             state = self._state_for_decision(fresh_decision.action)
@@ -534,18 +560,82 @@ class APWorkflow:
                 expected_invoice_hash=invoice_fingerprint(invoice), expected_approval=approval_snapshot,
                 expected_reviewers=[item["reviewer_identity"] for item in (approval or []) if item.get("reviewer_identity")],
                 expected_requester=authorization_identity, expected_session_hash=authorization_session_hash,
+                replaces_failed_payment_id=replaces,
             )
         except Exception as exc:
             raise WorkflowError(409, "payment_authorization_conflict", "Treasury or invoice authorization changed, or another settlement is pending; reconcile and evaluate again.") from exc
         if not created:
             return self._resume_payment(invoice, payment)
-        self.store.update_payment(invoice_id, {"confirmation_status": "SUBMITTING"}, WorkflowState.SUBMITTED.value, "PAYMENT_SUBMITTED", {"payment_id": payment_id})
+        self._update_payment(invoice_id, payment, {"confirmation_status": "SUBMITTING"}, WorkflowState.SUBMITTED.value, "PAYMENT_SUBMITTED", {"payment_id": payment_id})
         return self._send_existing_permit(invoice, payment)
 
-    def _raced_payment(self, invoice: InvoiceRecord) -> dict[str, Any] | None:
+    @_refuse_on_replaced_attempt
+    def reconcile_payment(self, invoice_id: str) -> dict[str, Any]:
+        """Find out what became of the invoice's existing payment. Never authorizes a new one.
+
+        Resuming may resend the existing permit when the provider and the guard show it unused and
+        unexpired, exactly as before; it never signs a new permit. A failed payment is returned as it
+        is: a new attempt is a decision for POST /payment, not a side effect of checking status.
+        """
+        invoice = self._invoice_or_404(invoice_id)
+        payment = self.store.get_payment(invoice_id)
+        if payment is None:
+            raise WorkflowError(409, "no_payment_to_reconcile", "This invoice has no payment to reconcile; nothing was authorized.")
+        if payment.get("state") == WorkflowState.FAILED.value:
+            return self.get_invoice(invoice_id)
+        return self._resume_payment(invoice, payment)
+
+    def _update_payment(self, invoice_id: str, payment: dict, updates: dict, state: str, event_type: str,
+                        payload: dict | None = None) -> None:
+        """Write to the invoice's payment only while it is still the attempt this answer is about.
+
+        Answers from the provider can arrive late. A failed attempt can be replaced in the meantime,
+        and an answer about the old one must never land on the new one.
+        """
+        self.store.update_payment(invoice_id, updates, state, event_type, payload, expected_payment_id=payment["payment_id"])
+
+    def _raced_payment(self, invoice: InvoiceRecord, replaces: str | None = None) -> dict[str, Any] | None:
         """Resume a payment another request created while this one was evaluating."""
         raced = self.store.get_payment(invoice.id)
-        return self._resume_payment(invoice, raced) if raced else None
+        if not raced or raced.get("payment_id") == replaces:
+            return None
+        return self._resume_payment(invoice, raced)
+
+    def _check_failed_attempt_is_dead(self, invoice: InvoiceRecord, failed: dict) -> dict[str, Any] | None:
+        """Refuse a new attempt while the failed permit could still settle; resume it if it did.
+
+        Returns the invoice when the provider says the "failed" permit settled after all, so the
+        caller confirms that one instead of authorizing a second payment. Returns None when the old
+        permit is expired past the margin and the provider reports it failed or unused.
+        """
+        expiry = int(failed["permit"]["expiry"])
+        clear_at = expiry + self.settings.permit_expiry_margin_seconds
+        if int(time.time()) < clear_at:
+            raise WorkflowError(
+                409,
+                "failed_permit_still_valid",
+                "The failed attempt's permit has not expired yet; a new attempt is possible after "
+                f"{datetime.fromtimestamp(clear_at).astimezone().isoformat(timespec='seconds')}.",
+            )
+        try:
+            inspected = self.payment_provider.inspect_payment(failed)
+        except Exception as exc:
+            raise WorkflowError(503, "provider_unavailable", "The provider could not confirm the failed attempt is unused; nothing was authorized.") from exc
+        if inspected.status == PaymentStatus.CONFIRMED and inspected.transaction_hash:
+            try:
+                return self._confirm_and_writeback(invoice, failed, inspected)
+            except PaymentAttemptChanged as exc:
+                raise WorkflowError(409, "payment_attempt_changed", "Another request replaced this payment attempt; reload the invoice.") from exc
+        if inspected.status in {PaymentStatus.FAILED, PaymentStatus.NOT_FOUND}:
+            return None
+        # The provider cannot say the old permit is dead. Rewriting the row as uncertain would put it
+        # back among the unresolved authorizations and stop every other payment, so the failure stays
+        # as recorded and only this retry is refused.
+        raise WorkflowError(
+            409,
+            "failed_attempt_unresolved",
+            f"The provider reports the failed attempt as {inspected.status.value}; no new attempt was authorized. Try again later.",
+        )
 
     def _resume_payment(self, invoice: InvoiceRecord, payment: dict) -> dict[str, Any]:
         state = payment.get("state")
@@ -556,33 +646,45 @@ class APWorkflow:
         try:
             inspected = self.payment_provider.inspect_payment(payment)
         except Exception as exc:
-            self.store.update_payment(invoice.id, {"confirmation_status": "UNAVAILABLE"}, WorkflowState.NEEDS_RECONCILIATION.value, "PAYMENT_RECONCILIATION_UNAVAILABLE", {"error_type": type(exc).__name__})
+            self._update_payment(invoice.id, payment, {"confirmation_status": "UNAVAILABLE"}, WorkflowState.NEEDS_RECONCILIATION.value, "PAYMENT_RECONCILIATION_UNAVAILABLE", {"error_type": type(exc).__name__})
             return self.get_invoice(invoice.id)
         if inspected.status == PaymentStatus.CONFIRMED:
             if not inspected.transaction_hash:
-                self.store.update_payment(invoice.id, {"confirmation_status": "HASH_MISSING"}, WorkflowState.NEEDS_RECONCILIATION.value, "PAYMENT_CONFIRMATION_HASH_MISSING", {})
+                self._update_payment(invoice.id, payment, {"confirmation_status": "HASH_MISSING"}, WorkflowState.NEEDS_RECONCILIATION.value, "PAYMENT_CONFIRMATION_HASH_MISSING", {})
                 return self.get_invoice(invoice.id)
             return self._confirm_and_writeback(invoice, payment, inspected)
         if inspected.status == PaymentStatus.PENDING:
-            self.store.update_payment(invoice.id, self._submission_updates(inspected, payment), WorkflowState.SUBMITTED.value, "PAYMENT_CONFIRMATION_PENDING", {"provider_transaction_id": inspected.provider_transaction_id})
+            self._update_payment(invoice.id, payment, self._submission_updates(inspected, payment), WorkflowState.SUBMITTED.value, "PAYMENT_CONFIRMATION_PENDING", {"provider_transaction_id": inspected.provider_transaction_id})
             return self.get_invoice(invoice.id)
         if inspected.status == PaymentStatus.FAILED:
-            self.store.update_payment(invoice.id, self._submission_updates(inspected, payment), WorkflowState.FAILED.value, "PAYMENT_FAILED", {"failure_code": inspected.failure_code})
+            self._update_payment(invoice.id, payment, self._submission_updates(inspected, payment) | {"confirmation_status": "FAILED"}, WorkflowState.FAILED.value, "PAYMENT_FAILED", {"failure_code": inspected.failure_code})
             return self.get_invoice(invoice.id)
         if inspected.status == PaymentStatus.UNCERTAIN:
-            self.store.update_payment(invoice.id, self._submission_updates(inspected, payment), WorkflowState.NEEDS_RECONCILIATION.value, "PAYMENT_RESULT_UNCERTAIN", {"failure_code": inspected.failure_code})
+            self._update_payment(invoice.id, payment, self._submission_updates(inspected, payment), WorkflowState.NEEDS_RECONCILIATION.value, "PAYMENT_RESULT_UNCERTAIN", {"failure_code": inspected.failure_code})
             return self.get_invoice(invoice.id)
         # NOT_FOUND is safe to retry only because inspect_payment checked provider and/or
         # on-chain payment-ID state. The adapter also checks the guard before broadcasting.
-        if int(payment["permit"]["expiry"]) <= int(time.time()):
-            self.store.update_payment(invoice.id, {"confirmation_status": "EXPIRED_NO_RETRY"}, WorkflowState.NEEDS_RECONCILIATION.value, "EXPIRED_PERMIT_REQUIRES_REVIEW", {})
+        expiry = int(payment["permit"]["expiry"])
+        now = int(time.time())
+        if expiry + self.settings.permit_expiry_margin_seconds <= now:
+            # The guard rejects a permit once block time reaches its expiry, and the provider just
+            # reported it unused, so it can never settle. Closing it as failed releases the queue,
+            # which waits on unresolved authorizations, and lets a person authorize a new attempt.
+            self._update_payment(invoice.id, payment, {"confirmation_status": "FAILED", "failure_code": "PERMIT_EXPIRED_UNUSED"},
+                                      WorkflowState.FAILED.value, "EXPIRED_PERMIT_CLOSED", {"expiry": expiry})
+            return self.get_invoice(invoice.id)
+        if expiry <= now:
+            # Expired, but clocks drift: it may still be settling. Ask again after the margin.
+            self._update_payment(invoice.id, payment, {"confirmation_status": "UNCERTAIN", "failure_code": "PERMIT_EXPIRY_MARGIN"},
+                                      WorkflowState.NEEDS_RECONCILIATION.value, "EXPIRED_PERMIT_AWAITING_MARGIN", {"expiry": expiry})
             return self.get_invoice(invoice.id)
         return self._send_existing_permit(invoice, payment)
 
     def _send_existing_permit(self, invoice: InvoiceRecord, payment: dict) -> dict[str, Any]:
         def record_transaction(stage: str, provider_tx_id: str) -> None:
-            self.store.update_payment(
+            self._update_payment(
                 invoice.id,
+                payment,
                 {"provider_transaction_id": provider_tx_id, "provider_stage": stage, "confirmation_status": f"{stage.upper()}_SUBMITTED"},
                 WorkflowState.SUBMITTED.value,
                 "PAYMENT_OPERATION_SUBMITTED",
@@ -592,24 +694,25 @@ class APWorkflow:
             result = self.payment_provider.submit_authorized(payment, on_transaction=record_transaction)
         except Exception as exc:
             state = WorkflowState.NEEDS_RECONCILIATION if getattr(exc, "uncertain", True) else WorkflowState.FAILED
-            self.store.update_payment(invoice.id, {"confirmation_status": "UNCERTAIN" if state == WorkflowState.NEEDS_RECONCILIATION else "FAILED", "failure_code": getattr(exc, "code", type(exc).__name__)}, state.value, "PAYMENT_SUBMISSION_ERROR", {"error_type": type(exc).__name__, "uncertain": state == WorkflowState.NEEDS_RECONCILIATION})
+            self._update_payment(invoice.id, payment, {"confirmation_status": "UNCERTAIN" if state == WorkflowState.NEEDS_RECONCILIATION else "FAILED", "failure_code": getattr(exc, "code", type(exc).__name__)}, state.value, "PAYMENT_SUBMISSION_ERROR", {"error_type": type(exc).__name__, "uncertain": state == WorkflowState.NEEDS_RECONCILIATION})
             return self.get_invoice(invoice.id)
         if result.status == PaymentStatus.CONFIRMED:
             if not result.transaction_hash:
-                self.store.update_payment(invoice.id, self._submission_updates(result, payment) | {"confirmation_status": "HASH_MISSING"}, WorkflowState.NEEDS_RECONCILIATION.value, "PAYMENT_CONFIRMATION_HASH_MISSING", {})
+                self._update_payment(invoice.id, payment, self._submission_updates(result, payment) | {"confirmation_status": "HASH_MISSING"}, WorkflowState.NEEDS_RECONCILIATION.value, "PAYMENT_CONFIRMATION_HASH_MISSING", {})
                 return self.get_invoice(invoice.id)
             return self._confirm_and_writeback(invoice, payment, result)
         if result.status == PaymentStatus.PENDING:
-            self.store.update_payment(invoice.id, self._submission_updates(result, payment) | {"confirmation_status": "PENDING"}, WorkflowState.SUBMITTED.value, "PAYMENT_CONFIRMATION_PENDING", {"provider_transaction_id": result.provider_transaction_id})
+            self._update_payment(invoice.id, payment, self._submission_updates(result, payment) | {"confirmation_status": "PENDING"}, WorkflowState.SUBMITTED.value, "PAYMENT_CONFIRMATION_PENDING", {"provider_transaction_id": result.provider_transaction_id})
         elif result.status == PaymentStatus.FAILED:
-            self.store.update_payment(invoice.id, self._submission_updates(result, payment) | {"confirmation_status": "FAILED"}, WorkflowState.FAILED.value, "PAYMENT_FAILED", {"failure_code": result.failure_code})
+            self._update_payment(invoice.id, payment, self._submission_updates(result, payment) | {"confirmation_status": "FAILED"}, WorkflowState.FAILED.value, "PAYMENT_FAILED", {"failure_code": result.failure_code})
         else:
-            self.store.update_payment(invoice.id, self._submission_updates(result, payment) | {"confirmation_status": "UNCERTAIN"}, WorkflowState.NEEDS_RECONCILIATION.value, "PAYMENT_RESULT_UNCERTAIN", {"failure_code": result.failure_code})
+            self._update_payment(invoice.id, payment, self._submission_updates(result, payment) | {"confirmation_status": "UNCERTAIN"}, WorkflowState.NEEDS_RECONCILIATION.value, "PAYMENT_RESULT_UNCERTAIN", {"failure_code": result.failure_code})
         return self.get_invoice(invoice.id)
 
     def _confirm_and_writeback(self, invoice: InvoiceRecord, payment: dict, result: PaymentSubmission) -> dict[str, Any]:
-        self.store.update_payment(
+        self._update_payment(
             invoice.id,
+            payment,
             self._submission_updates(result, payment) | {"confirmation_status": "CONFIRMED", "settled_at": utcnow().isoformat(), "erp_status": "PENDING"},
             WorkflowState.CONFIRMED.value,
             "PAYMENT_CONFIRMED",
@@ -619,6 +722,7 @@ class APWorkflow:
         self._record_erp(invoice, confirmed_payment)
         return self.get_invoice(invoice.id)
 
+    @_refuse_on_replaced_attempt
     def retry_erp_writeback(self, invoice_id: str) -> dict[str, Any]:
         invoice = self._invoice_or_404(invoice_id)
         payment = self.store.get_payment(invoice_id)
@@ -657,8 +761,9 @@ class APWorkflow:
         breakdown = dict(payment.get("fee_breakdown") or {})
         breakdown["guard"] = int(submission.fee_units)
         total = sum(breakdown.values())
-        self.store.update_payment(
+        self._update_payment(
             invoice.id,
+            payment,
             {"fee_units": total, "fee_breakdown": breakdown},
             payment.get("state") or WorkflowState.ERP_PENDING.value,
             "SETTLEMENT_FEE_REREAD",
@@ -682,18 +787,19 @@ class APWorkflow:
         fee_units = int(payment.get("fee_units") or 0)
         fee_outstanding = fee_units > 0 and payment.get("erp_fee_status") != "RECORDED"
         if payment.get("erp_entry_id") and not fee_outstanding:
-            self.store.update_payment(invoice.id, {"erp_status": "RECORDED", "erp_claimed_at": None}, WorkflowState.ERP_RECORDED.value, "ERP_WRITEBACK_ALREADY_RECORDED", {"payment_entry_id": payment["erp_entry_id"]})
+            self._update_payment(invoice.id, payment, {"erp_status": "RECORDED", "erp_claimed_at": None}, WorkflowState.ERP_RECORDED.value, "ERP_WRITEBACK_ALREADY_RECORDED", {"payment_entry_id": payment["erp_entry_id"]})
             return "ALREADY_RECORDED"
         if is_frappe and not self.settings.frappe_accounting_ready:
-            self.store.update_payment(invoice.id, {"erp_status": "DISABLED", "erp_error_code": "ACCOUNTING_MAPPING_INCOMPLETE"}, WorkflowState.ERP_PENDING.value, "ERP_WRITEBACK_DISABLED", {"reason": "accounting mapping not configured"})
+            self._update_payment(invoice.id, payment, {"erp_status": "DISABLED", "erp_error_code": "ACCOUNTING_MAPPING_INCOMPLETE"}, WorkflowState.ERP_PENDING.value, "ERP_WRITEBACK_DISABLED", {"reason": "accounting mapping not configured"})
             return "DISABLED"
         if is_frappe and payment.get("fee_units") is None:
             # A fee the provider cannot name is a deferral, not a failure. Back off like a failed
             # writeback rather than re-reading the provider on every pass and writing an event each
             # time, and leave it retryable so the payment is not stranded in the ledger's debt.
             attempts = int(payment.get("erp_attempts") or 0)
-            self.store.update_payment(
+            self._update_payment(
                 invoice.id,
+                payment,
                 {
                     "erp_status": "DISABLED",
                     "erp_error_code": "NETWORK_FEE_UNAVAILABLE",
@@ -744,8 +850,9 @@ class APWorkflow:
                 else:
                     updates["erp_attempts"] = attempts + 1
                     updates["erp_next_attempt_at"] = self._next_writeback_attempt(attempts + 1)
-                self.store.update_payment(
+                self._update_payment(
                     invoice.id,
+                    payment,
                     updates,
                     WorkflowState.ERP_PENDING.value,
                     "ERP_FEE_EXPENSE_FAILED",
@@ -768,8 +875,9 @@ class APWorkflow:
             "erp_attempts": 0,
             "erp_next_attempt_at": None,
         }
-        self.store.update_payment(
+        self._update_payment(
             invoice.id,
+            payment,
             updates,
             WorkflowState.ERP_RECORDED.value,
             "ERP_WRITEBACK_RECORDED",
@@ -802,8 +910,9 @@ class APWorkflow:
             updates["erp_attempts"] = attempts + 1
             updates["erp_next_attempt_at"] = self._next_writeback_attempt(attempts + 1)
             updates["erp_claimed_at"] = None
-        self.store.update_payment(
+        self._update_payment(
             invoice.id,
+            payment,
             updates,
             WorkflowState.ERP_PENDING.value,
             "ERP_WRITEBACK_UNCERTAIN" if uncertain else "ERP_WRITEBACK_FAILED",
@@ -912,6 +1021,17 @@ class APWorkflow:
                 "path": f"{base}/payment/erp-writeback",
                 "reason": "Settlement is confirmed but the ERPNext writeback has not completed. This cannot resubmit funds.",
             }]
+        if payment and payment.get("state") == WorkflowState.FAILED.value:
+            if state == WorkflowState.FAILED.value:
+                return [{
+                    "action": "evaluate",
+                    "method": "POST",
+                    "path": f"{base}/evaluate",
+                    "reason": "The last attempt failed. Evaluate again before a new attempt.",
+                }]
+            # Re-evaluated since the failure: the new decision says what comes next, exactly as for an
+            # invoice that was never paid. A new authorization still waits for the old permit's expiry.
+            payment = None
         if payment and state == WorkflowState.NEEDS_RECONCILIATION.value:
             return [{
                 "action": "reconcile_payment",

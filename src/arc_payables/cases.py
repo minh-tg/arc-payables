@@ -86,6 +86,7 @@ RECORDS: dict[str, tuple[str, str]] = {
     "supplier_blocked": ("Supplier", "Accounts payable"),
     "wallet_unverified": ("Supplier", "Accounts payable"),
     "supplier_record_changed": ("Supplier", "Accounts payable"),
+    "supplier_wallet_changed": ("Supplier", "Accounts payable"),
     "payee_mismatch": ("Supplier", "Accounts payable"),
     "purchase_order_match": ("Purchase Order", "Procurement"),
     "missing_purchase_order": ("Purchase Order", "Procurement"),

@@ -651,3 +651,30 @@ def test_the_topic_constant_matches_the_contract_event_signature():
     """One definition of the event shape, checked against the ABI signature itself."""
     signature = "PaymentExecuted(bytes32,bytes32,address,address,address,uint256)"
     assert PAYMENT_EXECUTED_TOPIC == "0x" + keccak(text=signature).hex()
+
+
+def test_a_replaced_attempt_that_settled_on_chain_is_reported_against_its_invoice(tmp_path):
+    """A 'failed' attempt that really settled, plus the retry that replaced it, is a double payment.
+
+    The archived attempt must be compared like any record, so the finding names the invoice and says
+    the books recorded a failure, rather than reporting an unknown settlement.
+    """
+    workflow, store, invoice_id = _workflow(tmp_path)
+    payment = _settle(workflow, invoice_id)
+    store.update_payment(invoice_id, {"confirmation_status": "FAILED"}, "FAILED", "TEST_MARK_FAILED")
+    replacement = {
+        **payment,
+        "payment_id": "0x" + "77" * 32,
+        "idempotency_key": "replacement-key",
+        "state": "AUTHORIZED",
+        "confirmation_status": "NOT_SUBMITTED",
+        "transaction_hash": None,
+        "permit": {**payment["permit"], "payment_id": "0x" + "77" * 32},
+    }
+    store.create_payment(invoice_id, replacement, replaces_failed_payment_id=payment["payment_id"])
+
+    report = reconcile(store, _settings(tmp_path), rpc=StubRpc(logs=[_log(payment)]))
+
+    findings = [f for f in report.findings if f.kind == SETTLED_BUT_RECORDED_FAILED]
+    assert report.ok is False
+    assert [f.invoice_id for f in findings] == [invoice_id]

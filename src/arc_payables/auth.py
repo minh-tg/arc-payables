@@ -36,7 +36,7 @@ ROLE_PERMISSIONS = {
 MUTATIONS = {
     "create_invoice": "operate", "import_invoice": "operate", "evaluate": "operate",
     "link_invoice": "operate", "approve": "approve", "submit_payment": "pay",
-    # Existing reconcile route can initiate a payment; it must also require a payer.
+    # Reconcile never signs a new permit, but resuming can resend an existing one, so it needs a payer.
     "reconcile_payment": "pay", "retry_erp_writeback": "operate", "rescreen": "operate",
     "start_demo": "operate",
     # Each of these reaches a system outside the database (the chain, the accounting system, a

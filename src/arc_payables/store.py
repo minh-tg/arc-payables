@@ -116,6 +116,10 @@ class ReviewerRevoked(ValueError):
     """Reviewer revocation won the race against an approval/authorization write."""
 
 
+class PaymentAttemptChanged(ValueError):
+    """The invoice's live payment is no longer the attempt a write was about."""
+
+
 class DuplicateInvoiceNumber(ValueError):
     """Raised when a supplier invoice number is already used by another invoice."""
 
@@ -333,7 +337,7 @@ class SQLiteEvidenceStore:
                     "SELECT state FROM payments WHERE invoice_id=?", (invoice_id,)
                 ).fetchone()
                 effective_state = state
-                if existing_payment and state in DECISION_STATES:
+                if existing_payment and state in DECISION_STATES and existing_payment["state"] != WorkflowState.FAILED.value:
                     # An authorization or settlement outranks a decision state. Without this,
                     # a concurrently re-evaluated invoice would report ELIGIBLE after its
                     # payment had already been confirmed and recorded in the ERP.
@@ -500,30 +504,55 @@ class SQLiteEvidenceStore:
     def payment_authorization_revision(self) -> int:
         """Monotonic authorization count: payments are retained even when settlement fails."""
         with self._connect() as connection:
-            return int(connection.execute("SELECT COUNT(*) FROM payments").fetchone()[0])
+            return self._authorization_count(connection)
+
+    @staticmethod
+    def _authorization_count(connection: sqlite3.Connection) -> int:
+        # Archived attempts count too: replacing a failed attempt moves a row, and a count that
+        # stayed level across a new authorization would let a stale balance check pass.
+        return int(connection.execute(
+            "SELECT (SELECT COUNT(*) FROM payments) + (SELECT COUNT(*) FROM payment_attempts)"
+        ).fetchone()[0])
+
+    def payment_attempts(self, invoice_id: str) -> list[dict]:
+        """Earlier attempts a new permit replaced, oldest first."""
+        with self._connect() as connection:
+            rows = connection.execute(
+                "SELECT record_json FROM payment_attempts WHERE invoice_id=? ORDER BY archived_at, payment_id",
+                (invoice_id,),
+            ).fetchall()
+        return [json.loads(row["record_json"]) for row in rows]
 
     def create_payment(self, invoice_id: str, payment: dict, *, expected_revision: int | None = None,
                        expected_invoice_hash: str | None = None, expected_approval: list | None = None,
                        expected_reviewers: list[dict] | None = None,
                        expected_requester: dict | None = None,
-                       expected_session_hash: str | None = None) -> tuple[dict, bool]:
+                       expected_session_hash: str | None = None,
+                       replaces_failed_payment_id: str | None = None) -> tuple[dict, bool]:
         with self._connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
             try:
-                existing = connection.execute("SELECT record_json FROM payments WHERE invoice_id=?", (invoice_id,)).fetchone()
-                if existing:
+                existing = connection.execute("SELECT payment_id,record_json,state FROM payments WHERE invoice_id=?", (invoice_id,)).fetchone()
+                if existing and not (
+                    replaces_failed_payment_id
+                    and existing["payment_id"] == replaces_failed_payment_id
+                    and existing["state"] == WorkflowState.FAILED.value
+                ):
                     connection.commit()
                     return json.loads(existing["record_json"]), False
                 if expected_revision is not None:
                     # Compare inside the same writer transaction as authorization. Two invoices
                     # checked against the same balance cannot both obtain permits, even if the
                     # first settlement finishes before the second request reaches this write.
-                    revision = int(connection.execute("SELECT COUNT(*) FROM payments").fetchone()[0])
+                    revision = self._authorization_count(connection)
                     if revision != expected_revision:
                         raise ValueError("Treasury authorizations changed during prepayment checks")
+                    # A FAILED row is resolved whatever its status field says; releases before the
+                    # status was kept in step with the state could leave UNCERTAIN on one.
                     pending = connection.execute(
-                        "SELECT 1 FROM payments WHERE COALESCE(json_extract(record_json,'$.confirmation_status'),'') "
-                        "NOT IN ('CONFIRMED','FAILED') LIMIT 1"
+                        "SELECT 1 FROM payments WHERE state != ? AND COALESCE(json_extract(record_json,'$.confirmation_status'),'') "
+                        "NOT IN ('CONFIRMED','FAILED') LIMIT 1",
+                        (WorkflowState.FAILED.value,),
                     ).fetchone()
                     if pending:
                         raise ValueError("Reconcile pending treasury authorizations before new spending")
@@ -550,6 +579,18 @@ class SQLiteEvidenceStore:
                     ).fetchone()
                     if session is None:
                         raise ValueError("Requesting identity session ended before authorization")
+                if existing:
+                    # Only a FAILED row is archived. Its status field is set to match, because a row
+                    # from an earlier release can still say UNCERTAIN and would read as unresolved.
+                    archived = json.loads(existing["record_json"])
+                    archived["confirmation_status"] = "FAILED"
+                    connection.execute(
+                        "INSERT INTO payment_attempts(payment_id,invoice_id,record_json,state,archived_at) VALUES(?,?,?,?,?)",
+                        (existing["payment_id"], invoice_id, canonical_json(archived), existing["state"], utcnow().isoformat()),
+                    )
+                    connection.execute("DELETE FROM payments WHERE payment_id=?", (existing["payment_id"],))
+                    self._append_event(connection, invoice_id, "PAYMENT_ATTEMPT_ARCHIVED", WorkflowState.FAILED.value,
+                                       {"payment_id": existing["payment_id"], "replaced_by": payment["payment_id"]})
                 connection.execute(
                     "INSERT INTO payments(payment_id,invoice_id,idempotency_key,record_json,state,updated_at) VALUES(?,?,?,?,?,?)",
                     (payment["payment_id"], invoice_id, payment["idempotency_key"], canonical_json(payment), payment["state"], utcnow().isoformat()),
@@ -567,6 +608,17 @@ class SQLiteEvidenceStore:
             row = connection.execute("SELECT record_json FROM payments WHERE invoice_id=?", (invoice_id,)).fetchone()
         return json.loads(row["record_json"]) if row else None
 
+    def payment_age_seconds(self, invoice_id: str) -> float | None:
+        """Seconds since this invoice's payment record last changed, or None without one."""
+        with self._connect() as connection:
+            row = connection.execute("SELECT updated_at FROM payments WHERE invoice_id=?", (invoice_id,)).fetchone()
+        if not row:
+            return None
+        updated = datetime.fromisoformat(row["updated_at"])
+        if updated.tzinfo is None:
+            updated = updated.replace(tzinfo=timezone.utc)
+        return (utcnow() - updated).total_seconds()
+
     def find_payment_by_operation(self, provider_transaction_id: str) -> tuple[str, dict] | None:
         """The invoice and payment the provider names as this operation, if one exists.
 
@@ -582,15 +634,27 @@ class SQLiteEvidenceStore:
                 "WHERE json_extract(record_json,'$.provider_transaction_id')=? LIMIT 1",
                 (provider_transaction_id,),
             ).fetchone()
+            if row is None:
+                # A replaced attempt keeps its operation id; a notification about it should still
+                # name its invoice. Its state is FAILED, so the webhook records it as unmatched.
+                row = connection.execute(
+                    "SELECT invoice_id, record_json FROM payment_attempts "
+                    "WHERE json_extract(record_json,'$.provider_transaction_id')=? ORDER BY archived_at DESC LIMIT 1",
+                    (provider_transaction_id,),
+                ).fetchone()
         return (row["invoice_id"], json.loads(row["record_json"])) if row else None
 
-    def update_payment(self, invoice_id: str, updates: dict, state: str, event_type: str, payload: dict | None = None) -> None:
+    def update_payment(self, invoice_id: str, updates: dict, state: str, event_type: str, payload: dict | None = None,
+                       *, expected_payment_id: str | None = None) -> None:
         with self._connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
             try:
-                row = connection.execute("SELECT record_json FROM payments WHERE invoice_id=?", (invoice_id,)).fetchone()
+                row = connection.execute("SELECT payment_id,record_json FROM payments WHERE invoice_id=?", (invoice_id,)).fetchone()
                 if not row:
                     raise ValueError("Payment authorization does not exist")
+                if expected_payment_id is not None and row["payment_id"] != expected_payment_id:
+                    # Another request replaced the attempt this write was about.
+                    raise PaymentAttemptChanged("The invoice's payment attempt changed before this update")
                 record = json.loads(row["record_json"])
                 record.update(updates)
                 record["state"] = state

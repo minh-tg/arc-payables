@@ -54,6 +54,7 @@ OVERRIDABLE_CHECKS = {
     "receipt_match",
     "invoice_line_total",
     "supplier_record_changed",
+    "supplier_wallet_changed",
     "amount_outlier",
 
 }
@@ -101,6 +102,8 @@ DUPLICATE_LIVE_STATES = frozenset(
         WorkflowState.CONFIRMED.value,
         WorkflowState.ERP_PENDING.value,
         WorkflowState.ERP_RECORDED.value,
+        # A failed payment leaves the bill owed and payable again, so it is still a live obligation.
+        WorkflowState.FAILED.value,
         "OPEN",
         "PAID",
         *PAYABLE_INVOICE_STATUSES,
@@ -166,6 +169,26 @@ def _normalized_lines(lines) -> list:
 
 
 def compute_evidence_hash(invoice: InvoiceRecord, accounting: AccountingEvidence, treasury: TreasurySnapshot, screening: ScreeningResult) -> str:
+    payload = _reviewed_evidence(invoice, accounting, screening)
+    payload["treasury"] = {
+        "balance_units": treasury.balance_units,
+        "evidence_id": treasury.evidence_id,
+        "source": treasury.source,
+    }
+    return "0x" + hashlib.sha256(canonical_json(payload).encode()).hexdigest()
+
+
+def compute_review_hash(invoice: InvoiceRecord, accounting: AccountingEvidence, screening: ScreeningResult) -> str:
+    """The evidence a reviewer judges: everything in the evidence hash except the treasury balance.
+
+    An approval is bound to this, so paying another invoice does not void it. The balance is still
+    checked at payment time by the reserve check, and an approval that waived the reserve is bound to
+    the full evidence hash instead.
+    """
+    return "0x" + hashlib.sha256(canonical_json(_reviewed_evidence(invoice, accounting, screening)).encode()).hexdigest()
+
+
+def _reviewed_evidence(invoice: InvoiceRecord, accounting: AccountingEvidence, screening: ScreeningResult) -> dict[str, Any]:
     supplier = accounting.supplier
     payload = {
         "invoice_id": invoice.id,
@@ -204,13 +227,17 @@ def compute_evidence_hash(invoice: InvoiceRecord, accounting: AccountingEvidence
             "response_hash": screening.response_hash,
             "matches": [match.to_dict() for match in screening.matches],
         },
-        "treasury": {
-            "balance_units": treasury.balance_units,
-            "evidence_id": treasury.evidence_id,
-            "source": treasury.source,
-        },
     }
-    return "0x" + hashlib.sha256(canonical_json(payload).encode()).hexdigest()
+    return payload
+
+
+def approval_is_current(approval: dict, evidence_hash: str, review_hash: str) -> bool:
+    """Whether a recorded approval still applies to the evidence being evaluated now."""
+    if "cash_reserve" in approval.get("acknowledged_checks", []) or not approval.get("review_hash"):
+        # A reserve waiver was a judgement about the balance, and an approval recorded before
+        # review hashes existed only knows the full hash.
+        return approval.get("evidence_hash") == evidence_hash
+    return approval.get("review_hash") == review_hash
 
 
 def _human_ack(approval: dict | list | None, code: str) -> bool:
@@ -329,7 +356,8 @@ def load_invoice_history(store, invoice: InvoiceRecord, converter: CurrencyConve
             amount_units = converter.settlement_amount_usdc(other.amount_units, other.currency)
         if settled_on is None or amount_units is None or amount_units <= 0:
             continue
-        settled.append(SettledPayment(other.id, other.supplier_id, amount_units, settled_on))
+        recipient = (payment.get("permit") or {}).get("recipient")
+        settled.append(SettledPayment(other.id, other.supplier_id, amount_units, settled_on, recipient))
     return InvoiceHistory(tuple(others), tuple(settled), tuple(other_states))
 
 
@@ -542,6 +570,41 @@ def _supplier_record_changed_check(
     )
 
 
+def _last_paid_wallets(history: InvoiceHistory, supplier_id: str) -> set[str]:
+    """Recipients of this supplier's most recent settled payments (all of that day), lower-cased."""
+    paid = [payment for payment in history.settled_payments if payment.supplier_id == supplier_id and payment.recipient]
+    if not paid:
+        return set()
+    latest = max(payment.settled_on for payment in paid)
+    return {payment.recipient.lower() for payment in paid if payment.settled_on == latest}
+
+
+def _supplier_wallet_changed_check(supplier, history: InvoiceHistory, approval, wallet_ref: str) -> PolicyCheck | None:
+    """The trusted wallet differs from where this supplier was last paid.
+
+    The accounting system's verified flag survives an edit of the address beside it, so a changed
+    payout address would otherwise be paid without anyone looking. A supplier never paid here has no
+    previous wallet to compare with; the verified flag covers that first payment.
+    """
+    previous = _last_paid_wallets(history, supplier.id)
+    if not previous:
+        return None
+    current = (supplier.approved_wallet or "").lower()
+    if current in previous:
+        return PolicyCheck(
+            "supplier_wallet_changed", True,
+            "The trusted wallet is the one this supplier was last paid at.", (wallet_ref,),
+        )
+    acknowledged = _human_ack(approval, "supplier_wallet_changed")
+    detail = (
+        "A reviewer confirmed the supplier's new wallet."
+        if acknowledged
+        else "The trusted wallet differs from the one this supplier was last paid at. Confirm the change "
+        "with the supplier through a channel you already trust."
+    )
+    return PolicyCheck("supplier_wallet_changed", acknowledged, detail, (wallet_ref,), True, True)
+
+
 class DeterministicPolicy:
     def __init__(self, settings: Settings, converter: CurrencyConverter):
         self.settings = settings
@@ -561,7 +624,8 @@ class DeterministicPolicy:
         today = now or date.today()
         evidence_hash = compute_evidence_hash(invoice, accounting, treasury, screening)
         approvals = approval if isinstance(approval, list) else ([approval] if approval else [])
-        if approvals and approvals[-1].get("evidence_hash") == evidence_hash:
+        review_hash = compute_review_hash(invoice, accounting, screening)
+        if approvals and approval_is_current(approvals[-1], evidence_hash, review_hash):
             current_approval = approval
         else:
             current_approval = None
@@ -637,6 +701,13 @@ class DeterministicPolicy:
                 missing.append("Verified approved supplier wallet address.")
             elif not supplier.wallet_verified and not _human_ack(current_approval, "wallet_unverified"):
                 missing.append("Human confirmation that the existing supplier-record wallet is the approved payee.")
+            if history is not None:
+                wallet_changed = _supplier_wallet_changed_check(supplier, history, current_approval, wallet_ref)
+                if wallet_changed is not None:
+                    checks.append(wallet_changed)
+                    if not wallet_changed.passed:
+                        conflicts.append("The trusted wallet differs from where this supplier was last paid.")
+                        missing.append("Human confirmation of the supplier's changed wallet.")
             record_changed = _supplier_record_changed_check(supplier, self.settings, current_approval, today, wallet_ref)
             if record_changed is not None:
                 checks.append(record_changed)
@@ -948,6 +1019,7 @@ class DeterministicPolicy:
             confidence=ConfidenceAssessment(level, basis),
             checks=tuple(checks),
             evidence_hash=evidence_hash,
+            review_hash=review_hash,
             policy_version=self.settings.policy_version,
             advisory={
                 "decided_by": recommendation.decided_by,

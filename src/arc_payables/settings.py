@@ -110,6 +110,10 @@ class Settings(BaseSettings):
     # to date. Payment stays governed by `worker_autopay`.
     worker_intake: bool = True
     worker_max_actions_per_pass: int = 25
+    # A payment authorized but never confirmed as handed over (a crash between the two) is resumed
+    # only once its record has not moved for this long. It must exceed the longest provider wait,
+    # or a pass would race a submission another process is still waiting on.
+    payment_resume_after_seconds: int = Field(default=300, ge=60)
 
     # Retrying a broken ledger write forever is noise; not retrying it is a silent leak. Back off
     # instead, per payment, and keep the reason on the record.
@@ -133,6 +137,9 @@ class Settings(BaseSettings):
     min_reserve_usdc: Decimal = Decimal("2000")
     max_treasury_snapshot_age_seconds: int = 90
     permit_lifetime_seconds: int = 300
+    # How long past its expiry a permit is treated as possibly still settling. The guard rejects a
+    # permit once block time reaches the expiry; the margin covers local and chain clock drift.
+    permit_expiry_margin_seconds: int = Field(default=120, ge=30)
     payment_due_window_days: int = 3
     discount_min_percent: Decimal = Decimal("0")
     # Operator-declared business priorities, never inferred from invoice prose. Advisory only.

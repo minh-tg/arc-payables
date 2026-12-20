@@ -15,8 +15,27 @@ SCRIPT = ROOT / "script" / "erpnext-sandbox-setup.sh"
 BASH = shutil.which("bash")
 
 
+# Basic utilities the script itself calls. Some systems (NixOS) keep none of them on the default
+# search path, so they are linked into one directory instead of adding the real PATH, which would
+# let the script reach a real podman or docker.
+CORE_UTILITIES = ("cat", "chmod", "dirname", "grep", "head", "mkdir", "mktemp", "rm", "sed", "tr")
+
+
+def _system_path(scratch: Path) -> str:
+    missing = [name for name in CORE_UTILITIES if not shutil.which(name, path=os.defpath)]
+    if not missing:
+        return os.defpath
+    linked = scratch / "core-utilities"
+    linked.mkdir(exist_ok=True)
+    for name in missing:
+        real = shutil.which(name)
+        if real and not (linked / name).exists():
+            (linked / name).symlink_to(real)
+    return f"{os.defpath}:{linked}"
+
+
 def run(args, path, include_system_path=True, **env):
-    search = f"{path}:{os.defpath}" if include_system_path else str(path)
+    search = f"{path}:{_system_path(Path(path).parent)}" if include_system_path else str(path)
     return subprocess.run(
         [BASH, str(SCRIPT), *args], capture_output=True, text=True,
         env={"PATH": search, "HOME": env.pop("HOME", "/nonexistent-home"), **env},

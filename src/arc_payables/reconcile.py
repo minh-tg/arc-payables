@@ -212,18 +212,23 @@ def _records(store: Any) -> list[dict[str, Any]]:
         payment = store.get_payment(invoice.id)
         if payment is None:
             continue
-        rows.append(
-            {
-                "invoice_id": invoice.id,
-                "invoice_number": invoice.invoice_number,
-                "permit": payment.get("permit") or {},
-                "payment_id": payment.get("payment_id"),
-                "state": payment.get("state") or invoice_state,
-                "confirmation_status": payment.get("confirmation_status"),
-                "transaction_hash": payment.get("transaction_hash"),
-                "provider_transaction_id": payment.get("provider_transaction_id"),
-            }
-        )
+        # Attempts a retry replaced are compared too. They are recorded as failed, so one that the
+        # chain shows as settled is a double payment and must be named against its invoice.
+        attempts = [(payment, payment.get("state") or invoice_state)]
+        attempts += [(attempt, attempt.get("state") or "FAILED") for attempt in store.payment_attempts(invoice.id)]
+        for record, state in attempts:
+            rows.append(
+                {
+                    "invoice_id": invoice.id,
+                    "invoice_number": invoice.invoice_number,
+                    "permit": record.get("permit") or {},
+                    "payment_id": record.get("payment_id"),
+                    "state": state,
+                    "confirmation_status": record.get("confirmation_status"),
+                    "transaction_hash": record.get("transaction_hash"),
+                    "provider_transaction_id": record.get("provider_transaction_id"),
+                }
+            )
     return rows
 
 

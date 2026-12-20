@@ -235,14 +235,14 @@ def test_one_broken_invoice_does_not_stop_the_rest(runtime, monkeypatch):
     for invoice_id in (runtime["legitimate_id"], second_id):
         _set_payment(runtime, invoice_id, {"confirmation_status": "UNCERTAIN"}, WorkflowState.NEEDS_RECONCILIATION.value)
 
-    original = APWorkflow.submit_payment
+    original = APWorkflow.reconcile_payment
 
     def flaky(self, invoice_id):
         if invoice_id == runtime["legitimate_id"]:
             raise RuntimeError("provider exploded")
         return original(self, invoice_id)
 
-    monkeypatch.setattr(APWorkflow, "submit_payment", flaky)
+    monkeypatch.setattr(APWorkflow, "reconcile_payment", flaky)
 
     report = worker.run_pass(runtime["workflow"])
     reconcile = _step(report, "reconcile")
@@ -309,7 +309,7 @@ def test_a_workflow_refusal_is_reported_as_a_refusal_not_a_crash(runtime, monkey
     def refusing(self, invoice_id):
         raise WorkflowError(409, "payment_already_recorded", "Someone else finished this first.")
 
-    monkeypatch.setattr(APWorkflow, "submit_payment", refusing)
+    monkeypatch.setattr(APWorkflow, "reconcile_payment", refusing)
     report = worker.run_pass(runtime["workflow"])
     reconcile = _step(report, "reconcile")
     assert reconcile.failed == 1
@@ -442,7 +442,7 @@ def test_a_streak_of_degraded_passes_crosses_the_alert_threshold(runtime, monkey
     def broken(self, invoice_id):
         raise RuntimeError("provider is down")
 
-    monkeypatch.setattr(APWorkflow, "submit_payment", broken)
+    monkeypatch.setattr(APWorkflow, "reconcile_payment", broken)
     threshold = runtime["workflow"].settings.alert_after_consecutive_failures
     assert threshold >= 2
 
