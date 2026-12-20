@@ -77,3 +77,31 @@ def test_a_mainnet_workflow_logs_a_warning(tmp_path, caplog):
     with caplog.at_level(logging.WARNING, logger="arc_payables"):
         build_workflow(settings)
     assert any("Arc mainnet" in record.getMessage() and "not been audited" in record.getMessage() for record in caplog.records)
+
+
+SECRET_KEY = "0x" + "aaaabbbbccccddddeeeeffff" * 2 + "0123456789abcdef"
+
+
+@pytest.mark.parametrize("extra", [
+    {"PAYMENT_PROVIDER": "local", "LOCAL_PAYMENT_PRIVATE_KEY": SECRET_KEY},
+    {"PAYMENT_PROVIDER": "circle", "CIRCLE_ENTITY_SECRET": "ab" * 16, "PERMIT_SIGNING_PRIVATE_KEY": SECRET_KEY},
+])
+def test_a_refused_start_never_prints_a_settings_value(monkeypatch, extra):
+    """Pydantic's error echoes the input mapping; a startup log must not carry a key."""
+    for name in list(__import__("os").environ):
+        if name.startswith(("ARC_", "PAYMENT_", "LOCAL_PAYMENT_", "CIRCLE_", "PERMIT_", "AUTH_")):
+            monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("ARC_NETWORK", "mainnet")
+    for name, value in extra.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.chdir(__import__("tempfile").mkdtemp())
+    get_settings.cache_clear()
+    try:
+        with pytest.raises(RuntimeError) as refused:
+            get_settings()
+    finally:
+        get_settings.cache_clear()
+    message = str(refused.value)
+    assert ACK in message
+    assert "input_value" not in message
+    assert SECRET_KEY[-12:] not in message and "ab" * 16 not in message

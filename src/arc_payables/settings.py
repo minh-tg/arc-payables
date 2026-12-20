@@ -492,4 +492,16 @@ def get_settings() -> Settings:
     )
     if violation:
         raise RuntimeError(violation)
-    return Settings()
+    from pydantic import ValidationError
+
+    try:
+        return Settings()
+    except ValidationError as exc:
+        # The library's own message prints the input mapping, which holds keys and secrets. Keep
+        # only which setting failed and why, never a value.
+        reasons = "; ".join(
+            (".".join(str(part) for part in error.get("loc", ())) + ": " if error.get("loc") else "")
+            + str(error.get("msg", "invalid value")).removeprefix("Value error, ")
+            for error in exc.errors(include_input=False, include_url=False)
+        )
+        raise RuntimeError(f"Invalid configuration: {reasons}") from None
