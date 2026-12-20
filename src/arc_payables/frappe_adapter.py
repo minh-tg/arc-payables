@@ -65,6 +65,8 @@ class FrappeAccountingConnector:
     name = "frappe"
     #: ERPNext books the fee as its own Journal Entry, so it waits for the measured figure.
     requires_measured_fee = True
+    #: Exercised against a live ERPNext sandbox, including a real Arc Testnet payment booked from a bill.
+    supports_mainnet = True
 
     def __init__(self, settings: Settings, client: httpx.Client | None = None):
         self.settings = settings

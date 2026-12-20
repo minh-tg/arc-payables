@@ -168,6 +168,9 @@ class AccountingConnector(Protocol):
     requires_measured_fee: bool
     """True when the ledger books the network fee and must wait for the measured figure."""
 
+    # Optional, required on mainnet: ``supports_mainnet = True``, a ``configured`` attribute and a
+    # ``probe()`` method. Arc mainnet refuses a connector without all three.
+
     def writeback_blocker(self) -> str | None:
         """None when settlements can be recorded, otherwise a stable code saying why not.
 

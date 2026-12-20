@@ -66,6 +66,8 @@ def build_workflow(
         from . import connectors
 
         accounting = connectors.create(settings.accounting_provider, settings, store)
+        if settings.network.name == "mainnet":
+            connectors.require_mainnet_ready(accounting, settings.accounting_provider)
     if payment_provider is None:
         if settings.payment_provider == "circle":
             if settings.circle_ready:

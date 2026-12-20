@@ -22,7 +22,9 @@ audit chain stay the same whatever ledger is behind it.
 | `writeback_blocker()` | `None` when settlements can be recorded, otherwise a stable code such as `ACCOUNTING_MAPPING_INCOMPLETE`. The worker does not retry a blocker. |
 | `record_payment(invoice, settlement)` | Book the supplier payment for exactly `settlement.amount_units`. Idempotent by `settlement.transaction_hash`: a second call returns the first entry with `already_existed=True`. |
 | `record_fee(invoice, settlement)` | Book `settlement.fee_units` as this deployment's own expense, idempotently. Return `None` when the fee is 0. |
-| `probe()` (optional) | One harmless read that proves the ledger is reachable; the Setup screen calls it. |
+| `probe()` | One harmless read that proves the ledger is reachable; the Setup screen calls it. Optional on testnet, required on mainnet. |
+| `configured` | Whether the connector has the settings it needs; `/ready` reports it. Optional on testnet, required on mainnet. |
+| `supports_mainnet` | `True` only once the conformance kit passes against a real sandbox of your ledger. Arc mainnet refuses a connector without it. |
 
 The protocol is `arc_payables.ports.AccountingConnector`. A `Settlement` carries the payment id,
 transaction hash, the chain id the permit was signed for, the amount and fee in USDC units
@@ -106,7 +108,11 @@ open or payable. The built-in mock runs them in this repository's CI
 
 ## Mainnet
 
-Arc mainnet refuses `ACCOUNTING_PROVIDER=mock`, because supplier wallets would then come only from
-the local database. Any other installed connector is accepted, so a mainnet deployment trusts your
-connector to read wallets and payables from the real ledger. Run the contract against a real
-sandbox of your system before you recommend it for mainnet.
+On Arc mainnet the connector decides where real USDC goes, because supplier wallets come from it.
+Mainnet therefore starts only with a connector that declares `supports_mainnet = True` and has a
+`configured` attribute and a `probe()` method. Set the flag only after the conformance kit passes
+against a real sandbox of your ledger, never against local fixtures. ERPNext declares it; the mock
+connector does not, and `ACCOUNTING_PROVIDER=mock` is refused on mainnet outright.
+
+The check runs when the service builds the connector from `ACCOUNTING_PROVIDER`. Code that passes
+its own connector object to `build_workflow`, as this repository's tests do, is not checked.

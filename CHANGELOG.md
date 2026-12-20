@@ -56,8 +56,9 @@ Read these before you deploy this version over an existing one.
 - **Accounting connector plug-ins.** A package can add an accounting system by registering a
   connector in the `arc_payables.accounting_connectors` entry-point group, and
   `ACCOUNTING_PROVIDER` selects any installed connector by name. The package ships a conformance
-  kit, `arc_payables.testing.connector_contract`, that every connector must pass. See
-  [docs/connectors.md](docs/connectors.md).
+  kit, `arc_payables.testing.connector_contract`, that every connector must pass. On Arc mainnet a
+  connector must also declare `supports_mainnet = True` and implement `configured` and `probe()`;
+  ERPNext does. See [docs/connectors.md](docs/connectors.md).
 
 ### Changed
 

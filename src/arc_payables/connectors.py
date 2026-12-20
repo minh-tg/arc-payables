@@ -30,6 +30,30 @@ class UnknownConnector(ValueError):
     """ACCOUNTING_PROVIDER names no installed connector."""
 
 
+class ConnectorNotMainnetReady(RuntimeError):
+    """The selected connector has not declared, or cannot show, that it reads a real ledger."""
+
+
+def require_mainnet_ready(connector: Any, name: str) -> None:
+    """Refuse a connector on mainnet unless it declares support and can show it reaches its ledger.
+
+    Supplier wallets come from the connector, so on mainnet it decides where real USDC goes. The
+    author declares ``supports_mainnet = True`` only after the conformance kit passes against a real
+    sandbox; ``configured`` and ``probe()`` let readiness and Setup checks report it truthfully.
+    """
+    if getattr(connector, "supports_mainnet", False) is not True:
+        raise ConnectorNotMainnetReady(
+            f"The {name!r} accounting connector does not declare supports_mainnet = True, so ARC_NETWORK=mainnet "
+            "will not use it. Its author declares it once the conformance kit passes against a real ledger."
+        )
+    missing = [member for member in ("configured", "probe") if not hasattr(connector, member)]
+    if missing or not callable(getattr(connector, "probe", None)):
+        raise ConnectorNotMainnetReady(
+            f"The {name!r} accounting connector declares mainnet support but lacks {', '.join(missing or ['probe'])}, "
+            "so its readiness cannot be checked."
+        )
+
+
 def _installed_entry_points() -> list[EntryPoint]:
     return list(entry_points(group=GROUP))
 

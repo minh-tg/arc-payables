@@ -152,3 +152,36 @@ def test_a_connector_name_is_matched_without_regard_to_case(tmp_path, monkeypatc
     settings = Settings(_env_file=None, database_path=tmp_path / "db.sqlite3", accounting_provider="Xero")
     assert build_workflow(settings).accounting.name == "sampleledger"
     assert _start_with_dotenv(tmp_path, monkeypatch, "XERO_CLIENT_ID=abc").accounting_provider == "mock"
+
+
+def _mainnet_settings(tmp_path, connector):
+    from mainnet_settings import MAINNET
+
+    return Settings(_env_file=None, database_path=tmp_path / "db.sqlite3", payment_provider="local",
+                    **{**MAINNET, "accounting_provider": connector})
+
+
+def test_mainnet_refuses_a_connector_that_does_not_declare_it(tmp_path, plugins):
+    from arc_payables.connectors import ConnectorNotMainnetReady
+
+    plugins(sampleledger="sample_connector:create")
+    with pytest.raises(ConnectorNotMainnetReady, match="supports_mainnet"):
+        build_workflow(_mainnet_settings(tmp_path, "sampleledger"))
+
+
+def test_mainnet_refuses_a_declared_connector_that_cannot_prove_it_reaches_a_ledger(tmp_path, plugins):
+    from arc_payables.connectors import ConnectorNotMainnetReady
+
+    plugins(sampleledger="sample_connector:create_declared")
+    with pytest.raises(ConnectorNotMainnetReady, match="probe"):
+        build_workflow(_mainnet_settings(tmp_path, "sampleledger"))
+
+
+def test_mainnet_starts_with_a_connector_that_declares_and_probes(tmp_path, plugins):
+    plugins(sampleledger="sample_connector:create_mainnet")
+    assert build_workflow(_mainnet_settings(tmp_path, "sampleledger")).accounting.supports_mainnet is True
+
+
+def test_erpnext_declares_mainnet_support(tmp_path):
+    workflow = build_workflow(_mainnet_settings(tmp_path, "frappe"))
+    assert isinstance(workflow.accounting, FrappeAccountingConnector)

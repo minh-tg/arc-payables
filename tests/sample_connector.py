@@ -41,3 +41,24 @@ class SampleFactory:
     @staticmethod
     def create(settings, store):
         return SampleLedger(store)
+
+
+class DeclaredLedger(SampleLedger):
+    """Declares mainnet support but cannot prove it can reach a ledger."""
+
+    supports_mainnet = True
+
+
+class MainnetLedger(DeclaredLedger):
+    configured = True
+
+    def probe(self) -> str:
+        return "the sample mainnet ledger answered"
+
+
+def create_declared(settings, store):
+    return DeclaredLedger(store)
+
+
+def create_mainnet(settings, store):
+    return MainnetLedger(store)
