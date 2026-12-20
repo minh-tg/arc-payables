@@ -33,7 +33,7 @@ from .policy import OVERRIDABLE_CHECKS, DeterministicPolicy, accounting_source_c
 from .ports import AccountingConnector, AgentRecommendation, PaymentMapping, PaymentProvider, PermitSigner
 from .screening import FixtureScreeningProvider, ScreeningResult
 from .settings import Settings
-from .store import DuplicateInvoiceNumber, ReviewerRevoked, SQLiteEvidenceStore, canonical_json, invoice_to_dict
+from .store import DuplicateInvoiceNumber, PaymentAttemptChanged, ReviewerRevoked, SQLiteEvidenceStore, canonical_json, invoice_to_dict
 
 
 class WorkflowError(RuntimeError):
@@ -593,7 +593,10 @@ class APWorkflow:
         except Exception as exc:
             raise WorkflowError(503, "provider_unavailable", "The provider could not confirm the failed attempt is unused; nothing was authorized.") from exc
         if inspected.status == PaymentStatus.CONFIRMED and inspected.transaction_hash:
-            return self._confirm_and_writeback(invoice, failed, inspected)
+            try:
+                return self._confirm_and_writeback(invoice, failed, inspected, expected_payment_id=failed["payment_id"])
+            except PaymentAttemptChanged as exc:
+                raise WorkflowError(409, "payment_attempt_changed", "Another request replaced this payment attempt; reload the invoice.") from exc
         if inspected.status in {PaymentStatus.FAILED, PaymentStatus.NOT_FOUND}:
             return None
         # The provider cannot say the old permit is dead. Rewriting the row as uncertain would put it
@@ -676,13 +679,15 @@ class APWorkflow:
             self.store.update_payment(invoice.id, self._submission_updates(result, payment) | {"confirmation_status": "UNCERTAIN"}, WorkflowState.NEEDS_RECONCILIATION.value, "PAYMENT_RESULT_UNCERTAIN", {"failure_code": result.failure_code})
         return self.get_invoice(invoice.id)
 
-    def _confirm_and_writeback(self, invoice: InvoiceRecord, payment: dict, result: PaymentSubmission) -> dict[str, Any]:
+    def _confirm_and_writeback(self, invoice: InvoiceRecord, payment: dict, result: PaymentSubmission,
+                               *, expected_payment_id: str | None = None) -> dict[str, Any]:
         self.store.update_payment(
             invoice.id,
             self._submission_updates(result, payment) | {"confirmation_status": "CONFIRMED", "settled_at": utcnow().isoformat(), "erp_status": "PENDING"},
             WorkflowState.CONFIRMED.value,
             "PAYMENT_CONFIRMED",
             {"transaction_hash": result.transaction_hash, "payment_id": payment["payment_id"]},
+            expected_payment_id=expected_payment_id,
         )
         confirmed_payment = self.store.get_payment(invoice.id) or payment
         self._record_erp(invoice, confirmed_payment)

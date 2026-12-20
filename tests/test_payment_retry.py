@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import time
 
+import pytest
+
 from arc_payables import worker
 from arc_payables.domain import WorkflowState
 
@@ -232,3 +234,34 @@ def test_a_retry_the_provider_cannot_resolve_leaves_the_failure_in_place(runtime
     assert payment["state"] == WorkflowState.FAILED.value
     assert payment["confirmation_status"] == "FAILED"
     assert runtime["store"].payment_authorization_revision() == 1
+
+
+def test_a_late_answer_about_the_old_permit_is_never_written_onto_its_replacement(runtime):
+    """Two retries race: one replaces the failed row while the other is still asking about it."""
+    from arc_payables.domain import PaymentStatus, PaymentSubmission
+    from arc_payables.service import WorkflowError
+
+    invoice_id = _fail_first_attempt(runtime)
+    _expire_permit(runtime, invoice_id)
+    failed_id = runtime["store"].get_payment(invoice_id)["payment_id"]
+    runtime["workflow"].evaluate(invoice_id)
+    provider = runtime["payment"]
+    real_inspect = provider.inspect_payment
+    raced = {"done": False}
+
+    def inspect(payment):
+        if payment["payment_id"] == failed_id and not raced["done"]:
+            raced["done"] = True
+            runtime["workflow"].submit_payment(invoice_id)  # the other request wins and pays
+            return PaymentSubmission(PaymentStatus.CONFIRMED, "0x" + "cd" * 32, "old-op")
+        return real_inspect(payment)
+
+    provider.inspect_payment = inspect
+    with pytest.raises(WorkflowError) as refused:
+        runtime["workflow"].submit_payment(invoice_id)
+    assert refused.value.code == "payment_attempt_changed"
+
+    replacement = runtime["store"].get_payment(invoice_id)
+    assert replacement["payment_id"] != failed_id
+    assert replacement["transaction_hash"] != "0x" + "cd" * 32
+    assert replacement["confirmation_status"] == "CONFIRMED"

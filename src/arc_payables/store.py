@@ -116,6 +116,10 @@ class ReviewerRevoked(ValueError):
     """Reviewer revocation won the race against an approval/authorization write."""
 
 
+class PaymentAttemptChanged(ValueError):
+    """The invoice's live payment is no longer the attempt a write was about."""
+
+
 class DuplicateInvoiceNumber(ValueError):
     """Raised when a supplier invoice number is already used by another invoice."""
 
@@ -628,13 +632,17 @@ class SQLiteEvidenceStore:
             ).fetchone()
         return (row["invoice_id"], json.loads(row["record_json"])) if row else None
 
-    def update_payment(self, invoice_id: str, updates: dict, state: str, event_type: str, payload: dict | None = None) -> None:
+    def update_payment(self, invoice_id: str, updates: dict, state: str, event_type: str, payload: dict | None = None,
+                       *, expected_payment_id: str | None = None) -> None:
         with self._connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
             try:
-                row = connection.execute("SELECT record_json FROM payments WHERE invoice_id=?", (invoice_id,)).fetchone()
+                row = connection.execute("SELECT payment_id,record_json FROM payments WHERE invoice_id=?", (invoice_id,)).fetchone()
                 if not row:
                     raise ValueError("Payment authorization does not exist")
+                if expected_payment_id is not None and row["payment_id"] != expected_payment_id:
+                    # Another request replaced the attempt this write was about.
+                    raise PaymentAttemptChanged("The invoice's payment attempt changed before this update")
                 record = json.loads(row["record_json"])
                 record.update(updates)
                 record["state"] = state
