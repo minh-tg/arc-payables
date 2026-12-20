@@ -629,7 +629,7 @@ def _autopay(workflow: APWorkflow, invoices, remaining: int) -> StepReport:
                 finish("invalidated", reason="prepayment_evidence_changed", invoice_id=selected.invoice_id)
                 continue
             remaining -= 1  # A refused/failed authorization attempt also consumes the action cap.
-            workflow.submit_payment(selected.invoice_id)
+            workflow.submit_payment(selected.invoice_id, authorized_by={"kind": "worker_autopay"})
             step.acted += 1
             payment = workflow.store.get_payment(selected.invoice_id) or {}
             finish("executed", invoice_id=selected.invoice_id, payment_id=payment.get("payment_id"),

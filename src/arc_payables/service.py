@@ -449,7 +449,8 @@ class APWorkflow:
 
     @_refuse_on_replaced_attempt
     def submit_payment(self, invoice_id: str, *, authorization_identity: dict | None = None,
-                       authorization_session_hash: str | None = None) -> dict[str, Any]:
+                       authorization_session_hash: str | None = None,
+                       authorized_by: dict | None = None) -> dict[str, Any]:
         invoice = self._invoice_or_404(invoice_id)
         existing = self.store.get_payment(invoice_id)
         replaces = None
@@ -551,6 +552,12 @@ class APWorkflow:
             "erp_next_attempt_at": None,
             "erp_status": "PENDING",
             "decision_evidence_hash": fresh_decision.evidence_hash,
+            # Who or what authorized this payment: the signed-in person, the credential mode, the
+            # worker, or the operator who ran the command. Recorded on the payment and its event.
+            "authorized_by": (
+                {"kind": "oidc", **authorization_identity} if authorization_identity
+                else authorized_by or {"kind": "unattributed"}
+            ),
         }
         try:
             payment, created = self.store.create_payment(

@@ -650,7 +650,7 @@ class SQLiteEvidenceStore:
                     (payment["payment_id"], invoice_id, payment["idempotency_key"], canonical_json(payment), payment["state"], utcnow().isoformat()),
                 )
                 connection.execute("UPDATE invoices SET state=?, updated_at=? WHERE id=?", (WorkflowState.AUTHORIZED.value, utcnow().isoformat(), invoice_id))
-                self._append_event(connection, invoice_id, "PAYMENT_AUTHORIZED", WorkflowState.AUTHORIZED.value, {"payment_id": payment["payment_id"], "permit_id": payment["permit"]["payment_id"], "evidence_hash": payment["permit"]["evidence_hash"]})
+                self._append_event(connection, invoice_id, "PAYMENT_AUTHORIZED", WorkflowState.AUTHORIZED.value, {"payment_id": payment["payment_id"], "permit_id": payment["permit"]["payment_id"], "evidence_hash": payment["permit"]["evidence_hash"], "authorized_by": payment.get("authorized_by")})
                 connection.commit()
                 return payment, True
             except Exception:

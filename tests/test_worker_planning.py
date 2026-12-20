@@ -219,9 +219,9 @@ def test_material_evidence_refusal_between_validation_and_submit_is_recorded(tmp
     _, store, workflow, provider, discount, _ = _queue(tmp_path)
     original = workflow.submit_payment
 
-    def submit(invoice_id):
+    def submit(invoice_id, **kwargs):
         store.seed_fixture("screening", APPROVED_WALLET.lower(), {"status": "FLAGGED"})
-        return original(invoice_id)
+        return original(invoice_id, **kwargs)
 
     monkeypatch.setattr(workflow, "submit_payment", submit)
     step = _autopay(workflow)

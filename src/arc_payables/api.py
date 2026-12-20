@@ -611,7 +611,8 @@ def create_app(
     @app.post("/invoices/{invoice_id}/payment", tags=["payments"], dependencies=[Depends(require_api_key)])
     def submit_payment(request: Request, invoice_id: str) -> dict[str, Any]:
         return workflow.submit_payment(invoice_id, authorization_identity=request.state.identity.record() if oidc else None,
-                                       authorization_session_hash=request.state.session_hash if oidc else None)
+                                       authorization_session_hash=request.state.session_hash if oidc else None,
+                                       authorized_by=None if oidc else {"kind": settings.auth_mode})
 
     @app.post("/invoices/{invoice_id}/payment/reconcile", tags=["payments"], dependencies=[Depends(require_api_key)])
     def reconcile_payment(invoice_id: str) -> dict[str, Any]:
