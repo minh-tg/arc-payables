@@ -33,10 +33,11 @@ from .ports import PaymentMapping, Receivable
 from .settings import Settings
 
 
-PAYMENT_REFERENCE = "ARC-TESTNET:{tx_hash}"
-"""Reference number on the Payment Entry: the Arc transaction that settled it."""
+PAYMENT_REFERENCE = "{prefix}:{tx_hash}"
+"""Reference number on the Payment Entry: the Arc transaction that settled it, prefixed with its
+network (ARC-TESTNET or ARC), so a testnet payment can never be read as a mainnet one."""
 
-FEE_REFERENCE = "ARC-TESTNET-FEE:{tx_hash}"
+FEE_REFERENCE = "{prefix}-FEE:{tx_hash}"
 """Reference number on the network-fee Journal Entry for the same transaction."""
 
 SIMULATED_PAYMENT_REFERENCE = "SIMULATED:{tx_hash}"
@@ -69,11 +70,13 @@ class FrappeAccountingConnector:
 
     def payment_reference(self, tx_hash: str) -> str:
         """The Payment Entry reference for a settlement. Writing and finding use this one method."""
-        return (SIMULATED_PAYMENT_REFERENCE if self.simulated else PAYMENT_REFERENCE).format(tx_hash=tx_hash)
+        return (SIMULATED_PAYMENT_REFERENCE if self.simulated else PAYMENT_REFERENCE).format(
+            prefix=self.settings.network.reference_prefix, tx_hash=tx_hash)
 
     def fee_reference(self, tx_hash: str) -> str:
         """The fee Journal Entry reference for a settlement."""
-        return (SIMULATED_FEE_REFERENCE if self.simulated else FEE_REFERENCE).format(tx_hash=tx_hash)
+        return (SIMULATED_FEE_REFERENCE if self.simulated else FEE_REFERENCE).format(
+            prefix=self.settings.network.reference_prefix, tx_hash=tx_hash)
 
     def fee_source(self) -> str:
         """Where the fee figure comes from, for the remark on the fee entry."""

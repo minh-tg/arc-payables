@@ -13,8 +13,6 @@ from .agent import EvidenceDecisionAgent
 from .cases import CLEARED, OPEN, case_items, draft_item, template_draft, validate_draft
 from .deliberation import build_case_draft_planner, build_decision_agent
 from .domain import (
-    ARC_TESTNET_CHAIN_ID,
-    ARC_TESTNET_USDC,
     AccountingEvidence,
     Decision,
     DecisionAction,
@@ -521,13 +519,13 @@ class APWorkflow:
         payment_id = "0x" + secrets.token_hex(32)
         permit = PaymentPermit(
             payer=payer,
-            token=ARC_TESTNET_USDC,
+            token=self.settings.network.usdc,
             recipient=supplier.approved_wallet,
             amount_units=amount,
             evidence_hash=fresh_decision.evidence_hash,
             payment_id=payment_id,
             expiry=int(time.time()) + self.settings.permit_lifetime_seconds,
-            chain_id=ARC_TESTNET_CHAIN_ID,
+            chain_id=self.settings.network.chain_id,
             guard_address=guard,
         )
         signature = self.signer.sign(permit)

@@ -339,7 +339,7 @@ def live_checks(workflow: Any, settings: Any, *, rpc: Any | None = None) -> dict
     provider = workflow.payment_provider
     prober = getattr(provider, "verify_configuration", None)
     if prober is None:
-        prober = getattr(provider, "assert_arc_testnet", None)
+        prober = getattr(provider, "assert_arc_network", None) or getattr(provider, "assert_arc_testnet", None)
     if prober is None:
         checks.append(
             {
