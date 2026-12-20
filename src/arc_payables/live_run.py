@@ -1,10 +1,10 @@
-"""One command to send a real Arc Testnet payment, with a preflight that refuses to guess.
+"""One command to send a real Arc payment on the configured network, with a preflight that refuses to guess.
 
 A live payment should not be the moment the configuration is discovered to be wrong. This
 command checks everything it can *before* anything is signed, and it is deliberately
 unhelpful when something is missing:
 
-* the chain must be Arc Testnet, from the node's own ``eth_chainId``;
+* the chain must be the configured Arc network, from the node's own ``eth_chainId``;
 * the deployed guard must have a real budget, and that budget must cover this payment;
 * the destination must be the trusted Supplier record's wallet, and a human must have
   verified it — the invoice's own payee field is never consulted;
@@ -24,11 +24,10 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from .api import create_app
-from .domain import ARC_TESTNET_CHAIN_ID, USDC_SCALE, units_to_usdc
+from .domain import USDC_SCALE, units_to_usdc
 from .settings import Settings, get_settings
 from .verify_arc import RpcClient, provider_view, verify
 
-EXPLORER_BASE = "https://testnet.arcscan.app/tx/"
 
 
 @dataclass
@@ -69,7 +68,7 @@ def preflight(workflow, settings: Settings, invoice_id: str, *, rpc: RpcClient |
         return result
     result.findings.extend(findings)
     if not chain_ok:
-        result.fail("the Arc Testnet or guard checks did not pass, so nothing will be signed")
+        result.fail(f"the {settings.network.label} or guard checks did not pass, so nothing will be signed")
 
     # 2. The invoice and its trusted destination.
     invoice = workflow.store.get_invoice(invoice_id)
@@ -165,12 +164,12 @@ def run(args, settings: Settings | None = None) -> int:
     print(f"Result: {outcome['state']}")
     if tx_hash:
         print(f"Transaction: {tx_hash}")
-        print(f"Explorer: {EXPLORER_BASE}{tx_hash}")
+        print(f"Explorer: {settings.network.explorer}/tx/{tx_hash}")
     return 0 if outcome["state"] in {"CONFIRMED", "ERP_PENDING", "ERP_RECORDED"} else 1
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Preflight and optionally send one real Arc Testnet payment")
+    parser = argparse.ArgumentParser(description="Preflight and optionally send one real Arc payment on the configured network")
     parser.add_argument("--invoice", required=True, help="Local invoice id to pay")
     parser.add_argument("--confirm", action="store_true", help="Actually sign and send; without it this is a dry run")
     args = parser.parse_args()

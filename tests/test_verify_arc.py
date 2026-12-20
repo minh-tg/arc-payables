@@ -316,3 +316,18 @@ def test_paymaster_check_stops_after_the_attempt_limit():
 
     assert check.verdict == "INCONCLUSIVE" and check.exit_code == 3
     assert len(calls) == 4
+
+
+MAINNET = {"arc_network": "mainnet", "arc_mainnet_acknowledge_unaudited_guard": True, "payment_provider": "circle"}
+
+
+def test_verify_arc_checks_a_mainnet_deployment_against_mainnet():
+    ok, findings = verify(_rpc(chain_id=5_042), _settings(**MAINNET))
+    assert any("chain id is Arc mainnet (5042)" in line for line in findings)
+    assert not any("refusing to use this endpoint" in line for line in findings)
+
+
+def test_verify_arc_refuses_a_testnet_node_for_a_mainnet_deployment():
+    ok, findings = verify(_rpc(), _settings(**MAINNET))
+    assert ok is False
+    assert any("expected Arc mainnet (5042)" in line and "refusing" in line for line in findings)

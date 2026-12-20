@@ -419,3 +419,31 @@ def test_the_command_line_never_echoes_the_signing_key(tmp_path):
     assert result.returncode == 3
     assert "INCONCLUSIVE" in result.stdout
     assert SIGNING_KEY not in result.stdout and SIGNING_KEY not in result.stderr
+
+
+def test_verify_reads_a_mainnet_anchor_on_a_mainnet_deployment(tmp_path):
+    store = _store(tmp_path)
+    checked = store.verify_audit_chain()["checked"]
+    head = anchor.head_at_entry(store, checked)
+
+    outcome = anchor.verify(_rpc([_anchor_log(head, checked, chain_id=5042)], chain_id=5042), store, ANCHOR_ADDRESS,
+                            expected_chain_id=5042)
+
+    assert outcome.verdict == "MATCH", _text(outcome)
+    assert "Arc mainnet (5042)" in _text(outcome)
+
+
+def test_a_mainnet_deployment_does_not_read_a_testnet_node(tmp_path):
+    store = _store(tmp_path)
+    head = anchor.head_at_entry(store, store.verify_audit_chain()["checked"])
+
+    outcome = anchor.verify(_rpc([_anchor_log(head, 5)]), store, ANCHOR_ADDRESS, expected_chain_id=5042)
+
+    assert outcome.verdict == "INCONCLUSIVE"
+    assert "not Arc mainnet" in _text(outcome)
+
+
+def test_the_anchor_rpc_defaults_to_the_configured_network():
+    assert anchor.config_from_environment({"AUDIT_ANCHOR_ADDRESS": ANCHOR_ADDRESS}).rpc_url == "https://rpc.testnet.arc.io"
+    mainnet = anchor.config_from_environment({"AUDIT_ANCHOR_ADDRESS": ANCHOR_ADDRESS}, default_rpc_url="https://rpc.mainnet.arc.io")
+    assert mainnet.rpc_url == "https://rpc.mainnet.arc.io"

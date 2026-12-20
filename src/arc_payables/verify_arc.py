@@ -1,8 +1,8 @@
-"""Credential-free verification of the hardcoded Arc Testnet assumptions.
+"""Credential-free verification of a deployment against its configured Arc network.
 
 This runs read-only JSON-RPC calls only. It never signs, never submits a transaction, and
-never needs a Circle API key or a funded wallet, so it is safe to run against the public Arc
-Testnet endpoint at any time.
+never needs a Circle API key or a funded wallet, so it is safe to run against a public Arc
+endpoint at any time.
 
 It answers one question: *is this deployment actually ready to send a real payment, and if
 not, what exactly is missing?* That includes the deployed guard's budget caps, because a
@@ -22,7 +22,7 @@ import httpx
 from eth_account import Account
 from eth_utils import keccak
 
-from .domain import ARC_TESTNET_CHAIN_ID, ARC_TESTNET_USDC, USDC_SCALE
+from .domain import ARC_TESTNET_CHAIN_ID, USDC_SCALE
 from .evm import decode_bool, decode_uint256, encode_balance_of, selector
 from .settings import Settings, get_settings
 
@@ -144,28 +144,30 @@ def verify(
     findings: list[str] = []
     ok = True
 
+    network = settings.network
+    usdc = network.usdc
     chain_id = int(rpc.call("eth_chainId", []), 16)
-    if chain_id == ARC_TESTNET_CHAIN_ID:
-        findings.append(f"OK    chain id is Arc Testnet ({chain_id})")
+    if chain_id == network.chain_id:
+        findings.append(f"OK    chain id is {network.label} ({chain_id})")
     else:
         ok = False
-        findings.append(f"FAIL  chain id is {chain_id}, expected {ARC_TESTNET_CHAIN_ID}; refusing to use this endpoint")
+        findings.append(f"FAIL  chain id is {chain_id}, expected {network.label} ({network.chain_id}); refusing to use this endpoint")
 
-    code = rpc.call("eth_getCode", [ARC_TESTNET_USDC, "latest"])
+    code = rpc.call("eth_getCode", [usdc, "latest"])
     if isinstance(code, str) and code not in {"0x", "0x0"}:
-        findings.append(f"OK    USDC contract {ARC_TESTNET_USDC} has bytecode")
+        findings.append(f"OK    USDC contract {usdc} has bytecode")
     else:
         ok = False
-        findings.append(f"FAIL  no contract bytecode at {ARC_TESTNET_USDC}")
+        findings.append(f"FAIL  no contract bytecode at {usdc}")
 
-    decimals = decode_uint256(rpc.call("eth_call", [{"to": ARC_TESTNET_USDC, "data": DECIMALS_SELECTOR}, "latest"]))
+    decimals = decode_uint256(rpc.call("eth_call", [{"to": usdc, "data": DECIMALS_SELECTOR}, "latest"]))
     if decimals == 6:
         findings.append("OK    USDC ERC-20 decimals() = 6")
     else:
         ok = False
         findings.append(f"FAIL  USDC decimals() = {decimals}, expected 6")
 
-    symbol = _decode_string(rpc.call("eth_call", [{"to": ARC_TESTNET_USDC, "data": SYMBOL_SELECTOR}, "latest"]))
+    symbol = _decode_string(rpc.call("eth_call", [{"to": usdc, "data": SYMBOL_SELECTOR}, "latest"]))
     if symbol == "USDC":
         findings.append("OK    USDC ERC-20 symbol() = USDC")
     else:
@@ -183,11 +185,11 @@ def verify(
             findings.append("FAIL  guard policySigner does not match the configured permit signing key")
         else:
             findings.append("OK    guard policySigner matches configuration")
-        if onchain_token.lower() != ARC_TESTNET_USDC.lower():
+        if onchain_token.lower() != usdc.lower():
             guard_ok = False
-            findings.append(f"FAIL  guard paymentToken is {onchain_token}, expected {ARC_TESTNET_USDC}")
+            findings.append(f"FAIL  guard paymentToken is {onchain_token}, expected {usdc}")
         else:
-            findings.append("OK    guard paymentToken is the Arc Testnet USDC address")
+            findings.append(f"OK    guard paymentToken is the {network.label} USDC address")
 
         # A guard with no cap is not a guarded guard: the whole point is that the budget
         # cannot be exceeded by the caller, so verify the budget is actually set.
@@ -229,7 +231,7 @@ def verify(
             f"INFO  {view.label} payer {view.wallet_address} holds {native} wei native (Arc pays gas in USDC, 18 decimals)"
         )
         erc20 = decode_uint256(
-            rpc.call("eth_call", [{"to": ARC_TESTNET_USDC, "data": encode_balance_of(view.wallet_address)}, "latest"])
+            rpc.call("eth_call", [{"to": usdc, "data": encode_balance_of(view.wallet_address)}, "latest"])
         )
         findings.append(f"INFO  {view.label} payer ERC-20 USDC balance is {_usdc(erc20)} USDC (6 decimals)")
     else:
@@ -395,7 +397,7 @@ def _decode_string(data: str) -> str:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Verify Arc Testnet configuration (read-only, no credentials)")
+    parser = argparse.ArgumentParser(description="Verify the configured Arc network deployment (read-only, no credentials)")
     parser.add_argument("--rpc-url", default=None, help="Override the configured RPC URL for this check")
     args = parser.parse_args()
     settings = get_settings()
@@ -411,7 +413,7 @@ def main() -> None:
     except Exception as exc:  # pragma: no cover - network dependent
         print(f"FAIL  could not complete Arc verification: {type(exc).__name__}: {exc}")
         raise SystemExit(2) from exc
-    print(f"Arc Testnet verification ({rpc.url})")
+    print(f"{settings.network.label} verification ({rpc.url})")
     print(f"Payment provider: {view.label}")
     for line in findings:
         print(f"  {line}")

@@ -27,7 +27,7 @@ from typing import Any
 from eth_abi import decode as abi_decode
 from eth_utils import to_checksum_address
 
-from .domain import ARC_TESTNET_CHAIN_ID, units_to_usdc
+from .domain import units_to_usdc
 from .local_payment import PAYMENT_EXECUTED_TOPIC
 from .settings import Settings, get_settings
 from .verify_arc import RpcClient, provider_view
@@ -278,7 +278,7 @@ def _compare(record: dict[str, Any], observed: Observation) -> list[Finding]:
     return findings
 
 
-def _check_deployment(record: dict[str, Any], guard: str) -> list[Finding]:
+def _check_deployment(record: dict[str, Any], guard: str, chain_id: int) -> list[Finding]:
     """A record from another deployment must not be reconciled against this one."""
     permit = record["permit"]
     findings: list[Finding] = []
@@ -294,12 +294,12 @@ def _check_deployment(record: dict[str, Any], guard: str) -> list[Finding]:
             )
         )
     recorded_chain = permit.get("chain_id")
-    if recorded_chain is not None and int(recorded_chain) != ARC_TESTNET_CHAIN_ID:
+    if recorded_chain is not None and int(recorded_chain) != chain_id:
         findings.append(
             Finding(
                 CHAIN_ID_MISMATCH,
                 BLOCKING,
-                f"the record was authorized for chain {recorded_chain}, not {ARC_TESTNET_CHAIN_ID}",
+                f"the record was authorized for chain {recorded_chain}, not {chain_id}",
                 **identity,
             )
         )
@@ -378,7 +378,7 @@ def reconcile(
             ],
         )
     coverage["chain_id"] = chain_id
-    if chain_id != ARC_TESTNET_CHAIN_ID:
+    if chain_id != settings.network.chain_id:
         return Report(
             ok=False,
             coverage=coverage,
@@ -386,8 +386,9 @@ def reconcile(
                 Finding(
                     WRONG_CHAIN,
                     BLOCKING,
-                    f"the RPC endpoint reports chain id {chain_id}, not {ARC_TESTNET_CHAIN_ID}; refusing to "
-                    "reconcile a testnet record against an endpoint that is not the deployment's chain",
+                    f"the RPC endpoint reports chain id {chain_id}, not {settings.network.label} "
+                    f"({settings.network.chain_id}); refusing to reconcile against an endpoint that is not "
+                    "the deployment's chain",
                 )
             ],
         )
@@ -527,7 +528,7 @@ def reconcile(
 
     for record in records:
         payment_id = str(record.get("payment_id") or "")
-        findings.extend(_check_deployment(record, guard))
+        findings.extend(_check_deployment(record, guard, settings.network.chain_id))
 
         group = by_payment_id.get(payment_id, [])
         observed = group[0] if group else None
