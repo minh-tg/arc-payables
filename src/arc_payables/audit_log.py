@@ -142,9 +142,9 @@ def list_payments(
             continue
         # The live attempt and the ones it replaced are filtered separately, so a failure a later
         # attempt superseded still appears when the log is filtered for failures.
-        candidates = [_row(invoice, state, payment, simulated=simulated)]
+        candidates = [{**_row(invoice, state, payment, simulated=simulated), "replaced": False}]
         candidates += [
-            _row(invoice, attempt.get("state") or "FAILED", attempt, simulated=simulated)
+            {**_row(invoice, attempt.get("state") or "FAILED", attempt, simulated=simulated), "replaced": True}
             for attempt in workflow.store.payment_attempts(invoice.id)
         ]
         rows.extend(row for row in candidates if wanted(row))
@@ -160,7 +160,8 @@ def list_payments(
             "settled_not_recorded": sum(1 for row in rows if row["outcome"]["code"] == SETTLED_NOT_RECORDED),
             "unconfirmed": sum(1 for row in rows if row["outcome"]["code"] == UNCONFIRMED),
             "failed": sum(1 for row in rows if row["outcome"]["code"] in {FAILED, REJECTED}),
-            "value_usdc": units_to_usdc(sum(int(row["amount_units"]) for row in rows)),
+            # One amount per invoice: a replaced attempt is the same obligation, not a second one.
+            "value_usdc": units_to_usdc(sum(int(row["amount_units"]) for row in rows if not row["replaced"])),
             "fees_usdc": units_to_usdc(sum(int(row["fee_units"] or 0) for row in rows)),
         },
         "payments": rows[:limit],

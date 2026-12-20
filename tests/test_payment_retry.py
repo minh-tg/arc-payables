@@ -278,3 +278,14 @@ def test_an_attempt_archived_with_a_stale_status_is_logged_as_failed(runtime):
     assert [a["confirmation_status"] for a in runtime["store"].payment_attempts(invoice_id)] == ["FAILED"]
     failed = runtime["client"].get("/payments", params={"confirmation": "FAILED"}).json()
     assert [row["outcome"]["code"] for row in failed["payments"]] == ["failed"]
+
+
+def test_a_replaced_attempt_does_not_add_its_amount_to_the_log_total_again(runtime):
+    invoice_id = _paid_on_second_attempt(runtime)
+    amount = runtime["workflow"].get_invoice(invoice_id)["invoice"]["amount"]
+
+    log = runtime["client"].get("/payments").json()
+
+    assert log["count"] == 2
+    assert log["totals"]["value_usdc"] == amount
+    assert [row["replaced"] for row in log["payments"]].count(True) == 1
