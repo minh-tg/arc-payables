@@ -65,3 +65,20 @@ def test_a_cleared_blocker_lets_a_manual_retry_book_the_payment(runtime):
     payment = runtime["store"].get_payment(invoice_id)
     assert runtime["store"].get_state(invoice_id) == WorkflowState.ERP_RECORDED.value
     assert not payment.get("erp_blocked")
+
+
+def test_once_the_blocker_clears_a_transient_failure_is_retried_by_the_worker(runtime):
+    """Fixing the connector and hitting a passing outage must not leave the payment unbooked for good."""
+    from arc_payables.worker import _needs_writeback
+
+    runtime["accounting"]._writeback_blocker = "XERO_NOT_AUTHORIZED"
+    invoice_id = _settle(runtime)
+    runtime["workflow"].submit_payment(invoice_id)
+
+    runtime["accounting"]._writeback_blocker = None
+    runtime["accounting"].fail_next_write = True  # the ledger has a passing outage on the retry
+    runtime["client"].post(f"/invoices/{invoice_id}/payment/erp-writeback")
+
+    payment = runtime["store"].get_payment(invoice_id)
+    assert not payment.get("erp_blocked")
+    assert _needs_writeback(payment, runtime["store"].get_state(invoice_id)) is True
