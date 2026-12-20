@@ -725,7 +725,7 @@ def create_app(
         writer.writerow([
             "invoice_number", "supplier_id", "purchase_invoice_id", "amount_usdc", "recipient",
             "outcome", "confirmation_status", "ledger_status", "fee_usdc", "transaction_hash",
-            "payment_entry", "fee_entry",
+            "payment_entry", "fee_entry", "attempt",
         ])
         for row in log["payments"]:
             invoice = workflow.store.get_invoice(row["invoice_id"])
@@ -735,6 +735,8 @@ def create_app(
                 row["outcome"]["code"], row["confirmation_status"], row["erp_status"] or "",
                 row["fee_usdc"] or "", row["transaction_hash"] or "",
                 row["erp_entry_id"] or "", row["erp_fee_entry_id"] or "",
+                # A replaced attempt repeats the invoice's amount; summing only live rows counts it once.
+                "replaced" if row.get("replaced") else "live",
             ])
         return Response(
             buffer.getvalue(),

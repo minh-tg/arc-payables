@@ -361,3 +361,15 @@ def test_a_slow_answer_from_a_worker_never_overwrites_the_attempt_that_replaced_
     assert live.get("failure_code") != "LATE_ANSWER"
     reconcile = next(step for step in report.steps if step.name == "reconcile")
     assert reconcile.detail["refusals"] == {"payment_attempt_changed": 1}
+
+
+def test_the_csv_export_marks_which_row_was_replaced(runtime):
+    import csv
+    import io
+
+    _paid_on_second_attempt(runtime)
+
+    rows = list(csv.DictReader(io.StringIO(runtime["client"].get("/payments/export").text)))
+
+    assert sorted(row["attempt"] for row in rows) == ["live", "replaced"]
+    assert sum(float(row["amount_usdc"]) for row in rows if row["attempt"] == "live") == float(rows[0]["amount_usdc"])
