@@ -6,6 +6,7 @@ import {PaymentGuard} from "../src/PaymentGuard.sol";
 interface VmDeploy {
     function envUint(string calldata name) external returns (uint256);
     function envAddress(string calldata name) external returns (address);
+    function envOr(string calldata name, address defaultValue) external returns (address);
     function addr(uint256 privateKey) external returns (address);
     function startBroadcast(uint256 privateKey) external;
     function stopBroadcast() external;
@@ -45,8 +46,12 @@ contract DeployPaymentGuard {
         require(recipientEpochCap <= type(uint96).max, "recipient cap exceeds uint96");
 
         uint256 deployerKey = vm.envUint("DEPLOYER_PRIVATE_KEY");
-        uint256 policyKey = vm.envUint("PERMIT_SIGNING_PRIVATE_KEY");
-        address policySigner = vm.addr(policyKey);
+        // The policy signer can be named by address, so a key held on a hardware token never has to
+        // be exported to deploy the guard that trusts it. A raw key is the fallback for testnet.
+        address policySigner = vm.envOr("PERMIT_SIGNING_ADDRESS", address(0));
+        if (policySigner == address(0)) {
+            policySigner = vm.addr(vm.envUint("PERMIT_SIGNING_PRIVATE_KEY"));
+        }
         // Separation of duties: the key that pays for deployment must not also be the key
         // whose signature authorizes payments.
         require(vm.addr(deployerKey) != policySigner, "deployer and policy signer must differ");
