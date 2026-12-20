@@ -53,8 +53,11 @@ the pyproject version and the changelog section is dated. It then pushes
 changelog section as its notes and the wheel and source archive attached. Pre-release versions are
 refused. After the first release, check that the package at
 <https://github.com/users/minh-tg/packages/container/package/arc-payables> is public; GitHub may
-create it private, and then `docker pull` fails for everyone else. A failed run publishes what finished before the failure; fix the cause, delete the release
-and the tag if they were created, and push the tag again.
+create it private, and then `docker pull` fails for everyone else. The workflow also refuses a tag on a commit that is not on `main`, and starts the image on each
+platform before pushing it. A failed run publishes what finished before the failure; fix the cause,
+delete the release and the tag if they were created, and push the tag again. Delete a refused tag
+too: `latest` follows the highest plain `vX.Y.Z` tag, so a stray one above the real version keeps
+`latest` from moving.
 
 ## Testing it by hand
 
