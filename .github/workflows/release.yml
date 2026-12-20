@@ -4,9 +4,18 @@ name: Release
 # release whose notes are the CHANGELOG section, and the container image on ghcr.io. Nothing is
 # published unless the tag equals v plus the pyproject version and the CHANGELOG has a dated section
 # for it. CONTRIBUTING.md describes how to cut a release.
+#
+# A pull request that changes this workflow or the Dockerfile runs it as a dry run: the checks, the
+# archives and the multi-platform image build all run, against the version in pyproject.toml, and
+# nothing is pushed or released.
 on:
   push:
     tags: ["v*"]
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - deploy/arc-payables/Dockerfile
+      - script/release-notes.py
 
 permissions:
   contents: read
@@ -22,7 +31,14 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: Refuse a tag that does not match the package and a dated changelog section
-        run: python3 script/release-notes.py "$GITHUB_REF_NAME" > release-notes.md
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            tag="$GITHUB_REF_NAME"
+          else
+            tag="v$(python3 -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')"
+          fi
+          python3 script/release-notes.py "$tag" > release-notes.md
+          cat release-notes.md
       - uses: actions/upload-artifact@v7
         with:
           name: release-notes
@@ -59,6 +75,7 @@ jobs:
       - uses: docker/setup-qemu-action@v4
       - uses: docker/setup-buildx-action@v4
       - uses: docker/login-action@v4
+        if: github.event_name == 'push'
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -80,13 +97,14 @@ jobs:
           context: .
           file: deploy/arc-payables/Dockerfile
           platforms: linux/amd64,linux/arm64
-          push: true
+          push: ${{ github.event_name == 'push' }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
 
   release:
     name: Create the GitHub release
     needs: [notes, package, image]
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     permissions:
       contents: write
