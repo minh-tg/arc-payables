@@ -6,13 +6,16 @@ export function invoiceActions(detail) {
   const failed = checks.filter((check) => !check.passed);
   const blocking = failed.filter((check) => !check.overridable);
   const reviewable = failed.filter((check) => check.overridable && check.requires_human);
+  // A failed payment is final: the server allows a new attempt once its permit has expired, so it
+  // does not block evaluating, reviewing or paying again, and there is nothing left to reconcile.
+  const live = Boolean(detail.payment) && detail.payment.state !== 'FAILED';
   return {
     blocking, reviewable,
-    evaluate: !detail.payment,
-    approve: !detail.payment && detail.decision?.action === 'ESCALATE' && reviewable.length > 0 && blocking.length === 0,
-    pay: !detail.payment && detail.decision?.action === 'PAY_NOW' && failed.length === 0,
+    evaluate: !live,
+    approve: !live && detail.decision?.action === 'ESCALATE' && reviewable.length > 0 && blocking.length === 0,
+    pay: !live && detail.decision?.action === 'PAY_NOW' && failed.length === 0,
     writeback: detail.payment?.confirmation_status === 'CONFIRMED' && detail.state !== 'ERP_RECORDED',
-    reconcile: Boolean(detail.payment) && detail.state === 'NEEDS_RECONCILIATION',
+    reconcile: live && detail.state === 'NEEDS_RECONCILIATION',
   };
 }
 
