@@ -156,6 +156,7 @@ def _live_run_workspace(tmp_path, chain):
     settings = _local_settings(chain, **MAINNET, database_path=tmp_path / "live.sqlite3", min_reserve_usdc=Decimal("0"))
     store = SQLiteEvidenceStore(settings.database_path)
     store.initialize()
+    store.bind_network("mainnet", 5_042, "Arc mainnet")  # a mainnet database starts empty and bound
     invoice_id, _ = seed_demo(store)
     return settings, store, invoice_id
 

@@ -585,7 +585,7 @@ def main(argv: list[str] | None = None) -> None:
     try:
         # The same one-network-per-database rule the service enforces: a testnet head must never be
         # read from, or published to, a mainnet anchor.
-        store.bind_network(settings.network.name, settings.network.chain_id, settings.network.label)
+        store.check_network(settings.network.name, settings.network.chain_id, settings.network.label)
     except NetworkMismatch as exc:
         print(f"FAIL  {exc}", file=sys.stderr)
         raise SystemExit(2) from exc

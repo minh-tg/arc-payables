@@ -18,6 +18,7 @@ from mainnet_settings import MAINNET
 def _mainnet_workflow(tmp_path, **overrides):
     store = SQLiteEvidenceStore(tmp_path / "db.sqlite3")
     store.initialize()
+    store.bind_network("mainnet", 5_042, "Arc mainnet")  # a mainnet database starts empty and bound
     legitimate_id, _ = seed_demo(store)
     provider = MockPaymentProvider(store)
     provider.chain_id = 5_042  # stands in for a real mainnet executor

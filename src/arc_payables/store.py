@@ -201,48 +201,55 @@ class SQLiteEvidenceStore:
         return row["value"] if row else None
 
     def bind_network(self, name: str, chain_id: int, label: str) -> None:
-        """Record the network on first start; refuse a start on any other network afterwards.
+        """Record the network on first start; refuse a start on any other network afterwards."""
+        self._network_guard(name, chain_id, label, record=True)
 
-        A database from before the binding existed records nothing, so its own permits decide: any
-        payment signed for another chain means it served another network.
+    def check_network(self, name: str, chain_id: int, label: str) -> None:
+        """Refuse a database that belongs to another network, without recording a binding.
+
+        For tools such as the anchor command, which must not decide a database's network by being
+        run from a shell that happened to have ARC_NETWORK set.
         """
-        from .domain import network_label
+        self._network_guard(name, chain_id, label, record=False)
+
+    def _network_guard(self, name: str, chain_id: int, label: str, *, record: bool) -> None:
+        from .domain import ARC_NETWORKS, ARC_TESTNET
 
         with self._connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
             try:
                 row = connection.execute("SELECT value FROM deployment_settings WHERE key='arc_network'").fetchone()
-                if row is None:
-                    chains = {
-                        int(value)
-                        for table in ("payments", "payment_attempts")
-                        for (value,) in connection.execute(
-                            f"SELECT DISTINCT json_extract(record_json,'$.permit.chain_id') FROM {table} "
-                            "WHERE json_extract(record_json,'$.permit.chain_id') IS NOT NULL"
-                        )
-                    }
-                    other = sorted(chains - {chain_id})
-                    if other:
-                        raise NetworkMismatch(
-                            f"This database holds payments signed for {network_label(other[0])}, not {label}. "
-                            "Use a separate DATABASE_PATH for each Arc network."
-                        )
+                if row is not None:
+                    bound = row["value"]
+                elif self._has_records(connection):
+                    # Unbound but used: the database predates the binding, and mainnet did not exist
+                    # then, so its records were made on testnet. Approvals and decisions carry no
+                    # chain id, and a testnet approval must never gate a mainnet payment.
+                    bound = ARC_TESTNET.name
+                else:
+                    bound = None
+                if bound is not None and bound != name:
+                    bound_label = ARC_NETWORKS[bound].label if bound in ARC_NETWORKS else bound
+                    raise NetworkMismatch(
+                        f"This database belongs to {bound_label}, but ARC_NETWORK={name} ({label}). "
+                        "Use a separate DATABASE_PATH for each Arc network."
+                    )
+                if record and row is None:
                     connection.execute(
                         "INSERT INTO deployment_settings(key,value,recorded_at) VALUES('arc_network',?,?)",
                         (name, utcnow().isoformat()),
-                    )
-                elif row["value"] != name:
-                    from .domain import ARC_NETWORKS
-
-                    bound = ARC_NETWORKS[row["value"]].label if row["value"] in ARC_NETWORKS else row["value"]
-                    raise NetworkMismatch(
-                        f"This database belongs to {bound}, but ARC_NETWORK={name}. "
-                        "Use a separate DATABASE_PATH for each Arc network."
                     )
                 connection.commit()
             except Exception:
                 connection.rollback()
                 raise
+
+    @staticmethod
+    def _has_records(connection: sqlite3.Connection) -> bool:
+        return any(
+            connection.execute(f"SELECT 1 FROM {table} LIMIT 1").fetchone()
+            for table in ("invoices", "payments", "payment_attempts", "audit_events")
+        )
 
     def health(self) -> bool:
         with self._connect() as connection:

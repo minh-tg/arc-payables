@@ -478,3 +478,33 @@ def test_the_anchor_command_refuses_a_database_bound_to_the_other_network(tmp_pa
 
     assert stopped.value.code == 2
     assert "DATABASE_PATH" in capsys.readouterr().err
+
+
+
+def test_the_anchor_command_does_not_bind_a_fresh_database(tmp_path, monkeypatch):
+    """verify is read-only: run from a shell with the wrong ARC_NETWORK, it must not bind the database."""
+    import os
+
+    from arc_payables.settings import get_settings
+    from arc_payables.store import SQLiteEvidenceStore
+
+    db = tmp_path / "fresh.sqlite3"
+    for name in list(os.environ):
+        if name.startswith(("ARC_", "AUTH_", "OIDC_", "PAYMENT_", "LOCAL_PAYMENT_", "DATABASE_")):
+            monkeypatch.delenv(name, raising=False)
+    monkeypatch.chdir(tmp_path)
+    for name, value in {
+        "DATABASE_PATH": str(db), "AUDIT_ANCHOR_ADDRESS": ANCHOR_ADDRESS, "AUDIT_ANCHOR_RPC_URL": "http://127.0.0.1:9",
+        "ARC_NETWORK": "mainnet", "ARC_MAINNET_ACKNOWLEDGE_UNAUDITED_GUARD": "true", "PAYMENT_PROVIDER": "local",
+        "AUTH_MODE": "oidc", "OIDC_ISSUER": "https://identity.example", "OIDC_CLIENT_ID": "test",
+        "OIDC_REDIRECT_URI": "https://payables.example/auth/callback", "OIDC_SUBJECT_ROLES": '{"p": ["payer"]}',
+    }.items():
+        monkeypatch.setenv(name, value)
+    get_settings.cache_clear()
+    try:
+        with pytest.raises(SystemExit):
+            anchor.main(["verify"])
+    finally:
+        get_settings.cache_clear()
+
+    assert SQLiteEvidenceStore(db).bound_network() is None

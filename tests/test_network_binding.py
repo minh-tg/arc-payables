@@ -55,3 +55,32 @@ def test_a_database_from_before_the_binding_is_judged_by_its_payments(tmp_path, 
         build_workflow(_mainnet(db))
     build_workflow(_testnet(db))
     assert SQLiteEvidenceStore(db).bound_network() == "testnet"
+
+
+def test_an_unbound_database_with_any_records_is_a_testnet_database(tmp_path, runtime):
+    """Mainnet did not exist before the binding, so existing records were made on testnet.
+
+    Approvals and evaluations carry no chain id, and a testnet approval must never gate a mainnet
+    payment, so records alone are enough to refuse mainnet.
+    """
+    invoice_id = runtime["legitimate_id"]
+    runtime["workflow"].evaluate(invoice_id)  # a decision, no payment
+    db = runtime["store"].path
+    with sqlite3.connect(db) as connection:
+        connection.execute("DELETE FROM deployment_settings")
+
+    with pytest.raises(NetworkMismatch, match="Arc Testnet"):
+        build_workflow(_mainnet(db))
+
+
+def test_checking_the_network_never_records_a_binding(tmp_path):
+    db = tmp_path / "fresh.sqlite3"
+    store = SQLiteEvidenceStore(db)
+    store.initialize()
+
+    store.check_network("mainnet", 5_042, "Arc mainnet")
+
+    assert store.bound_network() is None
+    build_workflow(_testnet(db))  # still free to start on testnet
+    with pytest.raises(NetworkMismatch):
+        store.check_network("mainnet", 5_042, "Arc mainnet")
