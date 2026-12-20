@@ -1,0 +1,78 @@
+# Running on Arc mainnet
+
+Arc Payables runs on Arc Testnet by default. It can also run on Arc mainnet (chain ID `5042`),
+where payments move real USDC. Read this whole page before you set `ARC_NETWORK=mainnet`.
+
+## What you are accepting
+
+- **The PaymentGuard contract has not had an external audit.** It has unit tests, an invariant
+  fuzzing suite and mutation checks that prove those invariants catch broken caps, but nobody
+  outside this project has reviewed it. Its caps are the hard limit on what a bug, a compromised
+  server or a wrong decision can spend, so deploy it with caps you can afford to lose.
+- **No mainnet payment has been made by this project.** The mainnet path is tested end to end
+  against a local chain that carries mainnet's chain ID, through both the Circle and the local-key
+  executors. That proves the code paths, not Arc mainnet or Circle's production API.
+- **Keys you hold control real money.** With `PAYMENT_PROVIDER=local` the payer key sits in this
+  server's environment. With `SIGNER_BACKEND=env` so does the policy key. Prefer Circle for the
+  payer and a [PKCS#11 token](signing.md) for the policy key.
+
+The service refuses to start on mainnet unless `ARC_MAINNET_ACKNOWLEDGE_UNAUDITED_GUARD=true`, and
+it logs a warning on every start. It also refuses mainnet with `PAYMENT_PROVIDER=mock` and in the
+hosted demo profile.
+
+## Set it up
+
+1. Deploy a guard on mainnet. The deploy script accepts chain IDs `5042` and `5042002` and refuses
+   every other chain. Choose small caps for a first deployment:
+
+   ```sh
+   export PAYMENT_GUARD_PER_PAYMENT_CAP=50000000        # 50 USDC, in 6-decimal units
+   export PAYMENT_GUARD_EPOCH_CAP=200000000             # 200 USDC per epoch
+   export PAYMENT_GUARD_RECIPIENT_EPOCH_CAP=100000000   # 100 USDC per supplier per epoch
+   export PAYMENT_GUARD_EPOCH_LENGTH_SECONDS=86400
+   export PAYMENT_GUARD_PAUSER=<an address you control that may pause payments>
+   forge script script/DeployPaymentGuard.s.sol:DeployPaymentGuard --rpc-url https://rpc.mainnet.arc.io --broadcast
+   ```
+
+   A guard's caps are fixed at deployment. Raising them means deploying a new guard.
+
+2. Configure the service:
+
+   ```sh
+   ARC_NETWORK=mainnet
+   ARC_MAINNET_ACKNOWLEDGE_UNAUDITED_GUARD=true
+   PAYMENT_PROVIDER=circle            # or local
+   CIRCLE_GUARD_ADDRESS=<the guard from step 1>
+   ```
+
+   For Circle, the wallet must be an SCA on Circle's `ARC` blockchain; a wallet on `ARC-TESTNET` is
+   refused. Leave `CIRCLE_RPC_URL` and `LOCAL_PAYMENT_RPC_URL` empty to use
+   `https://rpc.mainnet.arc.io`, or set another mainnet endpoint from Arc's RPC list.
+
+3. Check the deployment without sending anything:
+
+   ```sh
+   uv run arc-payables-verify-arc                      # chain ID, USDC, guard signer, token and caps
+   uv run arc-payables-live-run --invoice <invoice-id> # preflight only, nothing is signed
+   ```
+
+4. Make the first payment small, then run `uv run arc-payables-reconcile` and check the
+   transaction on [explorer.arc.io](https://explorer.arc.io).
+
+## What keeps testnet and mainnet apart
+
+| Layer | How it refuses the wrong network |
+| --- | --- |
+| Permit | The EIP-712 domain includes the chain ID and the guard address, so a testnet permit cannot settle on a mainnet guard. |
+| Executor | Both executors read `eth_chainId` from the node before they read or send anything, and refuse a node of the other network. |
+| Circle wallet | The wallet's blockchain must be `ARC` on mainnet and `ARC-TESTNET` on testnet. |
+| Reconciliation | A record signed for another chain is reported as `chain_id_mismatch`, and a node of another chain stops the run. |
+| Ledger | ERPNext references start with `ARC:` on mainnet and `ARC-TESTNET:` on testnet. |
+| Console | The environment label and the payment dialog name Arc mainnet, and explorer links follow each payment's own chain ID. |
+
+## Not verified
+
+- A payment on Arc mainnet, through either executor.
+- Circle's production Wallets API on the `ARC` blockchain.
+- Who pays gas on mainnet. The testnet evidence shows a Circle paymaster sponsoring SCA operations;
+  `arc-payables-verify-arc`'s paymaster check reads that testnet transaction only.

@@ -23,14 +23,18 @@ production treasury.
   verified.
 * Anything that exposes a signing key, a Circle entity secret, or an API credential to a caller,
   a log, the repository, or a model's context.
+* Anything that lets the service run on Arc mainnet without `ARC_MAINNET_ACKNOWLEDGE_UNAUDITED_GUARD`,
+  or lets a payment signed for one Arc network settle on, or be recorded as, the other.
 
 ## What is not in scope
 
-* Mainnet. There is no mainnet route, and the guard refuses to deploy off Arc Testnet by
-  construction.
+* Chains other than Arc. The guard refuses to deploy anywhere except Arc mainnet and Arc Testnet,
+  by construction.
 * A local operator with database access deleting or editing their own records. The audit chain
   makes that detectable, not prevented.
-* Testnet USDC having no value, which is the point of it.
+* Testnet USDC having no value, which is the point of it. Mainnet USDC does have value, and
+  mainnet is opt-in behind an acknowledgement that the guard is unaudited; see
+  [docs/mainnet.md](docs/mainnet.md).
 
 ## Hard rules the code already assumes
 
