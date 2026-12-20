@@ -17,13 +17,18 @@ interface VmDeploy {
 ///      the epoch cap must be able to cover at least one full payment.
 contract DeployPaymentGuard {
     VmDeploy private constant vm = VmDeploy(address(uint160(uint256(keccak256("hevm cheat code")))));
+    uint256 private constant ARC_MAINNET_CHAIN_ID = 5_042;
     uint256 private constant ARC_TESTNET_CHAIN_ID = 5_042_002;
-    address private constant ARC_TESTNET_USDC = 0x3600000000000000000000000000000000000000;
+    /// @dev The USDC ERC-20 interface has the same address on Arc mainnet and testnet.
+    address private constant ARC_USDC = 0x3600000000000000000000000000000000000000;
 
     function run() external returns (PaymentGuard guard) {
         // `block.chainid` rather than a cheatcode: the EVM answers this itself, and the guard's
         // Arc-only guarantee must not depend on which forge build is running the script.
-        require(block.chainid == ARC_TESTNET_CHAIN_ID, "Arc Testnet only");
+        require(
+            block.chainid == ARC_MAINNET_CHAIN_ID || block.chainid == ARC_TESTNET_CHAIN_ID,
+            "Arc mainnet or testnet only"
+        );
 
         // Amounts are ERC-20 USDC units (6 decimals); the epoch length is in seconds.
         uint256 perPaymentCap = vm.envUint("PAYMENT_GUARD_PER_PAYMENT_CAP");
@@ -54,7 +59,7 @@ contract DeployPaymentGuard {
 
         vm.startBroadcast(deployerKey);
         guard = new PaymentGuard(
-            ARC_TESTNET_USDC,
+            ARC_USDC,
             policySigner,
             pauser,
             uint96(perPaymentCap),
