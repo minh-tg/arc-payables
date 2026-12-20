@@ -463,3 +463,12 @@ def test_an_invoice_with_a_live_payment_still_cannot_be_relinked(runtime):
     with pytest.raises(WorkflowError) as refused:
         runtime["workflow"].link_to_purchase_invoice(invoice_id, runtime["store"].get_invoice(invoice_id).purchase_invoice_id, "controller")
     assert refused.value.code == "invoice_already_settled"
+
+
+def test_a_failure_a_retry_closed_does_not_count_as_needing_attention(runtime):
+    _paid_on_second_attempt(runtime)
+
+    totals = runtime["client"].get("/payments").json()["totals"]
+
+    assert totals["failed"] == 0
+    assert totals["replaced_failures"] == 1

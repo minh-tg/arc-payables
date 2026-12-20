@@ -159,7 +159,9 @@ def list_payments(
             "settled": sum(1 for row in rows if row["outcome"]["code"] == SETTLED),
             "settled_not_recorded": sum(1 for row in rows if row["outcome"]["code"] == SETTLED_NOT_RECORDED),
             "unconfirmed": sum(1 for row in rows if row["outcome"]["code"] == UNCONFIRMED),
-            "failed": sum(1 for row in rows if row["outcome"]["code"] in {FAILED, REJECTED}),
+            # A failure a retry replaced is closed; it stays in the log but needs nobody's attention.
+            "failed": sum(1 for row in rows if row["outcome"]["code"] in {FAILED, REJECTED} and not row["replaced"]),
+            "replaced_failures": sum(1 for row in rows if row["replaced"]),
             # One amount per invoice: a replaced attempt is the same obligation, not a second one.
             "value_usdc": units_to_usdc(sum(int(row["amount_units"]) for row in rows if not row["replaced"])),
             "fees_usdc": units_to_usdc(sum(int(row["fee_units"] or 0) for row in rows)),
