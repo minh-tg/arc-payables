@@ -44,20 +44,26 @@ A maintainer cuts a release from `main`:
 1. Open a pull request that sets `version` in `pyproject.toml` to the new X.Y.Z, runs `uv lock`, and
    renames **Unreleased** in `CHANGELOG.md` to `[X.Y.Z] - YYYY-MM-DD` with a new empty
    **Unreleased** above it. Merge it.
-2. Tag the merge commit and push the tag: `git tag vX.Y.Z && git push origin vX.Y.Z`.
+2. Tag the merge commit and push the tag: `git tag vX.Y.Z && git push origin vX.Y.Z`. Push one
+   release tag at a time.
 
-The tag starts `.github/workflows/release.yml`. It publishes nothing unless the tag equals `v` plus
-the pyproject version and the changelog section is dated. It then pushes
-`ghcr.io/minh-tg/arc-payables:X.Y.Z` and `:X.Y`, plus `:latest` when the tag is the highest version
-(a patch on an older line leaves `:latest` alone), and creates the GitHub release with the
-changelog section as its notes and the wheel and source archive attached. Pre-release versions are
-refused. After the first release, check that the package at
-<https://github.com/users/minh-tg/packages/container/package/arc-payables> is public; GitHub may
-create it private, and then `docker pull` fails for everyone else. The workflow also refuses a tag on a commit that is not on `main`, and starts the image on each
-platform before pushing it. A failed run publishes what finished before the failure; fix the cause,
-delete the release and the tag if they were created, and push the tag again. Delete a refused tag
-too: `latest` follows the highest plain `vX.Y.Z` tag, so a stray one above the real version keeps
-`latest` from moving.
+A patch for an older line, once `main` has moved to a newer version, is cut the same way on a
+`release/X.Y` branch made from that line's last tag.
+
+The tag starts `.github/workflows/release.yml`, which runs one tag at a time. It publishes nothing
+unless the tag equals `v` plus the pyproject version, the changelog section is dated, the version is
+plain X.Y.Z, and the tagged commit is on `main` or a `release/*` branch. It then checks the Python
+archives, starts the image on amd64 and arm64, pushes `ghcr.io/minh-tg/arc-payables:X.Y.Z` and
+`:X.Y`, plus `:latest` when the tag is the highest plain `vX.Y.Z` tag, and creates the GitHub
+release with the changelog section as its notes and the wheel and source archive attached.
+
+A failed run publishes what finished before the failure. Fix the cause, delete the release and the
+tag if they were created, and push the tag again. Delete a refused tag too, because a stray
+`vX.Y.Z` above the real version keeps `:latest` from moving.
+
+After the first release, check that the package at
+<https://github.com/users/minh-tg/packages/container/package/arc-payables> is public. GitHub may
+create it private, and then `docker pull` fails for everyone else.
 
 ## Testing it by hand
 
