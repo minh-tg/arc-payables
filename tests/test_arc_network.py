@@ -125,3 +125,12 @@ def test_mainnet_starts_with_individual_identity():
     from mainnet_settings import MAINNET
 
     assert _settings(**MAINNET, payment_provider="local").network is ARC_MAINNET
+
+
+def test_mainnet_refuses_simulated_accounting():
+    """Real USDC must not be paid against supplier records that live only in local fixtures."""
+    from mainnet_settings import MAINNET
+
+    with pytest.raises(ValidationError) as refused:
+        _settings(**{**MAINNET, "accounting_provider": "mock"}, payment_provider="local")
+    assert "ACCOUNTING_PROVIDER" in str(refused.value)

@@ -359,7 +359,7 @@ failure says exactly which limit was hit.
 
 Testnet is the default. Mainnet moves real USDC through a PaymentGuard contract that has not had an
 external audit, so the service starts on mainnet only with the settings below, refuses mock
-payments and shared API tokens there, and logs a warning on every start:
+payments, mock accounting and shared API tokens there, and logs a warning on every start:
 
 ```sh
 ARC_NETWORK=mainnet

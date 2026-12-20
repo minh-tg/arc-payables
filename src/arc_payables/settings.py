@@ -231,6 +231,10 @@ class Settings(BaseSettings):
                 )
             if self.payment_provider == "mock":
                 raise ValueError("ARC_NETWORK=mainnet needs PAYMENT_PROVIDER=circle or local; mock payments are testnet only.")
+            if self.accounting_provider == "mock":
+                # Real USDC must not be paid against supplier records and wallets that live only in
+                # this database's fixtures, with no accounting system behind them.
+                raise ValueError("ARC_NETWORK=mainnet needs a real ACCOUNTING_PROVIDER; mock accounting is testnet only.")
             if self.auth_mode != "oidc":
                 # Shared tokens let anyone holding them pay real USDC, and no approval would name a
                 # person. Individual sign-in with MFA is required; a hardware signing key is not.

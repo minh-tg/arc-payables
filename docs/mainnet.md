@@ -17,8 +17,10 @@ where payments move real USDC. Read this whole page before you set `ARC_NETWORK=
   payer and a [PKCS#11 token](signing.md) for the policy key.
 
 The service refuses to start on mainnet unless `ARC_MAINNET_ACKNOWLEDGE_UNAUDITED_GUARD=true`, and
-it logs a warning on every start. It also refuses mainnet with `PAYMENT_PROVIDER=mock`, in the
-hosted demo profile, and without individual sign-in (`AUTH_MODE=oidc`). Shared API tokens are
+it logs a warning on every start. It also refuses mainnet with `PAYMENT_PROVIDER=mock` or
+`ACCOUNTING_PROVIDER=mock`, in the hosted demo profile, and without individual sign-in
+(`AUTH_MODE=oidc`). Simulated accounting is refused because supplier wallets would then come only
+from this database, with no accounting system behind them. Shared API tokens are
 refused because anyone holding them could pay real USDC and no approval would name a person.
 
 ## Who authorizes a payment

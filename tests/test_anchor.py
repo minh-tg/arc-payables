@@ -464,7 +464,7 @@ def test_the_anchor_command_refuses_a_database_bound_to_the_other_network(tmp_pa
     monkeypatch.chdir(tmp_path)
     for name, value in {
         "DATABASE_PATH": str(db), "AUDIT_ANCHOR_ADDRESS": ANCHOR_ADDRESS, "ARC_NETWORK": "mainnet",
-        "ARC_MAINNET_ACKNOWLEDGE_UNAUDITED_GUARD": "true", "PAYMENT_PROVIDER": "local", "AUTH_MODE": "oidc",
+        "ARC_MAINNET_ACKNOWLEDGE_UNAUDITED_GUARD": "true", "PAYMENT_PROVIDER": "local", "ACCOUNTING_PROVIDER": "frappe", "AUTH_MODE": "oidc",
         "OIDC_ISSUER": "https://identity.example", "OIDC_CLIENT_ID": "test",
         "OIDC_REDIRECT_URI": "https://payables.example/auth/callback", "OIDC_SUBJECT_ROLES": '{"p": ["payer"]}',
     }.items():
@@ -495,7 +495,7 @@ def test_the_anchor_command_does_not_bind_a_fresh_database(tmp_path, monkeypatch
     monkeypatch.chdir(tmp_path)
     for name, value in {
         "DATABASE_PATH": str(db), "AUDIT_ANCHOR_ADDRESS": ANCHOR_ADDRESS, "AUDIT_ANCHOR_RPC_URL": "http://127.0.0.1:9",
-        "ARC_NETWORK": "mainnet", "ARC_MAINNET_ACKNOWLEDGE_UNAUDITED_GUARD": "true", "PAYMENT_PROVIDER": "local",
+        "ARC_NETWORK": "mainnet", "ARC_MAINNET_ACKNOWLEDGE_UNAUDITED_GUARD": "true", "PAYMENT_PROVIDER": "local", "ACCOUNTING_PROVIDER": "frappe",
         "AUTH_MODE": "oidc", "OIDC_ISSUER": "https://identity.example", "OIDC_CLIENT_ID": "test",
         "OIDC_REDIRECT_URI": "https://payables.example/auth/callback", "OIDC_SUBJECT_ROLES": '{"p": ["payer"]}',
     }.items():

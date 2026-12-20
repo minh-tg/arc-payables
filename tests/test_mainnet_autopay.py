@@ -7,7 +7,7 @@ then the autopay step refuses and fails, so the pass reports degraded and the op
 from __future__ import annotations
 
 from arc_payables import worker
-from arc_payables.mock_adapters import MockPaymentProvider
+from arc_payables.mock_adapters import MockAccountingConnector, MockPaymentProvider
 from arc_payables.runtime import build_workflow
 from arc_payables.seed import seed_demo
 from arc_payables.settings import Settings
@@ -23,7 +23,7 @@ def _mainnet_workflow(tmp_path, **overrides):
     provider = MockPaymentProvider(store)
     provider.chain_id = 5_042  # stands in for a real mainnet executor
     settings = Settings(_env_file=None, database_path=store.path, payment_provider="local", **MAINNET, **overrides)
-    workflow = build_workflow(settings, store=store, payment_provider=provider)
+    workflow = build_workflow(settings, store=store, payment_provider=provider, accounting=MockAccountingConnector(store))
     workflow.evaluate(legitimate_id)
     return workflow, legitimate_id
 

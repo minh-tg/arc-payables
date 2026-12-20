@@ -59,7 +59,7 @@ def test_setup_and_ready_report_mainnet(tmp_path):
 
     assert deployment["network"] == "mainnet"
     assert deployment["network_label"] == "Arc mainnet"
-    assert deployment["mode"] == "mixed"  # simulated accounting beside real payments
+    assert deployment["mode"] == "mainnet"
     detail = ready.get("detail", ready)
     assert detail["chain_id"] == 5_042
 

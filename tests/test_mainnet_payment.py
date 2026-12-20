@@ -84,7 +84,9 @@ def test_the_local_executor_pays_on_mainnet_with_a_mainnet_permit(tmp_path, main
     workflow.evaluate(invoice_id)
     result = workflow.submit_payment(invoice_id)
 
-    assert result["state"] == WorkflowState.ERP_RECORDED.value
+    # Settled on chain; the ledger writeback waits because no accounting system is configured here.
+    assert result["state"] == WorkflowState.ERP_PENDING.value
+    assert store.get_payment(invoice_id)["confirmation_status"] == "CONFIRMED"
     assert store.get_payment(invoice_id)["permit"]["chain_id"] == 5_042
     assert mainnet.erc20_balance(SUPPLIER) > before
     assert store.get_evidence_snapshot(invoice_id)["treasury"]["evidence_id"] == "treasury:arc-mainnet:usdc-balance"
@@ -161,6 +163,19 @@ def _live_run_workspace(tmp_path, chain):
     return settings, store, invoice_id
 
 
+@pytest.fixture
+def mock_ledger(monkeypatch):
+    """live-run builds its own app; give it the mock accounting connector that mainnet settings refuse."""
+    from arc_payables import live_run
+    from arc_payables.api import create_app
+
+    def with_mock_ledger(settings):
+        store = SQLiteEvidenceStore(settings.database_path)
+        return create_app(settings=settings, store=store, accounting=MockAccountingConnector(store))
+
+    monkeypatch.setattr(live_run, "create_app", with_mock_ledger)
+
+
 def test_live_run_on_mainnet_refuses_to_pay_without_an_operator(tmp_path, mainnet, capsys):
     from arc_payables.live_run import run
 
@@ -171,7 +186,7 @@ def test_live_run_on_mainnet_refuses_to_pay_without_an_operator(tmp_path, mainne
     assert "--operator" in capsys.readouterr().out
 
 
-def test_live_run_on_mainnet_records_the_named_operator(tmp_path, mainnet):
+def test_live_run_on_mainnet_records_the_named_operator(tmp_path, mainnet, mock_ledger):
     from arc_payables.live_run import run
 
     settings, store, invoice_id = _live_run_workspace(tmp_path, mainnet)
@@ -182,7 +197,7 @@ def test_live_run_on_mainnet_records_the_named_operator(tmp_path, mainnet):
     }
 
 
-def test_a_mainnet_dry_run_needs_no_operator(tmp_path, mainnet):
+def test_a_mainnet_dry_run_needs_no_operator(tmp_path, mainnet, mock_ledger):
     from arc_payables.live_run import run
 
     settings, store, invoice_id = _live_run_workspace(tmp_path, mainnet)
