@@ -291,6 +291,11 @@ class MockAccountingConnector:
             "docstatus": 1,
             "mapping": mapping.__dict__,
         }
+        # A ledger that records a payment no longer owes the payable, exactly as ERPNext reports a
+        # fully allocated Purchase Invoice as paid. Without this the payable stayed open for ever.
+        payable = self.payable(invoice.purchase_invoice_id)
+        if payable is not None:
+            self.store.seed_fixture("erp_payable", invoice.purchase_invoice_id, {**payable, "status": "PAID"})
         if self.unsure_next_write:
             self.unsure_next_write = False
             raise MockErpError("mock ERPNext lost the response after its idempotent write committed", uncertain=True)
