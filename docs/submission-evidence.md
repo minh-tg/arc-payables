@@ -15,7 +15,7 @@
 - [Scoped local application-record availability check](evidence/application-record-availability.json)
 - [Live-model decision-layer run (mock providers, no funds)](decision-layer-evidence.md)
 - [Reported ERPNext run](../deploy/erpnext/README.md#writeback-verification-on-this-sandbox)
-- [Security and integration limitations](../README.md#security-and-integration-limitations)
+- [Security and integration limitations](limitations.md)
 
 Explorer links are inspection aids. Public-chain verification used the RPC, Circle verification used authenticated GET requests, and ERPNext verification used an operator-side snapshot from the existing local sandbox in a database-enforced read-only transaction. Credentials and authorization headers are excluded from saved evidence; no permits were signed, payments submitted or ledger records changed.
 
@@ -93,7 +93,7 @@ The [ERPNext snapshot](evidence/erpnext-sandbox-settlement.json) was retrieved f
 | Fee Journal Entry | **Verified in sandbox:** `ACC-JV-2026-00006`, submitted, $0.02 debit/credit, full matching fee reference, measured 0.010247 retained in its remark | Read-only ERPNext snapshot |
 | General ledger | **Verified in sandbox:** two uncancelled payment rows balance at $0.01; two fee rows balance at $0.02 | Read-only ERPNext snapshot |
 | Supplier wallet | **Verified current sandbox state:** verified flag 1 and address matches the public-chain recipient; historical onboarding process not verified | Read-only ERPNext snapshot |
-| Workflow result | **Unverified:** reported `ERP_RECORDED` | [README limitations](../README.md#security-and-integration-limitations) |
+| Workflow result | **Unverified:** reported `ERP_RECORDED` | [Limitations](limitations.md) |
 
 **Fee interpretation:** under the repository's native-USDC fee model, the returned scalar rounds up to **10247 six-decimal units**, or **0.010247 USDC**. The snapshot confirms a USD company ledger and 1:1 demo USDC/USD exchange rates; rounding up again to a USD cent produces **$0.02** under that mapping. The submitted fee journal and its GL rows actually book that amount. This verifies the recorded posting and arithmetic, not the economic validity of expensing a fee whose ultimate payer is unverified. The saved provider fee is for this operation; the complete approval/reset/guard cost remains unverified.
 

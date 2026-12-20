@@ -5,7 +5,7 @@ treat anything in that category as security-relevant rather than as a bug report
 
 ## Reporting
 
-Report privately through GitHub's [security advisories](../../security/advisories/new) rather than
+Report privately through GitHub's [security advisories](https://github.com/minh-tg/arc-payables/security/advisories/new) rather than
 a public issue. Include what you did, what happened, and what you expected. If a credential may
 have been exposed, say so plainly in the first line and rotate it before anything else.
 

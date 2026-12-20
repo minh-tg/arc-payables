@@ -63,6 +63,6 @@ there is a defect in the history rather than an accepted gap.
 
 ## What is not verified
 
-Stated in full in the README's limitations. Briefly: no mainnet route for either payment provider,
+Stated in full in [docs/limitations.md](docs/limitations.md). Briefly: no mainnet route for either payment provider,
 no screening provider key so every invoice escalates for a human, and the production chart of accounts
 has not been reviewed by an accountant.
