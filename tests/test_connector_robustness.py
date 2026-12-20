@@ -1,0 +1,67 @@
+"""A plug-in connector's own failures never break a payment that already settled.
+
+The writeback runs plug-in code after the money moved. Whatever that code raises or omits, the
+settlement stays confirmed and the ledger step is recorded as a failure to retry, not a crash.
+"""
+
+from __future__ import annotations
+
+from arc_payables import worker
+from arc_payables.domain import WorkflowState
+
+
+def _settle(runtime) -> str:
+    invoice_id = runtime["legitimate_id"]
+    runtime["workflow"].evaluate(invoice_id)
+    return invoice_id
+
+
+def test_a_blocker_check_that_raises_is_a_writeback_failure_not_a_crash(runtime, monkeypatch):
+    def broken():
+        raise TimeoutError("token endpoint timed out")
+
+    monkeypatch.setattr(runtime["accounting"], "writeback_blocker", broken)
+    invoice_id = _settle(runtime)
+
+    response = runtime["client"].post(f"/invoices/{invoice_id}/payment")
+
+    assert response.status_code == 200
+    payment = runtime["store"].get_payment(invoice_id)
+    assert payment["confirmation_status"] == "CONFIRMED"
+    assert payment["erp_status"] == "PENDING" and payment["erp_next_attempt_at"]
+
+
+def test_a_connector_without_a_blocker_method_is_treated_as_ready(runtime, monkeypatch):
+    monkeypatch.delattr(type(runtime["accounting"]), "writeback_blocker")
+    invoice_id = _settle(runtime)
+
+    runtime["workflow"].submit_payment(invoice_id)
+
+    assert runtime["store"].get_state(invoice_id) == WorkflowState.ERP_RECORDED.value
+
+
+def test_a_plugin_blocker_is_not_retried_on_every_pass(runtime):
+    """The worker skips a blocked writeback, whatever code the connector chose."""
+    runtime["accounting"]._writeback_blocker = "XERO_NOT_AUTHORIZED"
+    invoice_id = _settle(runtime)
+    runtime["workflow"].submit_payment(invoice_id)
+
+    for _ in range(3):
+        worker.run_pass(runtime["workflow"])
+
+    disabled = [e for e in runtime["store"].events(invoice_id) if e["type"] == "ERP_WRITEBACK_DISABLED"]
+    assert len(disabled) == 1
+    assert runtime["store"].get_payment(invoice_id)["erp_error_code"] == "XERO_NOT_AUTHORIZED"
+
+
+def test_a_cleared_blocker_lets_a_manual_retry_book_the_payment(runtime):
+    runtime["accounting"]._writeback_blocker = "XERO_NOT_AUTHORIZED"
+    invoice_id = _settle(runtime)
+    runtime["workflow"].submit_payment(invoice_id)
+
+    runtime["accounting"]._writeback_blocker = None
+    runtime["client"].post(f"/invoices/{invoice_id}/payment/erp-writeback")
+
+    payment = runtime["store"].get_payment(invoice_id)
+    assert runtime["store"].get_state(invoice_id) == WorkflowState.ERP_RECORDED.value
+    assert not payment.get("erp_blocked")

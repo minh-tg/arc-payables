@@ -417,7 +417,9 @@ def _needs_writeback(payment: dict, state: str) -> bool:
         return False
     if payment.get("confirmation_status") != "CONFIRMED":
         return False
-    if payment.get("erp_error_code") in PERMANENT_WRITEBACK_DISABLES:
+    if payment.get("erp_blocked") or payment.get("erp_error_code") in PERMANENT_WRITEBACK_DISABLES:
+        # A connector's writeback blocker is configuration, whatever its code; records from before
+        # erp_blocked existed are recognised by the one code the built-in connector used.
         return False
     return True
 

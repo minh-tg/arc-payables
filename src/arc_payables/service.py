@@ -794,9 +794,17 @@ class APWorkflow:
         if payment.get("erp_entry_id") and not fee_outstanding:
             self._update_payment(invoice.id, payment, {"erp_status": "RECORDED", "erp_claimed_at": None}, WorkflowState.ERP_RECORDED.value, "ERP_WRITEBACK_ALREADY_RECORDED", {"payment_entry_id": payment["erp_entry_id"]})
             return "ALREADY_RECORDED"
-        blocker = self.accounting.writeback_blocker()
+        # Plug-in code, run after the money moved: a connector that raises here records a writeback
+        # failure to retry, and one without the method is treated as ready.
+        check = getattr(self.accounting, "writeback_blocker", None)
+        try:
+            blocker = check() if check is not None else None
+        except Exception as exc:
+            return self._record_erp_failure(invoice, payment, exc, "erp_status")
         if blocker:
-            self._update_payment(invoice.id, payment, {"erp_status": "DISABLED", "erp_error_code": blocker}, WorkflowState.ERP_PENDING.value, "ERP_WRITEBACK_DISABLED", {"reason": blocker})
+            # Configuration, not a passing condition: the worker skips a blocked payment until a person
+            # retries it, so a blocker is recorded once instead of on every pass.
+            self._update_payment(invoice.id, payment, {"erp_status": "DISABLED", "erp_error_code": blocker, "erp_blocked": True}, WorkflowState.ERP_PENDING.value, "ERP_WRITEBACK_DISABLED", {"reason": blocker})
             return "DISABLED"
         if requires_fee and payment.get("fee_units") is None:
             # A fee the provider cannot name is a deferral, not a failure. Back off like a failed
@@ -881,6 +889,7 @@ class APWorkflow:
 
         updates = {
             "erp_status": "RECORDED",
+            "erp_blocked": None,
             "erp_entry_id": payment_entry_id,
             "erp_claimed_at": None,
             "erp_fee_status": "RECORDED" if fee_units > 0 else "NOT_APPLICABLE",
