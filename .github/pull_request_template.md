@@ -19,4 +19,5 @@
 - [ ] One logical change; tests in the same commit
 - [ ] No credentials, keys or `.env` content included
 - [ ] Documentation updated where a reader would look for it
+- [ ] `CHANGELOG.md` updated under Unreleased, with anything an operator must act on under Upgrading
 - [ ] Any new limitation stated in the description rather than implied
