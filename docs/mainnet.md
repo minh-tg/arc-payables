@@ -21,12 +21,29 @@ it logs a warning on every start. It also refuses mainnet with `PAYMENT_PROVIDER
 hosted demo profile, and without individual sign-in (`AUTH_MODE=oidc`). Shared API tokens are
 refused because anyone holding them could pay real USDC and no approval would name a person.
 
+## Who authorizes a payment
+
+Every payment records who or what authorized it, on the payment and in its audit event
+(`authorized_by`). Only the console and the API tie that to a signed-in person:
+
+| Path | Recorded as | What it needs on mainnet |
+| --- | --- | --- |
+| Console or API | the OIDC identity of the person who paid | `AUTH_MODE=oidc` |
+| `arc-payables-worker` with autopay | `worker_autopay`, with no person | `WORKER_AUTOPAY=true` and `WORKER_MAINNET_AUTOPAY=true` |
+| `arc-payables-live-run --confirm` | `operator` and the name given | `--operator <name>`; the name is typed, not verified |
+
+Without `WORKER_MAINNET_AUTOPAY=true` the worker's autopay step fails on mainnet, so each pass
+reports degraded and alerts fire; nothing is paid.
+
 ## Set it up
 
 1. Deploy a guard on mainnet. The deploy script accepts chain IDs `5042` and `5042002` and refuses
-   every other chain. Choose small caps for a first deployment:
+   every other chain. Name the policy signer by address, so a key on a hardware token never has to
+   be exported. Choose small caps for a first deployment:
 
    ```sh
+   export DEPLOYER_PRIVATE_KEY=<a funded mainnet key that pays for the deployment, not the policy key>
+   export PERMIT_SIGNING_ADDRESS=<the policy signer's address>
    export PAYMENT_GUARD_PER_PAYMENT_CAP=50000000        # 50 USDC, in 6-decimal units
    export PAYMENT_GUARD_EPOCH_CAP=200000000             # 200 USDC per epoch
    export PAYMENT_GUARD_RECIPIENT_EPOCH_CAP=100000000   # 100 USDC per supplier per epoch
@@ -35,7 +52,8 @@ refused because anyone holding them could pay real USDC and no approval would na
    forge script script/DeployPaymentGuard.s.sol:DeployPaymentGuard --rpc-url https://rpc.mainnet.arc.io --broadcast
    ```
 
-   A guard's caps are fixed at deployment. Raising them means deploying a new guard.
+   The script refuses a deployer that is also the policy signer, and a pauser that is the policy
+   signer. A guard's caps are fixed at deployment. Raising them means deploying a new guard.
 
 2. Configure the service:
 

@@ -234,7 +234,7 @@ class Settings(BaseSettings):
             if self.auth_mode != "oidc":
                 # Shared tokens let anyone holding them pay real USDC, and no approval would name a
                 # person. Individual sign-in with MFA is required; a hardware signing key is not.
-                raise ValueError("ARC_NETWORK=mainnet requires AUTH_MODE=oidc, so every approval and payment names a person.")
+                raise ValueError("ARC_NETWORK=mainnet requires AUTH_MODE=oidc, so approvals and payments made through the API name a person.")
         return self
 
     @property
