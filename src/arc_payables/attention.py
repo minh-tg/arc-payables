@@ -46,7 +46,12 @@ def build_attention(workflow: Any) -> dict[str, Any]:
     by_state: dict[str, list[dict[str, Any]]] = {}
     for invoice, state in store.list_invoices():
         if state not in HUMAN_STATES:
-            continue
+            # Evaluating a failed invoice again moves it to a decision state such as ELIGIBLE, but its
+            # payment is still failed and only a person can authorize a new attempt.
+            payment = store.get_payment(invoice.id)
+            if not payment or payment.get("state") != WorkflowState.FAILED.value:
+                continue
+            state = WorkflowState.FAILED.value
         by_state.setdefault(state, []).append(
             {
                 "invoice_id": invoice.id,

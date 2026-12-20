@@ -400,3 +400,27 @@ def test_a_failed_invoice_that_escalates_gets_an_exception_case(runtime):
     case = runtime["workflow"].get_case(invoice_id)
     assert case is not None and case["status"] == "open"
     assert [item["check_code"] for item in case["items"]] == ["amount_limit"]
+
+
+def test_a_failed_invoice_stays_in_the_attention_list_after_it_is_evaluated_again(runtime):
+    invoice_id = _fail_first_attempt(runtime)
+    runtime["workflow"].evaluate(invoice_id)
+    assert runtime["store"].get_state(invoice_id) == WorkflowState.ELIGIBLE.value
+
+    items = runtime["client"].get("/attention").json()["items"]
+
+    failed = next(item for item in items if item["code"] == "invoice_failed")
+    assert [row["invoice_id"] for row in failed["detail"]["invoices"]] == [invoice_id]
+
+
+def test_a_failed_invoice_is_in_the_plan_and_the_forecast_as_owed_but_not_agent_payable(runtime):
+    invoice_id = _fail_first_attempt(runtime)
+    runtime["workflow"].evaluate(invoice_id)
+
+    plan = runtime["client"].get("/plan").json()
+    forecast = runtime["client"].get("/forecast").json()
+
+    excluded = {row["invoice_id"]: row for row in plan["excluded"]}
+    assert "retry_requires_person" in excluded[invoice_id]["reasons"]
+    owed = {row["invoice_id"]: row for row in forecast["obligations"]}
+    assert owed[invoice_id]["payable_by_agent"] is False
