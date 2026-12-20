@@ -289,3 +289,34 @@ def test_a_replaced_attempt_does_not_add_its_amount_to_the_log_total_again(runti
     assert log["count"] == 2
     assert log["totals"]["value_usdc"] == amount
     assert [row["replaced"] for row in log["payments"]].count(True) == 1
+
+
+def test_a_replaced_attempt_can_be_opened_and_verified_by_its_payment_id(runtime):
+    invoice_id = _fail_first_attempt(runtime)
+    failed_id = runtime["store"].get_payment(invoice_id)["payment_id"]
+    _expire_permit(runtime, invoice_id)
+    runtime["workflow"].evaluate(invoice_id)
+    runtime["workflow"].submit_payment(invoice_id)
+
+    report = runtime["client"].get(f"/payments/{failed_id}")
+    verified = runtime["client"].post(f"/payments/{failed_id}/verify")
+
+    assert report.status_code == 200
+    assert report.json()["reference"]["matched_by"] == "payment_id"
+    assert report.json()["state"] == WorkflowState.FAILED.value
+    assert report.json()["outcome"]["code"] == "failed"
+    assert verified.status_code == 200
+
+
+def test_a_provider_operation_of_a_replaced_attempt_is_still_found(runtime):
+    invoice_id = _fail_first_attempt(runtime)
+    payment = runtime["store"].get_payment(invoice_id)
+    runtime["store"].update_payment(invoice_id, {"provider_transaction_id": "op-old"}, payment["state"], "TEST_SETUP")
+    _expire_permit(runtime, invoice_id)
+    runtime["workflow"].evaluate(invoice_id)
+    runtime["workflow"].submit_payment(invoice_id)
+
+    found = runtime["store"].find_payment_by_operation("op-old")
+
+    assert found is not None and found[0] == invoice_id
+    assert found[1]["state"] == WorkflowState.FAILED.value

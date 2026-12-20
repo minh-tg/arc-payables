@@ -634,6 +634,14 @@ class SQLiteEvidenceStore:
                 "WHERE json_extract(record_json,'$.provider_transaction_id')=? LIMIT 1",
                 (provider_transaction_id,),
             ).fetchone()
+            if row is None:
+                # A replaced attempt keeps its operation id; a notification about it should still
+                # name its invoice. Its state is FAILED, so the webhook records it as unmatched.
+                row = connection.execute(
+                    "SELECT invoice_id, record_json FROM payment_attempts "
+                    "WHERE json_extract(record_json,'$.provider_transaction_id')=? ORDER BY archived_at DESC LIMIT 1",
+                    (provider_transaction_id,),
+                ).fetchone()
         return (row["invoice_id"], json.loads(row["record_json"])) if row else None
 
     def update_payment(self, invoice_id: str, updates: dict, state: str, event_type: str, payload: dict | None = None,

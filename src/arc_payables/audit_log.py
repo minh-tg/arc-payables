@@ -187,6 +187,13 @@ def _match(workflow: Any, reference: str) -> tuple[Any, str, dict | None, str]:
         for invoice, state, payment in with_payments:
             if matcher(invoice, payment):
                 return invoice, state, payment, kind
+    # An attempt a new permit replaced is still shown in the log, so its own identifiers must open it.
+    for invoice, _state in invoices:
+        for attempt in workflow.store.payment_attempts(invoice.id):
+            if str(attempt.get("payment_id") or "") == wanted:
+                return invoice, attempt.get("state") or "FAILED", attempt, "payment_id"
+            if lowered and str(attempt.get("transaction_hash") or "").lower() == lowered:
+                return invoice, attempt.get("state") or "FAILED", attempt, "transaction_hash"
     raise LookupError(f"no payment matches {reference!r} by invoice id, transaction hash, payment id or invoice number")
 
 
