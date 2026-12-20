@@ -800,7 +800,9 @@ class APWorkflow:
         try:
             blocker = check() if check is not None else None
         except Exception as exc:
-            return self._record_erp_failure(invoice, payment, exc, "erp_status")
+            # This call has not taken the writeback claim yet, so it must not release one another
+            # writer holds.
+            return self._record_erp_failure(invoice, payment, exc, "erp_status", release_claim=False)
         if blocker:
             # Configuration, not a passing condition: the worker skips a blocked payment until a person
             # retries it, so a blocker is recorded once instead of on every pass.
@@ -920,7 +922,8 @@ class APWorkflow:
         )
         return "RECORDED"
 
-    def _record_erp_failure(self, invoice: InvoiceRecord, payment: dict, exc: Exception, status_field: str) -> str:
+    def _record_erp_failure(self, invoice: InvoiceRecord, payment: dict, exc: Exception, status_field: str,
+                            *, release_claim: bool = True) -> str:
         """Record a failed writeback, and decide when it is worth trying again.
 
         An uncertain failure is not the same as a refusal. The write may have committed, so the retry
@@ -939,7 +942,8 @@ class APWorkflow:
         else:
             updates["erp_attempts"] = attempts + 1
             updates["erp_next_attempt_at"] = self._next_writeback_attempt(attempts + 1)
-            updates["erp_claimed_at"] = None
+            if release_claim:
+                updates["erp_claimed_at"] = None
         self._update_payment(
             invoice.id,
             payment,

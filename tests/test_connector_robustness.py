@@ -119,3 +119,20 @@ def test_a_raising_blocker_check_on_a_blocked_payment_is_retried(runtime, monkey
     payment = runtime["store"].get_payment(invoice_id)
     assert payment["erp_status"] == "PENDING"
     assert _needs_writeback(payment, runtime["store"].get_state(invoice_id)) is True
+
+
+def test_a_raising_blocker_check_never_releases_another_writers_lease(runtime, monkeypatch):
+    """The check runs before this call takes the claim, so its failure must not free someone else's."""
+    runtime["accounting"]._writeback_blocker = "XERO_NOT_AUTHORIZED"
+    invoice_id = _settle(runtime)
+    runtime["workflow"].submit_payment(invoice_id)
+    assert runtime["store"].claim_erp_writeback(invoice_id, lease_seconds=600)  # a worker is mid-write
+    held = runtime["store"].get_payment(invoice_id)["erp_claimed_at"]
+
+    def timing_out():
+        raise TimeoutError("token endpoint timed out")
+
+    monkeypatch.setattr(runtime["accounting"], "writeback_blocker", timing_out)
+    runtime["client"].post(f"/invoices/{invoice_id}/payment/erp-writeback")
+
+    assert runtime["store"].get_payment(invoice_id)["erp_claimed_at"] == held
