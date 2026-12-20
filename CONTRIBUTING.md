@@ -28,6 +28,15 @@ Trunk-based: branch from `main` with a short, descriptive name (`feat/operator-c
 `fix/budget-rollover`), keep it short-lived, and open a pull request. CI must be green before
 merge.
 
+## Changelog
+
+Every pull request that changes what an operator sees or must do adds its lines to
+[CHANGELOG.md](CHANGELOG.md) under **Unreleased**, in the same pull request. Put anything an
+operator must act on when upgrading (a breaking API change, a migration, a new required setting,
+a changed default) under **Upgrading**, and write it for someone running the service, not for a
+reviewer of the diff. Tests, refactors and internal tooling need no entry. A release renames
+**Unreleased** to the version number and date.
+
 ## Testing it by hand
 
 Three commands, no credentials, and nothing leaves the machine. The demo adapters are used unless a

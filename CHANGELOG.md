@@ -1,0 +1,80 @@
+# Changelog
+
+What changed in each release of Arc Payables, written for the people who run it. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
+[Semantic Versioning](https://semver.org/). Every pull request adds its lines under **Unreleased**;
+a release renames that section to the new version.
+
+## [Unreleased]
+
+The next release will be 0.2.0.
+
+### Upgrading
+
+Read these before you deploy this version over an existing one.
+
+- **API keys are read from the `X-API-Key` header only.** A key passed as `?api_key=` in a URL is
+  refused, because uvicorn wrote it into the access log. Update any script or bookmark that used it.
+- **`/events/stream` is gone.** It held one server thread per open console tab. The console already
+  refreshes every 30 seconds.
+- **Two migrations run on start-up:** `012_payment_attempts.sql` (earlier attempts of a retried
+  payment) and `013_deployment_settings.sql` (which Arc network a database belongs to). Back up the
+  database first, as for any migration.
+- **A database is bound to one Arc network.** The first start records the network. An existing
+  database that already holds records counts as testnet, so a mainnet deployment needs its own
+  `DATABASE_PATH`.
+- **ERPNext Purchase Invoices must name the configured company.** One whose `company` is different
+  or missing reports the status `OTHER COMPANY` and is not paid.
+- **`POST /invoices/{id}/payment/reconcile` no longer starts a payment.** It returns 409
+  `no_payment_to_reconcile` for an invoice without one. Use `POST /invoices/{id}/payment` to pay.
+- **The settlement CSV has a new last column, `attempt`** (`live` or `replaced`). Sum only `live`
+  rows to count each invoice once.
+- **New settings,** all documented in `.env.example`: `ARC_NETWORK`,
+  `ARC_MAINNET_ACKNOWLEDGE_UNAUDITED_GUARD`, `WORKER_MAINNET_AUTOPAY`,
+  `PAYMENT_RESUME_AFTER_SECONDS` and `PERMIT_EXPIRY_MARGIN_SECONDS`. `CIRCLE_RPC_URL` and
+  `LOCAL_PAYMENT_RPC_URL` may now be left empty to use the network's public endpoint.
+
+### Added
+
+- **Arc mainnet** (chain ID 5042), opt-in with `ARC_NETWORK=mainnet`. It refuses to start without
+  `ARC_MAINNET_ACKNOWLEDGE_UNAUDITED_GUARD=true`, individual sign-in (`AUTH_MODE=oidc`), a real
+  payment provider and a real accounting provider. See [docs/mainnet.md](docs/mainnet.md). No
+  payment has been made on Arc mainnet itself yet.
+- The guard and the audit anchor deploy on Arc mainnet as well as testnet, and still refuse every
+  other chain. The deploy script can take the policy signer's address (`PERMIT_SIGNING_ADDRESS`),
+  so a key on a hardware token never has to be exported.
+- A failed payment can be retried once its permit has expired. The failed attempt stays in the
+  settlement log, the metrics and the audit chain. The console offers Evaluate, Approve and Pay
+  again after a failure. The worker never retries on its own.
+- Every payment records who or what authorized it (`authorized_by`): the signed-in person, the
+  credential mode, the worker, or the operator named on the command line.
+- A new `supplier_wallet_changed` check holds a payment for a person when the supplier's wallet
+  differs from where they were last paid.
+- On mainnet, worker autopay also needs `WORKER_MAINNET_AUTOPAY=true`, and
+  `arc-payables-live-run --confirm` needs `--operator <name>`.
+- `/setup` reports `network` and `network_label`, and explorer links follow each payment's own chain.
+
+### Fixed
+
+- A payment that a crash left mid-submission is resumed by the worker instead of stalling the queue.
+- A permit that expired before it was sent no longer blocks every later payment.
+- An approval is no longer voided when only the treasury balance changed, for example after another
+  invoice was paid.
+- On-chain reconciliation compares replaced attempts too, so a "failed" attempt that actually
+  settled is reported as `settled_but_recorded_failed` against its invoice.
+- A failed invoice stays in the attention list, the payment plan and the forecast, counts as live in
+  the duplicate-number check, gets an exception case when it escalates, and can be relinked to its
+  ERPNext record.
+
+### Security
+
+- A refused configuration no longer prints settings values. Pydantic's error echoed the input, so a
+  refused start could print part of the policy signing key.
+- ERPNext discovery and payment are limited to the configured company.
+
+## [0.1.0] - 2026-10-18
+
+The version submitted to the Arc Canteen hackathon: Arc Testnet only, with Circle
+Developer-Controlled Wallets, a local-key executor, the ERPNext connector, the PaymentGuard
+contract and the operator console. [HISTORY.md](HISTORY.md) records how it was built. No version
+tag exists for it.
