@@ -84,8 +84,7 @@ def test_the_local_executor_pays_on_mainnet_with_a_mainnet_permit(tmp_path, main
     workflow.evaluate(invoice_id)
     result = workflow.submit_payment(invoice_id)
 
-    # Settled on chain; the ledger writeback waits because no accounting system is configured here.
-    assert result["state"] == WorkflowState.ERP_PENDING.value
+    assert result["state"] == WorkflowState.ERP_RECORDED.value  # the injected mock ledger books it
     assert store.get_payment(invoice_id)["confirmation_status"] == "CONFIRMED"
     assert store.get_payment(invoice_id)["permit"]["chain_id"] == 5_042
     assert mainnet.erc20_balance(SUPPLIER) > before
