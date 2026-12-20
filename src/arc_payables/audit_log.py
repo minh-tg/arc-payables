@@ -20,7 +20,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from .domain import ARC_TESTNET_EXPLORER, units_to_usdc
+from .domain import explorer_tx_url, units_to_usdc
 
 MAX_ROWS = 200
 
@@ -109,9 +109,7 @@ def _row(invoice: Any, state: str, payment: dict | None, *, simulated: bool = Fa
         "simulated": simulated,
         # A mock settlement has no on-chain transaction, so its hash must not link to an explorer
         # page for a transaction that does not exist. The hash stays visible: the audit trail uses it.
-        "explorer_url": (
-            f"{ARC_TESTNET_EXPLORER}/tx/{transaction_hash}" if transaction_hash and not simulated else None
-        ),
+        "explorer_url": None if simulated else explorer_tx_url(permit.get("chain_id"), transaction_hash),
         "fee_units": (payment or {}).get("fee_units"),
         "fee_usdc": units_to_usdc((payment or {}).get("fee_units")) if (payment or {}).get("fee_units") else None,
         "erp_entry_id": (payment or {}).get("erp_entry_id"),
@@ -262,11 +260,8 @@ def payment_report(workflow: Any, reference: str) -> dict[str, Any]:
             "payer": authorization.get("payer"),
             "transaction_hash": (payment or {}).get("transaction_hash"),
             "simulated": simulated,
-            "explorer_url": (
-                f"{ARC_TESTNET_EXPLORER}/tx/{(payment or {}).get('transaction_hash')}"
-                if (payment or {}).get("transaction_hash") and not simulated
-                else None
-            ),
+            "explorer_url": None if simulated else explorer_tx_url(
+                ((payment or {}).get("permit") or {}).get("chain_id"), (payment or {}).get("transaction_hash")),
             "confirmation_status": (payment or {}).get("confirmation_status"),
             "provider": (payment or {}).get("provider_stage"),
             "provider_transaction_id": (payment or {}).get("provider_transaction_id"),

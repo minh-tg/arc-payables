@@ -38,6 +38,7 @@ from .domain import (
     SupplierRecord,
     TreasurySnapshot,
     USDC_SCALE,
+    network_label,
 )
 from .policy import compute_evidence_hash
 from .screening import ScreeningMatch, ScreeningResult
@@ -366,7 +367,7 @@ def build_document(store: SQLiteEvidenceStore, settings: Any, invoice: InvoiceRe
             "state": payment.get("state"),
             "confirmation_status": payment.get("confirmation_status"),
             "simulated": simulated,
-            "network": None if simulated else "Arc Testnet",
+            "network": None if simulated else network_label((payment.get("permit") or {}).get("chain_id")),
             "transaction_hash": payment.get("transaction_hash"),
             "settled_at": payment.get("settled_at"),
             "permit": permit_raw,

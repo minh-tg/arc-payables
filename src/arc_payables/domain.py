@@ -68,8 +68,23 @@ def arc_network(name: str) -> ArcNetwork:
         raise ValueError(f"unknown Arc network {name!r}; expected one of {sorted(ARC_NETWORKS)}") from exc
 
 
-def network_for_chain_id(chain_id: int) -> ArcNetwork | None:
-    return next((network for network in ARC_NETWORKS.values() if network.chain_id == chain_id), None)
+def network_for_chain_id(chain_id: int | None) -> ArcNetwork | None:
+    try:
+        wanted = int(chain_id) if chain_id is not None else None
+    except (TypeError, ValueError):
+        return None
+    return next((network for network in ARC_NETWORKS.values() if network.chain_id == wanted), None)
+
+
+def explorer_tx_url(chain_id: int | None, transaction_hash: str | None) -> str | None:
+    """The explorer page for a transaction on the chain its permit was signed for, or None."""
+    network = network_for_chain_id(chain_id)
+    return f"{network.explorer}/tx/{transaction_hash}" if network and transaction_hash else None
+
+
+def network_label(chain_id: int | None) -> str:
+    network = network_for_chain_id(chain_id)
+    return network.label if network else f"chain {chain_id}"
 
 #: Accounting states in which a payable may be paid. One definition, three readers: the
 #: deterministic policy, the advisory agent, and the connector's own discovery, so discovery

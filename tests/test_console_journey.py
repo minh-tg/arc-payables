@@ -25,6 +25,7 @@ def test_empty_demo_can_be_started_without_credentials_and_never_pays(tmp_path):
     assert context == {
         "hosted": False, "mode": "demo", "payment_provider": "mock", "accounting_provider": "mock",
         "screening_provider": "fixture", "demo_available": True,
+        "network": "testnet", "network_label": "Arc Testnet",
     }
     assert client.post("/demo/start").json()["seeded"] is True
     assert len(store.list_invoices()) == 2
