@@ -15,7 +15,6 @@ runs from source without being installed, and a plug-in can never take a built-i
 from __future__ import annotations
 
 from collections.abc import Callable
-from importlib import import_module
 from importlib.metadata import EntryPoint, entry_points
 from typing import Any
 
@@ -47,8 +46,8 @@ def factory(name: str) -> Callable[[Any, Any], Any]:
         raise UnknownConnector(
             f"ACCOUNTING_PROVIDER={name!r} names no installed connector; installed: {', '.join(sorted(known))}."
         )
-    module, _, attribute = known[name].partition(":")
-    return getattr(import_module(module), attribute)
+    # The standard loader handles every valid form, a dotted attribute path included.
+    return EntryPoint(name=name, value=known[name], group=GROUP).load()
 
 
 def create(name: str, settings: Any, store: Any) -> Any:

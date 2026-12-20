@@ -35,3 +35,9 @@ class UnconfiguredLedger(SampleLedger):
 
 def create_unconfigured(settings, store):
     return UnconfiguredLedger(store)
+
+
+class SampleFactory:
+    @staticmethod
+    def create(settings, store):
+        return SampleLedger(store)

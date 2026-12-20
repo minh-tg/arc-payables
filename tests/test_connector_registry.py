@@ -136,3 +136,11 @@ def test_ready_reports_an_unconfigured_or_blocked_plugin_connector(tmp_path, plu
     assert body["accounting_connector_configured"] is False
     assert body["live_erp_writeback_enabled"] is False
     assert body["status"] == "not_ready"
+
+
+def test_an_entry_point_naming_a_dotted_attribute_loads(tmp_path, plugins):
+    plugins(sampleledger="sample_connector:SampleFactory.create")
+
+    workflow = build_workflow(Settings(_env_file=None, database_path=tmp_path / "db.sqlite3", accounting_provider="sampleledger"))
+
+    assert workflow.accounting.name == "sampleledger"
