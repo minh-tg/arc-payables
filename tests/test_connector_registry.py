@@ -144,3 +144,11 @@ def test_an_entry_point_naming_a_dotted_attribute_loads(tmp_path, plugins):
     workflow = build_workflow(Settings(_env_file=None, database_path=tmp_path / "db.sqlite3", accounting_provider="sampleledger"))
 
     assert workflow.accounting.name == "sampleledger"
+
+
+def test_a_connector_name_is_matched_without_regard_to_case(tmp_path, monkeypatch, plugins):
+    plugins(Xero="sample_connector:create")
+
+    settings = Settings(_env_file=None, database_path=tmp_path / "db.sqlite3", accounting_provider="Xero")
+    assert build_workflow(settings).accounting.name == "sampleledger"
+    assert _start_with_dotenv(tmp_path, monkeypatch, "XERO_CLIENT_ID=abc").accounting_provider == "mock"

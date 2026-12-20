@@ -35,12 +35,13 @@ def _installed_entry_points() -> list[EntryPoint]:
 
 
 def available() -> dict[str, str]:
-    """Every connector name with the factory it loads; built-ins win over a plug-in of the same name."""
-    found = {point.name: point.value for point in _installed_entry_points()}
+    """Every connector name, lower case, with the factory it loads; built-ins win over a plug-in."""
+    found = {point.name.strip().lower(): point.value for point in _installed_entry_points()}
     return {**found, **BUILT_IN}
 
 
 def factory(name: str) -> Callable[[Any, Any], Any]:
+    name = name.strip().lower()
     known = available()
     if name not in known:
         raise UnknownConnector(
