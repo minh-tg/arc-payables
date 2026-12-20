@@ -806,11 +806,13 @@ class APWorkflow:
             # retries it, so a blocker is recorded once instead of on every pass.
             self._update_payment(invoice.id, payment, {"erp_status": "DISABLED", "erp_error_code": blocker, "erp_blocked": True}, WorkflowState.ERP_PENDING.value, "ERP_WRITEBACK_DISABLED", {"reason": blocker})
             return "DISABLED"
-        if payment.get("erp_blocked"):
-            # The blocker cleared. Drop the mark before anything else is written, so a passing failure
-            # from here on is retried by the worker like any other.
-            self._update_payment(invoice.id, payment, {"erp_blocked": None}, payment.get("state") or WorkflowState.ERP_PENDING.value,
-                                 "ERP_WRITEBACK_UNBLOCKED", {})
+        if payment.get("erp_blocked") or (
+            payment.get("erp_status") == "DISABLED" and payment.get("erp_error_code") in {"ACCOUNTING_MAPPING_INCOMPLETE"}
+        ):
+            # The blocker cleared. Drop the mark and its code before anything else is written, so a
+            # passing failure from here on is retried by the worker like any other.
+            self._update_payment(invoice.id, payment, {"erp_blocked": None, "erp_error_code": None, "erp_status": "PENDING"},
+                                 payment.get("state") or WorkflowState.ERP_PENDING.value, "ERP_WRITEBACK_UNBLOCKED", {})
             payment = self.store.get_payment(invoice.id) or payment
         if requires_fee and payment.get("fee_units") is None:
             # A fee the provider cannot name is a deferral, not a failure. Back off like a failed

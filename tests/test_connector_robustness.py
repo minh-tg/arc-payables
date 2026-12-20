@@ -82,3 +82,40 @@ def test_once_the_blocker_clears_a_transient_failure_is_retried_by_the_worker(ru
     payment = runtime["store"].get_payment(invoice_id)
     assert not payment.get("erp_blocked")
     assert _needs_writeback(payment, runtime["store"].get_state(invoice_id)) is True
+
+
+def test_a_fee_failure_after_an_erpnext_blocker_cleared_is_retried(runtime):
+    """ERPNext's own blocker code must not keep a later, passing failure out of the worker."""
+    from arc_payables.worker import _needs_writeback
+
+    runtime["payment"].fee_units = 5_000
+    runtime["accounting"]._writeback_blocker = "ACCOUNTING_MAPPING_INCOMPLETE"
+    invoice_id = _settle(runtime)
+    runtime["workflow"].submit_payment(invoice_id)
+
+    runtime["accounting"]._writeback_blocker = None
+    runtime["accounting"].fail_next_fee_write = True
+    runtime["client"].post(f"/invoices/{invoice_id}/payment/erp-writeback")
+
+    payment = runtime["store"].get_payment(invoice_id)
+    assert payment["erp_fee_status"] == "FAILED"
+    assert payment.get("erp_error_code") != "ACCOUNTING_MAPPING_INCOMPLETE"
+    assert _needs_writeback(payment, runtime["store"].get_state(invoice_id)) is True
+
+
+def test_a_raising_blocker_check_on_a_blocked_payment_is_retried(runtime, monkeypatch):
+    from arc_payables.worker import _needs_writeback
+
+    runtime["accounting"]._writeback_blocker = "XERO_NOT_AUTHORIZED"
+    invoice_id = _settle(runtime)
+    runtime["workflow"].submit_payment(invoice_id)
+
+    def timing_out():
+        raise TimeoutError("token endpoint timed out")
+
+    monkeypatch.setattr(runtime["accounting"], "writeback_blocker", timing_out)
+    runtime["client"].post(f"/invoices/{invoice_id}/payment/erp-writeback")
+
+    payment = runtime["store"].get_payment(invoice_id)
+    assert payment["erp_status"] == "PENDING"
+    assert _needs_writeback(payment, runtime["store"].get_state(invoice_id)) is True
