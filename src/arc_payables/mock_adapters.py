@@ -324,6 +324,8 @@ class MockPaymentProvider:
         self.signer = signer or EIP712PermitSigner(Account.create().key)
         self.wallet_address = wallet_address
         self.guard_address = guard_address
+        # Simulated payments run only on testnet; the settings refuse ARC_NETWORK=mainnet with them.
+        self.chain_id = 5_042_002
         self.failure_mode = failure_mode
         self._balance_units = balance_units
         # Models the allowance operation that precedes the guarded call on a real chain, so the
@@ -390,7 +392,7 @@ class MockPaymentProvider:
         if (
             permit.payer.lower() != self.wallet_address.lower()
             or permit.guard_address.lower() != self.guard_address.lower()
-            or permit.chain_id != 5_042_002
+            or permit.chain_id != self.chain_id
             or permit.token.lower() != "0x3600000000000000000000000000000000000000"
             or permit.recipient.lower() == permit.payer.lower()
             or not is_evm_address(permit.recipient)

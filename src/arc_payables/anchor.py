@@ -1,4 +1,4 @@
-"""Verify and publish the head of the global audit chain on Arc Testnet.
+"""Verify and publish the head of the global audit chain on the configured Arc network.
 
 The audit chain already detects an edit inside one database. This tool covers the case the
 database cannot: someone who rewrites the log and recomputes its hashes so it verifies again.
@@ -31,9 +31,9 @@ from eth_abi import decode, encode
 from eth_account import Account
 from eth_utils import keccak
 
-from .domain import ARC_TESTNET_CHAIN_ID
+from .domain import ARC_TESTNET, ARC_TESTNET_CHAIN_ID, network_for_chain_id
 from .evm import selector
-from .store import GENESIS_HASH, SQLiteEvidenceStore
+from .store import GENESIS_HASH, NetworkMismatch, SQLiteEvidenceStore
 from .verify_arc import RpcClient, short_hash
 
 ANCHORED_EVENT_SIGNATURE = "Anchored(bytes32,bytes32,uint64,uint32,uint256,address)"
@@ -42,7 +42,7 @@ ANCHORED_EVENT_TOPIC = "0x" + keccak(text=ANCHORED_EVENT_SIGNATURE).hex()
 #: the verifier rejects a head anchored for another application instead of comparing it.
 ANCHOR_APPLICATION_ID = "0x" + keccak(text="arc-payables/audit-anchor/v1").hex()
 PUBLISH_SELECTOR = "0x" + selector("publish(bytes32,uint64,uint32)").hex()
-DEFAULT_ANCHOR_RPC_URL = "https://rpc.testnet.arc.io"
+DEFAULT_ANCHOR_RPC_URL = ARC_TESTNET.rpc_url
 DEFAULT_ANCHOR_VERSION = 1
 MINIMUM_GAS = 80_000
 
@@ -109,7 +109,8 @@ def _is_address(value: str) -> bool:
     return True
 
 
-def config_from_environment(environment: Mapping[str, str] | None = None) -> AnchorConfig:
+def config_from_environment(environment: Mapping[str, str] | None = None, *,
+                            default_rpc_url: str = DEFAULT_ANCHOR_RPC_URL) -> AnchorConfig:
     """Read the anchor endpoint from the environment. Never reads or reports a key."""
     values = os.environ if environment is None else environment
     address = (values.get("AUDIT_ANCHOR_ADDRESS") or "").strip()
@@ -117,7 +118,7 @@ def config_from_environment(environment: Mapping[str, str] | None = None) -> Anc
         raise AnchorConfigurationError("AUDIT_ANCHOR_ADDRESS is not set.")
     if not _is_address(address):
         raise AnchorConfigurationError("AUDIT_ANCHOR_ADDRESS is not a 20-byte address.")
-    rpc_url = (values.get("AUDIT_ANCHOR_RPC_URL") or DEFAULT_ANCHOR_RPC_URL).strip()
+    rpc_url = (values.get("AUDIT_ANCHOR_RPC_URL") or default_rpc_url).strip()
     raw_version = (values.get("AUDIT_ANCHOR_VERSION") or str(DEFAULT_ANCHOR_VERSION)).strip()
     try:
         version = int(raw_version)
@@ -228,9 +229,8 @@ def read_latest_anchor(rpc: RpcClient, address: str) -> AnchorEvent | None:
 
 
 def _network_label(chain_id: int) -> str:
-    if chain_id == ARC_TESTNET_CHAIN_ID:
-        return f"Arc Testnet ({ARC_TESTNET_CHAIN_ID})"
-    return f"chain {chain_id}"
+    network = network_for_chain_id(chain_id)
+    return f"{network.label} ({chain_id})" if network else f"chain {chain_id}"
 
 
 def _unreadable(network: str, local: str, reason: str) -> AnchorOutcome:
@@ -253,13 +253,14 @@ def verify(
     *,
     full_hashes: bool = False,
     expected_signer: str | None = None,
+    expected_chain_id: int = ARC_TESTNET_CHAIN_ID,
 ) -> AnchorOutcome:
-    """Compare the local audit chain with the latest published anchor."""
+    """Compare the local audit chain with the latest published anchor on the expected chain."""
     report = store.verify_audit_chain(expected_signer)
     try:
         chain_id = int(rpc.call("eth_chainId", []), 16)
     except Exception:
-        return _unreadable(_network_label(ARC_TESTNET_CHAIN_ID), _local_summary(report), "unavailable (RPC unreachable)")
+        return _unreadable(_network_label(expected_chain_id), _local_summary(report), "unavailable (RPC unreachable)")
     network = _network_label(chain_id)
 
     if not report.get("ok"):
@@ -273,8 +274,8 @@ def verify(
             ],
         )
 
-    if chain_id != ARC_TESTNET_CHAIN_ID:
-        return _unreadable(network, _local_summary(report), f"unavailable (RPC is {network}, not Arc Testnet)")
+    if chain_id != expected_chain_id:
+        return _unreadable(network, _local_summary(report), f"unavailable (RPC is {network}, not {_network_label(expected_chain_id).split(' (')[0]})")
 
     try:
         event = read_latest_anchor(rpc, address)
@@ -413,6 +414,7 @@ def publish(
     send: bool = False,
     full_hashes: bool = False,
     expected_signer: str | None = None,
+    expected_chain_id: int = ARC_TESTNET_CHAIN_ID,
 ) -> AnchorOutcome:
     """Verify the local chain, then publish its head. Without `send`, nothing leaves the machine."""
     report = store.verify_audit_chain(expected_signer)
@@ -453,10 +455,10 @@ def publish(
     try:
         chain_id = int(rpc.call("eth_chainId", []), 16)
     except Exception:
-        return _unreadable(_network_label(ARC_TESTNET_CHAIN_ID), _local_summary(report), "unavailable (RPC unreachable)")
+        return _unreadable(_network_label(expected_chain_id), _local_summary(report), "unavailable (RPC unreachable)")
     network = _network_label(chain_id)
-    if chain_id != ARC_TESTNET_CHAIN_ID:
-        return _unreadable(network, _local_summary(report), f"unavailable (RPC is {network}, not Arc Testnet)")
+    if chain_id != expected_chain_id:
+        return _unreadable(network, _local_summary(report), f"unavailable (RPC is {network}, not {_network_label(expected_chain_id).split(' (')[0]})")
 
     try:
         account = Account.from_key(private_key)
@@ -511,7 +513,7 @@ def publish(
         "PUBLISHED",
         0,
         [
-            f"PUBLISHED  local audit head at entry {entries} is anchored on Arc Testnet",
+            f"PUBLISHED  local audit head at entry {entries} is anchored on {network}",
             _line("Network", network),
             _line("Local chain", _local_summary(report)),
             _line("Head to publish", short_hash(head, full_hashes=full_hashes)),
@@ -575,8 +577,20 @@ def main(argv: list[str] | None = None) -> None:
             print("FAIL  AUDIT_ANCHOR_PRIVATE_KEY is not set.", file=sys.stderr)
             raise SystemExit(2)
 
-    store = SQLiteEvidenceStore(get_settings().database_path)
+    settings = get_settings()
+    if not os.environ.get("AUDIT_ANCHOR_RPC_URL"):
+        config = config_from_environment(default_rpc_url=settings.network.rpc_url)
+    store = SQLiteEvidenceStore(settings.database_path)
+    store.initialize()
+    try:
+        # The same one-network-per-database rule the service enforces: a testnet head must never be
+        # read from, or published to, a mainnet anchor.
+        store.check_network(settings.network.name, settings.network.chain_id, settings.network.label)
+    except NetworkMismatch as exc:
+        print(f"FAIL  {exc}", file=sys.stderr)
+        raise SystemExit(2) from exc
     rpc = RpcClient(config.rpc_url)
+    chain_id = settings.network.chain_id
     if args.command == "publish":
         outcome = publish(
             store,
@@ -587,9 +601,11 @@ def main(argv: list[str] | None = None) -> None:
             send=args.send,
             full_hashes=args.full_hashes,
             expected_signer=config.signer,
+            expected_chain_id=chain_id,
         )
     else:
-        outcome = verify(rpc, store, config.address, full_hashes=args.full_hashes, expected_signer=config.signer)
+        outcome = verify(rpc, store, config.address, full_hashes=args.full_hashes, expected_signer=config.signer,
+                         expected_chain_id=chain_id)
     for line in outcome.lines:
         print(line)
     raise SystemExit(outcome.exit_code)

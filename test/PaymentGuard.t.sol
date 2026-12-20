@@ -154,10 +154,33 @@ contract PaymentGuardTest {
         require(!guard.used(permit.paymentId), "failed transfer consumed payment id");
     }
 
-    function test_deploymentIsRestrictedToArcTestnet() public {
-        vm.chainId(1);
-        (bool success,) = address(this).call(abi.encodeCall(this.deployOnCurrentChain, ()));
-        require(!success, "guard deployed off Arc Testnet");
+    function test_deploymentIsRestrictedToArc() public {
+        uint256[4] memory foreign = [uint256(1), 5_042_001, 5_041, 42_161];
+        for (uint256 i = 0; i < foreign.length; i++) {
+            vm.chainId(foreign[i]);
+            (bool success,) = address(this).call(abi.encodeCall(this.deployOnCurrentChain, ()));
+            require(!success, "guard deployed off Arc");
+        }
+        vm.chainId(CHAIN_ID);
+    }
+
+    function test_deploysOnArcMainnetAndTestnet() public {
+        vm.chainId(5_042);
+        require(this.deployOnCurrentChain() != address(0), "guard refused Arc mainnet");
+        vm.chainId(5_042_002);
+        require(this.deployOnCurrentChain() != address(0), "guard refused Arc Testnet");
+        vm.chainId(CHAIN_ID);
+    }
+
+    function test_aTestnetPermitIsRejectedByAMainnetGuard() public {
+        PaymentGuard.Permit memory permit = _permit(12, recipient, 100);
+        bytes memory testnetSignature = _sign(guard, permit);
+        vm.chainId(5_042);
+        PaymentGuard mainnetGuard = _deployGuard(PER_PAYMENT_CAP, EPOCH_CAP, RECIPIENT_EPOCH_CAP, DAY);
+        token.approve(address(mainnetGuard), type(uint256).max);
+        (bool success,) = address(mainnetGuard).call(abi.encodeCall(PaymentGuard.pay, (permit, testnetSignature)));
+        require(!success, "testnet permit settled on mainnet");
+        vm.chainId(CHAIN_ID);
     }
 
     function deployOnCurrentChain() external returns (address) {

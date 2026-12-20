@@ -208,7 +208,14 @@ def run_pass(
         invoices = workflow.store.list_invoices()
 
     if autopay:
-        report.steps.append(_autopay(workflow, invoices, remaining))
+        if workflow.settings.network.name == "mainnet" and not workflow.settings.worker_mainnet_autopay:
+            # Refused as a failed step, not skipped, so the pass reports degraded and alerts fire.
+            report.steps.append(StepReport(
+                name="autopay",
+                error="autopay on Arc mainnet needs WORKER_MAINNET_AUTOPAY=true as well as WORKER_AUTOPAY; nothing was paid",
+            ))
+        else:
+            report.steps.append(_autopay(workflow, invoices, remaining))
 
     if rescreen:
         report.steps.append(_rescreen(workflow))
@@ -629,7 +636,7 @@ def _autopay(workflow: APWorkflow, invoices, remaining: int) -> StepReport:
                 finish("invalidated", reason="prepayment_evidence_changed", invoice_id=selected.invoice_id)
                 continue
             remaining -= 1  # A refused/failed authorization attempt also consumes the action cap.
-            workflow.submit_payment(selected.invoice_id)
+            workflow.submit_payment(selected.invoice_id, authorized_by={"kind": "worker_autopay"})
             step.acted += 1
             payment = workflow.store.get_payment(selected.invoice_id) or {}
             finish("executed", invoice_id=selected.invoice_id, payment_id=payment.get("payment_id"),
@@ -831,6 +838,9 @@ def main() -> None:
         if hasattr(signal, name):
             signal.signal(getattr(signal, name), handle_signal)
 
+    if autopay and settings.network.name == "mainnet" and not settings.worker_mainnet_autopay:
+        print("worker: autopay is on but Arc mainnet also needs WORKER_MAINNET_AUTOPAY=true; no payment will be made",
+              file=sys.stderr, flush=True)
     interval = args.interval or settings.worker_interval_seconds
     print(f"worker: every {interval:g}s, autopay={'on' if autopay else 'off'}, intake={'on' if intake else 'off'}", flush=True)
     run_forever(

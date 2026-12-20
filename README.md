@@ -111,7 +111,8 @@ reports the disagreements it can prove, keeping a proven fault separate from an 
 A console at `/console` reads all of it. No screen is available only in the browser; each one calls
 the documented API.
 
-**Scope:** Arc Testnet, USDC only, no mainnet. What has been verified against live systems, and what
+**Scope:** USDC only. Arc Testnet by default; Arc mainnet is opt-in and needs an explicit
+acknowledgement that the guard contract is unaudited ([docs/mainnet.md](docs/mainnet.md)). What has been verified against live systems, and what
 has not, is in [Security and integration limitations](#security-and-integration-limitations).
 [HISTORY.md](HISTORY.md) records where the project started.
 
@@ -354,6 +355,21 @@ The demo thresholds matter here. The default reserve floor is 2,000 USDC, so eit
 `MIN_RESERVE_USDC`/`MAX_INVOICE_USDC` for a small run or fund the wallet properly; a preflight
 failure says exactly which limit was hit.
 
+## Running on Arc mainnet
+
+Testnet is the default. Mainnet moves real USDC through a PaymentGuard contract that has not had an
+external audit, so the service starts on mainnet only with the settings below, refuses mock
+payments, mock accounting and shared API tokens there, and logs a warning on every start:
+
+```sh
+ARC_NETWORK=mainnet
+ARC_MAINNET_ACKNOWLEDGE_UNAUDITED_GUARD=true
+AUTH_MODE=oidc   # individual sign-in with MFA; see docs/identity.md
+```
+
+[docs/mainnet.md](docs/mainnet.md) covers deploying a guard on mainnet, the checks to run before the
+first payment, and how testnet and mainnet records are kept apart.
+
 ## Circle platform usage
 
 Used today, and verified live rather than asserted:
@@ -585,7 +601,7 @@ It verifies the chain ID is `5042002`, that the documented USDC address has byte
 4. Set `API_KEY` and a separate `APPROVAL_TOKEN`. Test wallet balance, guard signer/token, and Circle's wallet chain/account type. Make a low-value sandbox payment only after the deterministic checks pass; Circle `COMPLETE` is required before ERPNext writeback.
 5. Set `ACCOUNTING_PROVIDER=frappe` only after the sandbox mapping below is verified. Live writeback is otherwise disabled.
 
-The backend refuses RPC chain IDs other than `5042002`. Never use this path with mainnet. Circle wallet/entity secrets and the policy signing key are read only by server adapters and never logged or serialized into the agent decision.
+The backend refuses an RPC whose chain ID is not the configured network's (`5042002` on testnet). For mainnet, follow [docs/mainnet.md](docs/mainnet.md) instead. Circle wallet/entity secrets and the policy signing key are read only by server adapters and never logged or serialized into the agent decision.
 
 ## Frappe / ERPNext adapter
 
@@ -740,13 +756,14 @@ which left the first Circle settlement unbookable.
   verdict, so address screening stays unavailable and invoices still escalate for a human. The fee
   recorded is the total Circle-reported cost of *every* operation that settled the payment — the
   exact-allowance approval and the guarded call — with the per-operation split kept in
-  `fee_breakdown`, exactly as on the local-key path. There is no mainnet route for either provider.
+  `fee_breakdown`, exactly as on the local-key path. Both providers run on mainnet only with
+  `ARC_NETWORK=mainnet` and the unaudited-guard acknowledgement, and no mainnet payment has been made.
 - The fee we absorb is booked rounded up to the company currency's smallest unit, because a ledger in USD cannot represent a fraction of a cent. The entry's remark records the measured figure, and the rounding can overstate our own cost by less than one unit per payment. A company whose base currency is the stablecoin needs no rounding.
 - The live writeback above was verified on a **disposable local sandbox**. A production chart of accounts, a least-privilege runtime user, and an accountant's review of the mapping are still the operator's job; [docs/accounting.md](docs/accounting.md) states exactly what evidence closes each of those.
 - Address screening's OpenSanctions provider is implemented behind its interface with deterministic evidence and fail-closed behavior, but no live call has been made (no API key configured), so a real deployment still relies on human review until it is exercised.
 - The fee is measured from the transaction receipt's `gasUsed * effectiveGasPrice`, which Arc reports as 18-decimal native USDC against a 6-decimal token. That conversion is now pinned by a test using a real receipt's numbers. A fee the ledger cannot represent is booked rounded up, and a company whose base currency is the settlement asset needs no rounding at all.
 
-**Not built:** there is no mainnet route, only USDC settlement (currency support is extensible but unimplemented), and there is no hosted-KMS signer implementation: `SIGNER_BACKEND=kms` fails closed instead of pretending to sign. The policy key can instead live on a [PKCS#11 token](docs/signing.md) (`SIGNER_BACKEND=pkcs11`), where it cannot be exported; that path is tested against a SoftHSM2 software double, which is not hardware assurance, and a real HSM exercise plus independent review are still release gates. The console now supports [OIDC individual identity, MFA proof, approval roles, attribution and revocation](docs/identity.md) for one business per deployment. That implementation is tested with a cryptographic local IdP fixture; real-provider SSO/MFA enforcement and deprovisioning still need deployment validation and independent security review. Demo/shared testnet credentials are not production identity.
+**Not built:** no mainnet payment has been made (the mainnet path is tested against a local chain with mainnet's chain ID, see [docs/mainnet.md](docs/mainnet.md)), only USDC settlement (currency support is extensible but unimplemented), and there is no hosted-KMS signer implementation: `SIGNER_BACKEND=kms` fails closed instead of pretending to sign. The policy key can instead live on a [PKCS#11 token](docs/signing.md) (`SIGNER_BACKEND=pkcs11`), where it cannot be exported; that path is tested against a SoftHSM2 software double, which is not hardware assurance, and a real HSM exercise plus independent review are still release gates. The console now supports [OIDC individual identity, MFA proof, approval roles, attribution and revocation](docs/identity.md) for one business per deployment. That implementation is tested with a cryptographic local IdP fixture; real-provider SSO/MFA enforcement and deprovisioning still need deployment validation and independent security review. Demo/shared testnet credentials are not production identity.
 
 **Operational prerequisites left to the operator:** replace and human-verify the demo supplier wallet (currently an unverified placeholder), create a narrowly scoped runtime ERPNext user, and decide address-screening vendor/keys.
 

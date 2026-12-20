@@ -53,8 +53,15 @@ def build_workflow(
     converter: CurrencyConverter | None = None,
 ) -> APWorkflow:
     """Construct the durable workflow and its providers for either process entry point."""
+    if settings.network.name == "mainnet":
+        import logging
+
+        logging.getLogger("arc_payables").warning(
+            "Running on Arc mainnet: payments move real USDC, and the PaymentGuard contract has not been audited."
+        )
     store = store or SQLiteEvidenceStore(settings.database_path)
     store.initialize()
+    store.bind_network(settings.network.name, settings.network.chain_id, settings.network.label)
 
     if accounting is None:
         accounting = (

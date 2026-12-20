@@ -1,0 +1,104 @@
+# Running on Arc mainnet
+
+Arc Payables runs on Arc Testnet by default. It can also run on Arc mainnet (chain ID `5042`),
+where payments move real USDC. Read this whole page before you set `ARC_NETWORK=mainnet`.
+
+## What you are accepting
+
+- **The PaymentGuard contract has not had an external audit.** It has unit tests, an invariant
+  fuzzing suite and mutation checks that prove those invariants catch broken caps, but nobody
+  outside this project has reviewed it. Its caps are the hard limit on what a bug, a compromised
+  server or a wrong decision can spend, so deploy it with caps you can afford to lose.
+- **No mainnet payment has been made by this project.** The mainnet path is tested end to end
+  against a local chain that carries mainnet's chain ID, through both the Circle and the local-key
+  executors. That proves the code paths, not Arc mainnet or Circle's production API.
+- **Keys you hold control real money.** With `PAYMENT_PROVIDER=local` the payer key sits in this
+  server's environment. With `SIGNER_BACKEND=env` so does the policy key. Prefer Circle for the
+  payer and a [PKCS#11 token](signing.md) for the policy key.
+
+The service refuses to start on mainnet unless `ARC_MAINNET_ACKNOWLEDGE_UNAUDITED_GUARD=true`, and
+it logs a warning on every start. It also refuses mainnet with `PAYMENT_PROVIDER=mock` or
+`ACCOUNTING_PROVIDER=mock`, in the hosted demo profile, and without individual sign-in
+(`AUTH_MODE=oidc`). Simulated accounting is refused because supplier wallets would then come only
+from this database, with no accounting system behind them. Shared API tokens are
+refused because anyone holding them could pay real USDC and no approval would name a person.
+
+## Who authorizes a payment
+
+Every payment records who or what authorized it, on the payment and in its audit event
+(`authorized_by`). Only the console and the API tie that to a signed-in person:
+
+| Path | Recorded as | What it needs on mainnet |
+| --- | --- | --- |
+| Console or API | the OIDC identity of the person who paid | `AUTH_MODE=oidc` |
+| `arc-payables-worker` with autopay | `worker_autopay`, with no person | `WORKER_AUTOPAY=true` and `WORKER_MAINNET_AUTOPAY=true` |
+| `arc-payables-live-run --confirm` | `operator` and the name given | `--operator <name>`; the name is typed, not verified |
+
+Without `WORKER_MAINNET_AUTOPAY=true` the worker's autopay step fails on mainnet, so each pass
+reports degraded and alerts fire; nothing is paid.
+
+## Set it up
+
+1. Deploy a guard on mainnet. The deploy script accepts chain IDs `5042` and `5042002` and refuses
+   every other chain. Name the policy signer by address, so a key on a hardware token never has to
+   be exported. Choose small caps for a first deployment:
+
+   ```sh
+   export DEPLOYER_PRIVATE_KEY=<a funded mainnet key that pays for the deployment, not the policy key>
+   export PERMIT_SIGNING_ADDRESS=<the policy signer's address>
+   export PAYMENT_GUARD_PER_PAYMENT_CAP=50000000        # 50 USDC, in 6-decimal units
+   export PAYMENT_GUARD_EPOCH_CAP=200000000             # 200 USDC per epoch
+   export PAYMENT_GUARD_RECIPIENT_EPOCH_CAP=100000000   # 100 USDC per supplier per epoch
+   export PAYMENT_GUARD_EPOCH_LENGTH_SECONDS=86400
+   export PAYMENT_GUARD_PAUSER=<an address you control that may pause payments>
+   forge script script/DeployPaymentGuard.s.sol:DeployPaymentGuard --rpc-url https://rpc.mainnet.arc.io --broadcast
+   ```
+
+   The script refuses a deployer that is also the policy signer, and a pauser that is the policy
+   signer. A guard's caps are fixed at deployment. Raising them means deploying a new guard.
+
+2. Configure the service:
+
+   ```sh
+   ARC_NETWORK=mainnet
+   ARC_MAINNET_ACKNOWLEDGE_UNAUDITED_GUARD=true
+   AUTH_MODE=oidc                     # plus the OIDC_* settings in docs/identity.md
+   PAYMENT_PROVIDER=circle            # or local
+   CIRCLE_GUARD_ADDRESS=<the guard from step 1>
+   ```
+
+   [docs/identity.md](identity.md) covers the identity provider, MFA and the roles that separate
+   approvers from payers.
+
+   For Circle, the wallet must be an SCA on Circle's `ARC` blockchain; a wallet on `ARC-TESTNET` is
+   refused. Leave `CIRCLE_RPC_URL` and `LOCAL_PAYMENT_RPC_URL` empty to use
+   `https://rpc.mainnet.arc.io`, or set another mainnet endpoint from Arc's RPC list.
+
+3. Check the deployment without sending anything:
+
+   ```sh
+   uv run arc-payables-verify-arc                      # chain ID, USDC, guard signer, token and caps
+   uv run arc-payables-live-run --invoice <invoice-id> # preflight only, nothing is signed
+   ```
+
+4. Make the first payment small, then run `uv run arc-payables-reconcile` and check the
+   transaction on [explorer.arc.io](https://explorer.arc.io).
+
+## What keeps testnet and mainnet apart
+
+| Layer | How it refuses the wrong network |
+| --- | --- |
+| Database | The first start records the network, and a database is refused on the other one. Give each network its own `DATABASE_PATH`. |
+| Permit | The EIP-712 domain includes the chain ID and the guard address, so a testnet permit cannot settle on a mainnet guard. |
+| Executor | Both executors read `eth_chainId` from the node before they read or send anything, and refuse a node of the other network. |
+| Circle wallet | The wallet's blockchain must be `ARC` on mainnet and `ARC-TESTNET` on testnet. |
+| Reconciliation | A record signed for another chain is reported as `chain_id_mismatch`, and a node of another chain stops the run. |
+| Ledger | ERPNext references start with `ARC:` on mainnet and `ARC-TESTNET:` on testnet. |
+| Console | The environment label and the payment dialog name Arc mainnet, and explorer links follow each payment's own chain ID. |
+
+## Not verified
+
+- A payment on Arc mainnet, through either executor.
+- Circle's production Wallets API on the `ARC` blockchain.
+- Who pays gas on mainnet. The testnet evidence shows a Circle paymaster sponsoring SCA operations;
+  `arc-payables-verify-arc`'s paymaster check reads that testnet transaction only.

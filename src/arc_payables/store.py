@@ -116,6 +116,10 @@ class ReviewerRevoked(ValueError):
     """Reviewer revocation won the race against an approval/authorization write."""
 
 
+class NetworkMismatch(RuntimeError):
+    """The database holds another Arc network's records than the one configured."""
+
+
 class PaymentAttemptChanged(ValueError):
     """The invoice's live payment is no longer the attempt a write was about."""
 
@@ -189,6 +193,63 @@ class SQLiteEvidenceStore:
             except Exception:
                 connection.rollback()
                 raise
+
+    def bound_network(self) -> str | None:
+        """The Arc network this database was bound to, or None before the first start."""
+        with self._connect() as connection:
+            row = connection.execute("SELECT value FROM deployment_settings WHERE key='arc_network'").fetchone()
+        return row["value"] if row else None
+
+    def bind_network(self, name: str, chain_id: int, label: str) -> None:
+        """Record the network on first start; refuse a start on any other network afterwards."""
+        self._network_guard(name, chain_id, label, record=True)
+
+    def check_network(self, name: str, chain_id: int, label: str) -> None:
+        """Refuse a database that belongs to another network, without recording a binding.
+
+        For tools such as the anchor command, which must not decide a database's network by being
+        run from a shell that happened to have ARC_NETWORK set.
+        """
+        self._network_guard(name, chain_id, label, record=False)
+
+    def _network_guard(self, name: str, chain_id: int, label: str, *, record: bool) -> None:
+        from .domain import ARC_NETWORKS, ARC_TESTNET
+
+        with self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            try:
+                row = connection.execute("SELECT value FROM deployment_settings WHERE key='arc_network'").fetchone()
+                if row is not None:
+                    bound = row["value"]
+                elif self._has_records(connection):
+                    # Unbound but used: the database predates the binding, and mainnet did not exist
+                    # then, so its records were made on testnet. Approvals and decisions carry no
+                    # chain id, and a testnet approval must never gate a mainnet payment.
+                    bound = ARC_TESTNET.name
+                else:
+                    bound = None
+                if bound is not None and bound != name:
+                    bound_label = ARC_NETWORKS[bound].label if bound in ARC_NETWORKS else bound
+                    raise NetworkMismatch(
+                        f"This database belongs to {bound_label}, but ARC_NETWORK={name} ({label}). "
+                        "Use a separate DATABASE_PATH for each Arc network."
+                    )
+                if record and row is None:
+                    connection.execute(
+                        "INSERT INTO deployment_settings(key,value,recorded_at) VALUES('arc_network',?,?)",
+                        (name, utcnow().isoformat()),
+                    )
+                connection.commit()
+            except Exception:
+                connection.rollback()
+                raise
+
+    @staticmethod
+    def _has_records(connection: sqlite3.Connection) -> bool:
+        return any(
+            connection.execute(f"SELECT 1 FROM {table} LIMIT 1").fetchone()
+            for table in ("invoices", "payments", "payment_attempts", "audit_events")
+        )
 
     def health(self) -> bool:
         with self._connect() as connection:
@@ -596,7 +657,7 @@ class SQLiteEvidenceStore:
                     (payment["payment_id"], invoice_id, payment["idempotency_key"], canonical_json(payment), payment["state"], utcnow().isoformat()),
                 )
                 connection.execute("UPDATE invoices SET state=?, updated_at=? WHERE id=?", (WorkflowState.AUTHORIZED.value, utcnow().isoformat(), invoice_id))
-                self._append_event(connection, invoice_id, "PAYMENT_AUTHORIZED", WorkflowState.AUTHORIZED.value, {"payment_id": payment["payment_id"], "permit_id": payment["permit"]["payment_id"], "evidence_hash": payment["permit"]["evidence_hash"]})
+                self._append_event(connection, invoice_id, "PAYMENT_AUTHORIZED", WorkflowState.AUTHORIZED.value, {"payment_id": payment["payment_id"], "permit_id": payment["permit"]["payment_id"], "evidence_hash": payment["permit"]["evidence_hash"], "authorized_by": payment.get("authorized_by")})
                 connection.commit()
                 return payment, True
             except Exception:

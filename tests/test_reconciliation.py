@@ -678,3 +678,39 @@ def test_a_replaced_attempt_that_settled_on_chain_is_reported_against_its_invoic
     findings = [f for f in report.findings if f.kind == SETTLED_BUT_RECORDED_FAILED]
     assert report.ok is False
     assert [f.invoice_id for f in findings] == [invoice_id]
+
+
+from mainnet_settings import MAINNET as _MAINNET
+
+MAINNET = {**_MAINNET}
+
+
+def test_a_mainnet_deployment_reconciles_against_a_mainnet_node(tmp_path):
+    workflow, store, invoice_id = _workflow(tmp_path)
+    payment = _settle(workflow, invoice_id)
+    store.update_payment(invoice_id, {"permit": {**payment["permit"], "chain_id": 5_042}}, payment["state"], "TEST_SETUP")
+    mainnet_payment = store.get_payment(invoice_id)
+
+    report = reconcile(store, _settings(tmp_path, **MAINNET), rpc=StubRpc(chain_id=5_042, logs=[_log(mainnet_payment)]))
+
+    assert report.ok is True, _kinds(report)
+
+
+def test_a_mainnet_deployment_refuses_a_testnet_node(tmp_path):
+    workflow, store, invoice_id = _workflow(tmp_path)
+    _settle(workflow, invoice_id)
+
+    report = reconcile(store, _settings(tmp_path, **MAINNET), rpc=StubRpc(chain_id=5_042_002))
+
+    assert _kinds(report) == {WRONG_CHAIN}
+
+
+def test_a_testnet_record_on_a_mainnet_deployment_is_a_chain_mismatch(tmp_path):
+    from arc_payables.reconcile import CHAIN_ID_MISMATCH
+
+    workflow, store, invoice_id = _workflow(tmp_path)
+    payment = _settle(workflow, invoice_id)
+
+    report = reconcile(store, _settings(tmp_path, **MAINNET), rpc=StubRpc(chain_id=5_042, logs=[_log(payment)]))
+
+    assert CHAIN_ID_MISMATCH in _kinds(report)

@@ -392,7 +392,7 @@ def create_app(
             "payment_provider_configured": provider_configured,
             "accounting_connector_configured": frappe_configured,
             "live_erp_writeback_enabled": bool(settings.accounting_provider == "frappe" and settings.frappe_accounting_ready),
-            "chain_id": 5042002 if settings.payment_provider in {"circle", "local"} else None,
+            "chain_id": settings.network.chain_id if settings.payment_provider in {"circle", "local"} else None,
         }
         if not ready_value:
             raise HTTPException(status_code=503, detail=response)
@@ -435,7 +435,9 @@ def create_app(
         simulated = settings.payment_provider == "mock" and settings.accounting_provider == "mock"
         body["deployment"] = {
             "hosted": settings.hosted_demo,
-            "mode": "demo" if simulated else "mixed" if "mock" in {settings.payment_provider, settings.accounting_provider} else "testnet",
+            "mode": "demo" if simulated else "mixed" if "mock" in {settings.payment_provider, settings.accounting_provider} else settings.network.name,
+            "network": settings.network.name,
+            "network_label": settings.network.label,
             "payment_provider": settings.payment_provider,
             "accounting_provider": settings.accounting_provider,
             "screening_provider": settings.screening_provider,
@@ -609,7 +611,8 @@ def create_app(
     @app.post("/invoices/{invoice_id}/payment", tags=["payments"], dependencies=[Depends(require_api_key)])
     def submit_payment(request: Request, invoice_id: str) -> dict[str, Any]:
         return workflow.submit_payment(invoice_id, authorization_identity=request.state.identity.record() if oidc else None,
-                                       authorization_session_hash=request.state.session_hash if oidc else None)
+                                       authorization_session_hash=request.state.session_hash if oidc else None,
+                                       authorized_by=None if oidc else {"kind": settings.auth_mode})
 
     @app.post("/invoices/{invoice_id}/payment/reconcile", tags=["payments"], dependencies=[Depends(require_api_key)])
     def reconcile_payment(invoice_id: str) -> dict[str, Any]:

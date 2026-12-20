@@ -774,6 +774,7 @@ export function deploymentLabel(deployment) {
   if (deployment.hosted && deployment.mode === 'demo') return 'Hosted demo · simulated payments & ledger';
   if (deployment.mode === 'demo') return 'Demo · simulated payments & ledger';
   if (deployment.payment_provider === 'mock' && deployment.accounting_provider === 'frappe') return 'Simulated payments · ERPNext connected';
+  if (deployment.network === 'mainnet' && deployment.payment_provider !== 'mock') return 'Arc mainnet · real USDC payments';
   if (deployment.mode === 'mixed') return 'Mixed providers · check Setup';
   if (deployment.mode === 'testnet') return 'Arc Testnet · real testnet payments';
   return 'Environment unknown';
@@ -789,15 +790,26 @@ export async function deploymentContext() {
   return deployment;
 }
 
+// The payment dialog's words. Mainnet is named in all three, because that payment cannot be undone.
+export function paymentDialogText(deployment) {
+  if (deployment.payment_provider === 'mock') {
+    return { title: 'Confirm simulated payment', warning: 'No on-chain funds move. This records a simulated settlement.', button: 'Confirm simulation' };
+  }
+  if (deployment.network === 'mainnet') {
+    return { title: 'Confirm mainnet payment', warning: 'This sends real USDC on Arc mainnet. It cannot be reversed.', button: 'Send mainnet payment' };
+  }
+  return { title: 'Confirm testnet payment', warning: 'This submits real USDC on Arc Testnet. It is not a mainnet payment.', button: 'Send testnet payment' };
+}
+
 // Native modal: amount and recipient are read-only, and opening it never submits anything.
 export function confirmPayment(invoice, supplier, deployment) {
   return new Promise((resolve) => {
-    const simulated = deployment.payment_provider === 'mock';
+    const text = paymentDialogText(deployment);
     const dialog = h('dialog', { class: 'payment-dialog', 'aria-labelledby': 'payment-confirm-title' });
     const finish = (accepted) => { dialog.close(); dialog.remove(); resolve(accepted); };
     dialog.append(
-      h('h2', { id: 'payment-confirm-title' }, simulated ? 'Confirm simulated payment' : 'Confirm testnet payment'),
-      h('p', { class: 'muted' }, simulated ? 'No on-chain funds move. This records a simulated settlement.' : 'This submits real USDC on Arc Testnet. It is not a mainnet payment.'),
+      h('h2', { id: 'payment-confirm-title' }, text.title),
+      h('p', { class: 'muted' }, text.warning),
       h('dl', { class: 'facts' },
         h('dt', {}, 'Invoice'), h('dd', {}, invoice.invoice_number),
         h('dt', {}, 'Exact amount'), h('dd', {}, money(invoice.amount)),
@@ -807,7 +819,7 @@ export function confirmPayment(invoice, supplier, deployment) {
       h('p', { class: 'guide-note' }, 'The server rechecks the evidence and guard limits before authorizing. Approval cannot change this destination.'),
       h('div', { class: 'action-row' },
         h('button', { type: 'button', autofocus: true, 'data-action': 'cancel-payment', onclick: () => finish(false) }, 'Cancel'),
-        h('button', { type: 'button', class: 'btn-primary', 'data-action': 'confirm-payment', onclick: () => finish(true) }, simulated ? 'Confirm simulation' : 'Send testnet payment'),
+        h('button', { type: 'button', class: 'btn-primary', 'data-action': 'confirm-payment', onclick: () => finish(true) }, text.button),
       ),
     );
     dialog.addEventListener('cancel', (event) => { event.preventDefault(); finish(false); });

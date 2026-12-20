@@ -18,8 +18,6 @@ from eth_abi import decode
 
 from .crypto_utils import encrypt_circle_entity_secret
 from .domain import (
-    ARC_TESTNET_CHAIN_ID,
-    ARC_TESTNET_USDC,
     PaymentPermit,
     PaymentStatus,
     PaymentSubmission,
@@ -148,7 +146,7 @@ def verify_notification_signature(body: bytes, signature: str, public_key: str) 
 
 
 class CircleDeveloperControlledWalletProvider(PaymentProvider):
-    """Circle W3S adapter constrained to a configured Arc Testnet smart wallet and guard."""
+    """Circle W3S adapter constrained to one configured Arc smart wallet and guard on the configured network."""
 
     def __init__(
         self,
@@ -166,6 +164,7 @@ class CircleDeveloperControlledWalletProvider(PaymentProvider):
         # Overridable so the documented integration can be exercised against the local
         # credential-free test executor as well as Circle's real API.
         self.api_base = (getattr(settings, "circle_api_base_url", None) or CIRCLE_API_BASE).rstrip("/")
+        self.network = settings.network
         self.guard_address = self._checksum(settings.circle_guard_address or "")
         self.wallet_address = self._checksum(settings.circle_wallet_address or "")
         self._wallet_verified = False
@@ -177,16 +176,16 @@ class CircleDeveloperControlledWalletProvider(PaymentProvider):
         These are exactly the three things ``submit_authorized`` checks before it signs, exposed so a
         setup screen reports them instead of an operator discovering them at the moment of payment.
         """
-        self._assert_testnet()
+        self._assert_network()
         self._verify_wallet()
         self._verify_guard()
 
     def get_balance(self) -> TreasurySnapshot:
-        self._assert_testnet()
+        self._assert_network()
         self._verify_wallet()
-        data = self._eth_call(ARC_TESTNET_USDC, encode_balance_of(self.wallet_address))
+        data = self._eth_call(self.network.usdc, encode_balance_of(self.wallet_address))
         balance = decode_uint256(data)
-        return TreasurySnapshot(balance, utcnow(), "treasury:arc-testnet:usdc-balance", "arc_testnet_usdc_balanceOf")
+        return TreasurySnapshot(balance, utcnow(), f"treasury:arc-{self.network.name}:usdc-balance", f"arc_{self.network.name}_usdc_balanceOf")
 
     def screen_address(self, address: str | None) -> ScreeningStatus:
         # Circle's wallet transfer compliance result is transaction-scoped. No independent
@@ -194,7 +193,7 @@ class CircleDeveloperControlledWalletProvider(PaymentProvider):
         return ScreeningStatus.UNAVAILABLE if address else ScreeningStatus.UNAVAILABLE
 
     def inspect_payment(self, payment: dict) -> PaymentSubmission:
-        self._assert_testnet()
+        self._assert_network()
         self._verify_wallet()
         self._verify_guard()
         tx_id = payment.get("provider_transaction_id")
@@ -218,7 +217,7 @@ class CircleDeveloperControlledWalletProvider(PaymentProvider):
         payment: dict,
         on_transaction: Callable[[str, str], None] | None = None,
     ) -> PaymentSubmission:
-        self._assert_testnet()
+        self._assert_network()
         self._verify_wallet()
         self._verify_guard()
         permit = PaymentPermit(**payment["permit"])
@@ -243,7 +242,7 @@ class CircleDeveloperControlledWalletProvider(PaymentProvider):
         if allowance != permit.amount_units:
             if allowance > 0:
                 reset = self._create_contract_execution(
-                    contract=ARC_TESTNET_USDC,
+                    contract=self.network.usdc,
                     call_data=encode_approve(self.guard_address, 0),
                     idempotency_key=payment["approve_reset_idempotency_key"],
                     payment_id=permit.payment_id,
@@ -255,7 +254,7 @@ class CircleDeveloperControlledWalletProvider(PaymentProvider):
                 if result.status != PaymentStatus.CONFIRMED:
                     return replace(result, fee_units=sum(fees.values()), fee_breakdown=dict(fees))
             approval = self._create_contract_execution(
-                contract=ARC_TESTNET_USDC,
+                contract=self.network.usdc,
                 call_data=encode_approve(self.guard_address, permit.amount_units),
                 idempotency_key=payment["approve_idempotency_key"],
                 payment_id=permit.payment_id,
@@ -363,12 +362,12 @@ class CircleDeveloperControlledWalletProvider(PaymentProvider):
             raise CircleAdapterError("Payment permit signature is invalid")
         expected = (
             permit.payer.lower() == self.wallet_address.lower()
-            and permit.token.lower() == ARC_TESTNET_USDC.lower()
-            and permit.chain_id == ARC_TESTNET_CHAIN_ID
+            and permit.token.lower() == self.network.usdc.lower()
+            and permit.chain_id == self.network.chain_id
             and permit.guard_address.lower() == self.guard_address.lower()
         )
         if not expected:
-            raise CircleAdapterError("Payment permit does not match the configured Arc testnet domain")
+            raise CircleAdapterError(f"Payment permit does not match the configured {self.network.label} domain")
         if not uuid.UUID(payment["payment_idempotency_key"]).version == 4:
             raise CircleAdapterError("Circle payment idempotency key must be a UUID v4")
 
@@ -384,8 +383,8 @@ class CircleDeveloperControlledWalletProvider(PaymentProvider):
         address = wallet.get("address") or wallet.get("walletAddress")
         blockchain = str(wallet.get("blockchain") or wallet.get("chain") or "").upper()
         account_type = str(wallet.get("accountType") or wallet.get("account_type") or "").upper()
-        if not address or address.lower() != self.wallet_address.lower() or blockchain != "ARC-TESTNET":
-            raise CircleAdapterError("Configured Circle wallet is not the expected Arc Testnet wallet")
+        if not address or address.lower() != self.wallet_address.lower() or blockchain != self.network.circle_blockchain:
+            raise CircleAdapterError(f"Configured Circle wallet is not the expected {self.network.label} wallet")
         if account_type != "SCA":
             raise CircleAdapterError("The configured Arc wallet must be explicitly identified as a Circle SCA for the guarded execution path")
         self._wallet_verified = True
@@ -397,12 +396,12 @@ class CircleDeveloperControlledWalletProvider(PaymentProvider):
         token_data = self._eth_call(self.guard_address, "0x" + self._selector("paymentToken()"))
         onchain_signer = "0x" + signer_data[-40:]
         onchain_token = "0x" + token_data[-40:]
-        if onchain_signer.lower() != self.signer.address.lower() or onchain_token.lower() != ARC_TESTNET_USDC.lower():
-            raise CircleAdapterError("Guard contract signer or token does not match configured testnet policy")
+        if onchain_signer.lower() != self.signer.address.lower() or onchain_token.lower() != self.network.usdc.lower():
+            raise CircleAdapterError(f"Guard contract signer or token does not match the configured {self.network.label} policy")
         self._guard_verified = True
 
     def _allowance(self) -> int:
-        return decode_uint256(self._eth_call(ARC_TESTNET_USDC, encode_allowance(self.wallet_address, self.guard_address)))
+        return decode_uint256(self._eth_call(self.network.usdc, encode_allowance(self.wallet_address, self.guard_address)))
 
     def _guard_used(self, payment_id: str) -> bool:
         return decode_bool(self._eth_call(self.guard_address, encode_used(payment_id)))
@@ -413,10 +412,10 @@ class CircleDeveloperControlledWalletProvider(PaymentProvider):
             raise CircleAdapterError("Arc RPC returned an invalid eth_call result", uncertain=True)
         return result
 
-    def _assert_testnet(self) -> None:
+    def _assert_network(self) -> None:
         chain_id = int(self._rpc("eth_chainId", []), 16)
-        if chain_id != ARC_TESTNET_CHAIN_ID:
-            raise CircleAdapterError("Configured RPC endpoint is not Arc Testnet; refusing to sign or submit")
+        if chain_id != self.network.chain_id:
+            raise CircleAdapterError(f"Configured RPC endpoint is not {self.network.label}; refusing to sign or submit")
 
     def _rpc(self, method: str, params: list) -> Any:
         try:

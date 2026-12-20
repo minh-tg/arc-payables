@@ -166,7 +166,7 @@ def _settlement_group(settings: Any) -> Group:
     if settings.payment_provider == "local":
         return Group(
             "Settlement (local key)",
-            "The payer key is held on this machine. Arc Testnet only, and the same guard caps apply.",
+            f"The payer key is held on this machine, on {settings.network.label}. The same guard caps apply.",
             (
                 Requirement("PAYMENT_PROVIDER", "payment_provider", "The payer would be the mock provider."),
                 Requirement("LOCAL_PAYMENT_PRIVATE_KEY", "local_payment_private_key", "Nothing can be signed, so nothing can be sent.", kind="secret"),
@@ -339,7 +339,7 @@ def live_checks(workflow: Any, settings: Any, *, rpc: Any | None = None) -> dict
     provider = workflow.payment_provider
     prober = getattr(provider, "verify_configuration", None)
     if prober is None:
-        prober = getattr(provider, "assert_arc_testnet", None)
+        prober = getattr(provider, "assert_arc_network", None) or getattr(provider, "assert_arc_testnet", None)
     if prober is None:
         checks.append(
             {
@@ -358,7 +358,7 @@ def live_checks(workflow: Any, settings: Any, *, rpc: Any | None = None) -> dict
                     "detail": (
                         "the wallet and the guard answered, and the permit signer matches the guard's policy signer"
                         if settings.payment_provider == "circle"
-                        else "the configured RPC is Arc Testnet"
+                        else f"the configured RPC is {settings.network.label}"
                     ),
                 }
             )

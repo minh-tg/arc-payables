@@ -16,10 +16,14 @@ interface VmDeployAuditAnchor {
 contract DeployAuditAnchor {
     VmDeployAuditAnchor private constant vm =
         VmDeployAuditAnchor(address(uint160(uint256(keccak256("hevm cheat code")))));
+    uint256 private constant ARC_MAINNET_CHAIN_ID = 5_042;
     uint256 private constant ARC_TESTNET_CHAIN_ID = 5_042_002;
 
     function run() external returns (AuditAnchor anchor) {
-        require(block.chainid == ARC_TESTNET_CHAIN_ID, "Arc Testnet only");
+        require(
+            block.chainid == ARC_MAINNET_CHAIN_ID || block.chainid == ARC_TESTNET_CHAIN_ID,
+            "Arc mainnet or testnet only"
+        );
         address owner = vm.envAddress("AUDIT_ANCHOR_OWNER");
         require(owner != address(0), "AUDIT_ANCHOR_OWNER must be an address");
         uint256 deployerKey = vm.envUint("DEPLOYER_PRIVATE_KEY");

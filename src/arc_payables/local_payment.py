@@ -1,4 +1,4 @@
-"""Arc Testnet executor that holds the payer key locally instead of at Circle.
+"""Arc executor that holds the payer key locally instead of at Circle.
 
 This is the same payment path as the Circle adapter — an exact-allowance ``approve`` followed
 by ``PaymentGuard.pay`` with a policy-signed permit — but the payer is an EOA whose key lives
@@ -8,7 +8,7 @@ in production, where the key should not sit next to the backend.
 
 What it deliberately keeps identical to the Circle path:
 
-* Arc Testnet only, asserted from the node's ``eth_chainId`` before anything is sent.
+* The configured Arc network only, asserted from the node's ``eth_chainId`` before anything is sent.
 * The guard's on-chain budget caps, which the backend cannot exceed.
 * An exact allowance, so the guard can pull exactly the authorized amount and no more.
 * The transaction hash is persisted before waiting for a receipt, so a crash mid-submission
@@ -33,8 +33,6 @@ from eth_account import Account
 from eth_utils import keccak, to_checksum_address
 
 from .domain import (
-    ARC_TESTNET_CHAIN_ID,
-    ARC_TESTNET_USDC,
     USDC_SCALE,
     PaymentPermit,
     PaymentStatus,
@@ -73,7 +71,7 @@ class LocalPaymentError(RuntimeError):
 
 
 class LocalKeyPaymentProvider:
-    """`PaymentProvider` backed by a locally held payer key on Arc Testnet."""
+    """`PaymentProvider` backed by a locally held payer key on the configured Arc network."""
 
     def __init__(self, settings, signer=None):
         self.settings = settings
@@ -87,7 +85,8 @@ class LocalKeyPaymentProvider:
             raise LocalPaymentError("LOCAL_PAYMENT_ADDRESS does not match LOCAL_PAYMENT_PRIVATE_KEY")
         self.rpc_url = str(settings.local_payment_rpc_url).rstrip("/")
         self.guard_address = to_checksum_address(str(settings.local_payment_guard_address))
-        self.token_address = to_checksum_address(ARC_TESTNET_USDC)
+        self.network = settings.network
+        self.token_address = to_checksum_address(self.network.usdc)
         self.timeout = float(getattr(settings, "local_payment_timeout_seconds", 20.0))
         self.receipt_timeout = float(getattr(settings, "local_payment_receipt_timeout_seconds", 90.0))
         self.lookback = int(getattr(settings, "local_payment_log_lookback_blocks", 20_000))
@@ -129,28 +128,31 @@ class LocalKeyPaymentProvider:
             raise LocalPaymentError("eth_call returned no data")
         return result
 
-    def assert_arc_testnet(self) -> None:
-        """Fail closed unless the node really is Arc Testnet.
+    def assert_arc_network(self) -> None:
+        """Fail closed unless the node really is the configured Arc network.
 
-        Checked from the node rather than from configuration, so a mistyped RPC URL cannot
-        silently send a testnet-shaped payment to another chain.
+        Checked from the node rather than from configuration, so a mistyped RPC URL cannot send a
+        payment signed for one network to another chain, testnet and mainnet included.
         """
         if self._chain_verified:
             return
         chain_id = int(self._rpc("eth_chainId", []), 16)
-        if chain_id != ARC_TESTNET_CHAIN_ID:
-            raise LocalPaymentError(f"refusing to transact: node chain id {chain_id} is not Arc Testnet")
+        if chain_id != self.network.chain_id:
+            raise LocalPaymentError(f"refusing to transact: node chain id {chain_id} is not {self.network.label} ({self.network.chain_id})")
         code = self._rpc("eth_getCode", [self.guard_address, "latest"])
         if not code or code == "0x":
             raise LocalPaymentError("no contract code at LOCAL_PAYMENT_GUARD_ADDRESS")
         self._chain_verified = True
 
+    # The setup screen and older callers asked for this name; it checks the configured network.
+    assert_arc_testnet = assert_arc_network
+
     # -- provider interface --------------------------------------------------------------
 
     def get_balance(self) -> TreasurySnapshot:
-        self.assert_arc_testnet()
+        self.assert_arc_network()
         units = decode_uint256(self._eth_call(self.token_address, encode_balance_of(self.payer_address)))
-        return TreasurySnapshot(units, utcnow(), "treasury:arc-testnet:usdc-balance", "arc_testnet_usdc_balanceOf")
+        return TreasurySnapshot(units, utcnow(), f"treasury:arc-{self.network.name}:usdc-balance", f"arc_{self.network.name}_usdc_balanceOf")
 
     def native_gas_balance(self) -> int:
         return int(self._rpc("eth_getBalance", [self.payer_address, "latest"]), 16)
@@ -176,7 +178,7 @@ class LocalKeyPaymentProvider:
 
     def inspect_payment(self, payment: dict) -> PaymentSubmission:
         """Resolve a payment that may or may not have landed, without sending anything."""
-        self.assert_arc_testnet()
+        self.assert_arc_network()
         permit = PaymentPermit(**payment["permit"])
         tx_hash = payment.get("provider_transaction_id")
         stage = payment.get("provider_stage")
@@ -197,7 +199,7 @@ class LocalKeyPaymentProvider:
         return PaymentSubmission(PaymentStatus.NOT_FOUND)
 
     def submit_authorized(self, payment: dict, on_transaction: Callable[[str, str], None] | None = None) -> PaymentSubmission:
-        self.assert_arc_testnet()
+        self.assert_arc_network()
         permit = PaymentPermit(**payment["permit"])
         self._validate_payment(payment, permit)
 
@@ -327,7 +329,7 @@ class LocalKeyPaymentProvider:
             "to": self.guard_address,
             "data": data,
             "value": 0,
-            "chainId": ARC_TESTNET_CHAIN_ID,
+            "chainId": self.network.chain_id,
             "nonce": nonce,
             "gas": 150_000,
             **self._fee_fields(),
@@ -346,11 +348,11 @@ class LocalKeyPaymentProvider:
         if permit.payer.lower() != self.payer_address.lower():
             raise LocalPaymentError("permit payer is not this executor's address")
         if permit.token.lower() != self.token_address.lower():
-            raise LocalPaymentError("permit token is not Arc Testnet USDC")
+            raise LocalPaymentError(f"permit token is not {self.network.label} USDC")
         if permit.guard_address.lower() != self.guard_address.lower():
             raise LocalPaymentError("permit guard address is not the configured guard")
-        if permit.chain_id != ARC_TESTNET_CHAIN_ID:
-            raise LocalPaymentError("permit chain id is not Arc Testnet")
+        if permit.chain_id != self.network.chain_id:
+            raise LocalPaymentError(f"permit chain id is not {self.network.label}")
         if not payment.get("signature"):
             raise LocalPaymentError("payment is missing the policy signature")
 
@@ -404,7 +406,7 @@ class LocalKeyPaymentProvider:
             "to": to,
             "data": data,
             "value": 0,
-            "chainId": ARC_TESTNET_CHAIN_ID,
+            "chainId": self.network.chain_id,
             "nonce": self._nonce(),
             "gas": gas,
             **self._fee_fields(),

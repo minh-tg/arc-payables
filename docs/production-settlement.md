@@ -8,8 +8,9 @@ This document has two jobs, and they are deliberately kept apart:
    production settlement deployment needs evidence this repository cannot produce — an independent
    review, a staged live validation, and a provider exercise. Those are listed as gates below.
 
-Nothing here enables mainnet, weakens a cap, or removes a chain check. The guard still refuses any
-chain that is not Arc Testnet, and this PR does not touch the contract.
+Nothing here weakens a cap or removes a chain check. The guard refuses any chain that is not Arc
+mainnet or Arc Testnet. Mainnet is opt-in, behind an explicit acknowledgement that the guard is
+unaudited ([docs/mainnet.md](mainnet.md)), and the release gates below still apply to it.
 
 ## The principle: absence is not a finding
 

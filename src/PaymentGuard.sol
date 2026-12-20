@@ -37,6 +37,7 @@ contract PaymentGuard {
     bytes32 private constant PERMIT_TYPEHASH = keccak256(
         "Permit(address payer,address token,address recipient,uint256 amount,bytes32 evidenceHash,bytes32 paymentId,uint64 expiry)"
     );
+    uint256 private constant ARC_MAINNET_CHAIN_ID = 5_042;
     uint256 private constant ARC_TESTNET_CHAIN_ID = 5_042_002;
     uint256 private constant SECP256K1N_HALF = 0x7fffffffffffffffffffffffffffffff5d576e7357a4501ddfe92f46681b20a0;
     /// @dev An epoch shorter than this would reset a budget faster than it can be reviewed.
@@ -106,7 +107,9 @@ contract PaymentGuard {
         uint96 recipientEpochCap_,
         uint64 epochLength_
     ) {
-        if (block.chainid != ARC_TESTNET_CHAIN_ID) revert UnsupportedChain();
+        // Arc only. A permit is still bound to one chain: the EIP-712 domain includes chainid and
+        // this contract's address, so a testnet permit can never settle on a mainnet guard.
+        if (block.chainid != ARC_MAINNET_CHAIN_ID && block.chainid != ARC_TESTNET_CHAIN_ID) revert UnsupportedChain();
         if (token == address(0) || signer == address(0) || pauser_ == address(0)) revert InvalidConfiguration();
         // An epoch-based cap without an epoch would silently mean "unlimited", which is the
         // exact failure this contract exists to prevent, so refuse the configuration.
