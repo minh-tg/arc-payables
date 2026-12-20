@@ -158,9 +158,11 @@ class APWorkflow:
         does not move the invoice: the decision, the state machine and the payment path are
         untouched by anything here.
         """
-        if self.store.get_payment(invoice.id) is not None:
-            # A settled invoice cannot be corrected into a payment, so a case on it would read as
-            # outstanding work that does not exist. The payment record is not modified here.
+        payment = self.store.get_payment(invoice.id)
+        if payment is not None and payment.get("state") != WorkflowState.FAILED.value:
+            # A settled or in-flight invoice cannot be corrected into a payment, so a case on it would
+            # read as outstanding work that does not exist. A failed payment is different: the invoice
+            # is still owed and can be paid again, so its held checks need an owner like any other.
             return
         failing = [check for check in decision.get("policy_checks", []) if not check.get("passed")]
         held = decision.get("action") in {DecisionAction.ESCALATE.value, DecisionAction.HOLD.value} and bool(failing)

@@ -389,3 +389,14 @@ def test_next_actions_after_a_failure_follow_the_new_decision(runtime):
     runtime["workflow"].settings.max_invoice_usdc = Decimal("1000")
     eligible = runtime["workflow"].evaluate(invoice_id)
     assert [a["action"] for a in eligible["next_actions"]] == ["authorize_payment"]
+
+
+def test_a_failed_invoice_that_escalates_gets_an_exception_case(runtime):
+    invoice_id = _fail_first_attempt(runtime)
+    runtime["workflow"].settings.max_invoice_usdc = Decimal("1")
+
+    runtime["workflow"].evaluate(invoice_id)
+
+    case = runtime["workflow"].get_case(invoice_id)
+    assert case is not None and case["status"] == "open"
+    assert [item["check_code"] for item in case["items"]] == ["amount_limit"]
