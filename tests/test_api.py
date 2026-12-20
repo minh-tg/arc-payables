@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import importlib.metadata
 import uuid
 from datetime import date
 
@@ -26,6 +27,8 @@ def test_health_readiness_and_documented_openapi(runtime):
     assert ready.status_code == 200
     assert ready.json()["status"] == "ready"
     spec = runtime["client"].get("/openapi.json").json()
+    # The published version is the installed package's, so a release cannot ship a stale one.
+    assert spec["info"]["version"] == importlib.metadata.version("arc-payables")
     assert "/invoices/{invoice_id}/payment/erp-writeback" in spec["paths"]
     assert "/invoices/{invoice_id}/approval" in spec["paths"]
 

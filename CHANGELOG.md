@@ -72,6 +72,7 @@ Read these before you deploy this version over an existing one.
 
 ### Fixed
 
+- `/openapi.json` reports the installed version instead of always saying 0.1.0.
 - A payment that a crash left mid-submission is resumed by the worker instead of stalling the queue.
 - A permit that expired before it was sent no longer blocks every later payment.
 - An approval is no longer voided when only the treasury balance changed, for example after another

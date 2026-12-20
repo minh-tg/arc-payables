@@ -19,6 +19,7 @@ from fastapi.responses import JSONResponse, PlainTextResponse, RedirectResponse,
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from . import __version__
 from .auth import MUTATIONS, OIDCAuth, fail as auth_fail, mount_auth
 from .attention import build_attention
 from .audit_log import list_payments, payment_report, verify_payment
@@ -217,7 +218,7 @@ def create_app(
 
     app = FastAPI(
         title=settings.app_name,
-        version="0.1.0",
+        version=__version__,
         description=(
             "Evidence-gated AP workflow. Invoice text and payee fields are untrusted; "
             "only a trusted Supplier record can supply the payment destination."
