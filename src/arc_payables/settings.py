@@ -228,6 +228,10 @@ class Settings(BaseSettings):
                 )
             if self.payment_provider == "mock":
                 raise ValueError("ARC_NETWORK=mainnet needs PAYMENT_PROVIDER=circle or local; mock payments are testnet only.")
+            if self.auth_mode != "oidc":
+                # Shared tokens let anyone holding them pay real USDC, and no approval would name a
+                # person. Individual sign-in with MFA is required; a hardware signing key is not.
+                raise ValueError("ARC_NETWORK=mainnet requires AUTH_MODE=oidc, so every approval and payment names a person.")
         return self
 
     @property

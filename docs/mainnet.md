@@ -17,8 +17,9 @@ where payments move real USDC. Read this whole page before you set `ARC_NETWORK=
   payer and a [PKCS#11 token](signing.md) for the policy key.
 
 The service refuses to start on mainnet unless `ARC_MAINNET_ACKNOWLEDGE_UNAUDITED_GUARD=true`, and
-it logs a warning on every start. It also refuses mainnet with `PAYMENT_PROVIDER=mock` and in the
-hosted demo profile.
+it logs a warning on every start. It also refuses mainnet with `PAYMENT_PROVIDER=mock`, in the
+hosted demo profile, and without individual sign-in (`AUTH_MODE=oidc`). Shared API tokens are
+refused because anyone holding them could pay real USDC and no approval would name a person.
 
 ## Set it up
 
@@ -41,9 +42,13 @@ hosted demo profile.
    ```sh
    ARC_NETWORK=mainnet
    ARC_MAINNET_ACKNOWLEDGE_UNAUDITED_GUARD=true
+   AUTH_MODE=oidc                     # plus the OIDC_* settings in docs/identity.md
    PAYMENT_PROVIDER=circle            # or local
    CIRCLE_GUARD_ADDRESS=<the guard from step 1>
    ```
+
+   [docs/identity.md](identity.md) covers the identity provider, MFA and the roles that separate
+   approvers from payers.
 
    For Circle, the wallet must be an SCA on Circle's `ARC` blockchain; a wallet on `ARC-TESTNET` is
    refused. Leave `CIRCLE_RPC_URL` and `LOCAL_PAYMENT_RPC_URL` empty to use

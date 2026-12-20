@@ -680,7 +680,9 @@ def test_a_replaced_attempt_that_settled_on_chain_is_reported_against_its_invoic
     assert [f.invoice_id for f in findings] == [invoice_id]
 
 
-MAINNET = {"arc_network": "mainnet", "arc_mainnet_acknowledge_unaudited_guard": True}
+from mainnet_settings import MAINNET as _MAINNET
+
+MAINNET = {**_MAINNET}
 
 
 def test_a_mainnet_deployment_reconciles_against_a_mainnet_node(tmp_path):

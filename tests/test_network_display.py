@@ -33,16 +33,28 @@ def test_explorer_links_and_labels_follow_the_permit_chain():
 
 
 def _mainnet_client(tmp_path):
+    """A mainnet deployment behind its required individual identity, signed in as a reader."""
+    from urllib.parse import urlencode
+
+    from mainnet_settings import MAINNET
+    from oidc_fixture import FakeOIDC
+
+    provider = FakeOIDC()
     settings = Settings(_env_file=None, database_path=tmp_path / "db.sqlite3", payment_provider="local",
-                        arc_network="mainnet", arc_mainnet_acknowledge_unaudited_guard=True,
-                        auth_mode="testnet_tokens", api_key="k")
-    return TestClient(create_app(settings=settings))
+                        **{**MAINNET, "oidc_issuer": provider.issuer, "oidc_client_id": provider.client_id,
+                           "oidc_redirect_uri": "https://console.example/auth/callback",
+                           "oidc_subject_roles": {"reader": ("reader",)}})
+    client = TestClient(create_app(settings=settings, oidc_client=provider.client()), base_url="https://console.example")
+    start = client.get("/auth/login", follow_redirects=False)
+    code, state = provider.code_for(start.headers["location"], "reader")
+    assert client.get("/auth/callback?" + urlencode({"code": code, "state": state}), follow_redirects=False).status_code == 303
+    return client
 
 
 def test_setup_and_ready_report_mainnet(tmp_path):
     client = _mainnet_client(tmp_path)
 
-    deployment = client.get("/setup", headers={"X-API-Key": "k"}).json()["deployment"]
+    deployment = client.get("/setup").json()["deployment"]
     ready = client.get("/ready").json()
 
     assert deployment["network"] == "mainnet"

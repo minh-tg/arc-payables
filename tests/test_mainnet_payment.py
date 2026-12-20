@@ -29,7 +29,9 @@ from arc_payables.store import SQLiteEvidenceStore
 pytestmark = pytest.mark.skipif(not shutil.which("anvil"), reason="anvil (Foundry) is required")
 
 SUPPLIER = "0x1111111111111111111111111111111111111111"
-MAINNET = {"arc_network": "mainnet", "arc_mainnet_acknowledge_unaudited_guard": True}
+from mainnet_settings import MAINNET as _MAINNET
+
+MAINNET = {**_MAINNET}
 
 
 def _chain(chain_id: int):

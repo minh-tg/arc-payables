@@ -318,7 +318,9 @@ def test_paymaster_check_stops_after_the_attempt_limit():
     assert len(calls) == 4
 
 
-MAINNET = {"arc_network": "mainnet", "arc_mainnet_acknowledge_unaudited_guard": True, "payment_provider": "circle"}
+from mainnet_settings import MAINNET as _MAINNET
+
+MAINNET = {**_MAINNET, "payment_provider": "circle"}
 
 
 def test_verify_arc_checks_a_mainnet_deployment_against_mainnet():
