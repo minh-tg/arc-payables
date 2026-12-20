@@ -116,6 +116,10 @@ class ReviewerRevoked(ValueError):
     """Reviewer revocation won the race against an approval/authorization write."""
 
 
+class NetworkMismatch(RuntimeError):
+    """The database holds another Arc network's records than the one configured."""
+
+
 class PaymentAttemptChanged(ValueError):
     """The invoice's live payment is no longer the attempt a write was about."""
 
@@ -184,6 +188,56 @@ class SQLiteEvidenceStore:
                     connection.execute(
                         "INSERT INTO schema_migrations(version, applied_at) VALUES (?, ?)",
                         (version, utcnow().isoformat()),
+                    )
+                connection.commit()
+            except Exception:
+                connection.rollback()
+                raise
+
+    def bound_network(self) -> str | None:
+        """The Arc network this database was bound to, or None before the first start."""
+        with self._connect() as connection:
+            row = connection.execute("SELECT value FROM deployment_settings WHERE key='arc_network'").fetchone()
+        return row["value"] if row else None
+
+    def bind_network(self, name: str, chain_id: int, label: str) -> None:
+        """Record the network on first start; refuse a start on any other network afterwards.
+
+        A database from before the binding existed records nothing, so its own permits decide: any
+        payment signed for another chain means it served another network.
+        """
+        from .domain import network_label
+
+        with self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            try:
+                row = connection.execute("SELECT value FROM deployment_settings WHERE key='arc_network'").fetchone()
+                if row is None:
+                    chains = {
+                        int(value)
+                        for table in ("payments", "payment_attempts")
+                        for (value,) in connection.execute(
+                            f"SELECT DISTINCT json_extract(record_json,'$.permit.chain_id') FROM {table} "
+                            "WHERE json_extract(record_json,'$.permit.chain_id') IS NOT NULL"
+                        )
+                    }
+                    other = sorted(chains - {chain_id})
+                    if other:
+                        raise NetworkMismatch(
+                            f"This database holds payments signed for {network_label(other[0])}, not {label}. "
+                            "Use a separate DATABASE_PATH for each Arc network."
+                        )
+                    connection.execute(
+                        "INSERT INTO deployment_settings(key,value,recorded_at) VALUES('arc_network',?,?)",
+                        (name, utcnow().isoformat()),
+                    )
+                elif row["value"] != name:
+                    from .domain import ARC_NETWORKS
+
+                    bound = ARC_NETWORKS[row["value"]].label if row["value"] in ARC_NETWORKS else row["value"]
+                    raise NetworkMismatch(
+                        f"This database belongs to {bound}, but ARC_NETWORK={name}. "
+                        "Use a separate DATABASE_PATH for each Arc network."
                     )
                 connection.commit()
             except Exception:

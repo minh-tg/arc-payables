@@ -61,6 +61,7 @@ def build_workflow(
         )
     store = store or SQLiteEvidenceStore(settings.database_path)
     store.initialize()
+    store.bind_network(settings.network.name, settings.network.chain_id, settings.network.label)
 
     if accounting is None:
         accounting = (

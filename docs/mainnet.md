@@ -68,6 +68,7 @@ refused because anyone holding them could pay real USDC and no approval would na
 
 | Layer | How it refuses the wrong network |
 | --- | --- |
+| Database | The first start records the network, and a database is refused on the other one. Give each network its own `DATABASE_PATH`. |
 | Permit | The EIP-712 domain includes the chain ID and the guard address, so a testnet permit cannot settle on a mainnet guard. |
 | Executor | Both executors read `eth_chainId` from the node before they read or send anything, and refuse a node of the other network. |
 | Circle wallet | The wallet's blockchain must be `ARC` on mainnet and `ARC-TESTNET` on testnet. |
