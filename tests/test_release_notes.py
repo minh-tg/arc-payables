@@ -73,6 +73,14 @@ def test_a_tag_that_differs_from_the_package_version_is_refused(project):
         notes.release_notes("0.3.0", project)
 
 
+def test_a_pre_release_version_is_refused(project):
+    (project / "pyproject.toml").write_text(
+        '[project]\nname = "x"\nversion = "0.3.0rc1"\n'
+    )
+    with pytest.raises(notes.ReleaseError, match="not X.Y.Z"):
+        notes.release_notes("v0.3.0rc1", project)
+
+
 def test_an_undated_section_is_refused(project):
     (project / "pyproject.toml").write_text(
         '[project]\nname = "x"\nversion = "0.2.0"\n'

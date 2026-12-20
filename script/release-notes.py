@@ -1,7 +1,8 @@
 """Print the CHANGELOG section for a release tag, after checking the tag matches the package.
 
 The release workflow runs this on a pushed tag such as ``v0.2.0``. It exits non-zero, and nothing
-is published, when the tag is not ``v`` plus the version in pyproject.toml, when CHANGELOG.md has no
+is published, when the version is not plain X.Y.Z (pre-releases are not published), when the tag is
+not ``v`` plus the version in pyproject.toml, when CHANGELOG.md has no
 dated section for that version, or when the section is empty. Otherwise it prints the section body,
 which becomes the GitHub release notes. With GITHUB_REPOSITORY set (Actions sets it), relative links
 are rewritten to the files at that tag, because a release page resolves no relative link.
@@ -18,7 +19,9 @@ import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-HEADING = re.compile(r"^## \[(?P<version>[^\]]+)\](?: - (?P<date>\d{4}-\d{2}-\d{2}))?\s*$")
+HEADING = re.compile(
+    r"^## \[(?P<version>[^\]]+)\](?: - (?P<date>\d{4}-\d{2}-\d{2}))?\s*$"
+)
 
 
 class ReleaseError(Exception):
@@ -38,7 +41,9 @@ def section(changelog: str, version: str) -> str:
             break
         if heading and heading.group("version") == version:
             if not heading.group("date"):
-                raise ReleaseError(f"CHANGELOG.md has [{version}] without a release date")
+                raise ReleaseError(
+                    f"CHANGELOG.md has [{version}] without a release date"
+                )
             body = []
             continue
         if body is not None:
@@ -65,6 +70,10 @@ def absolute_links(text: str, repository: str, tag: str) -> str:
 
 def release_notes(tag: str, root: Path = ROOT, repository: str | None = None) -> str:
     version = package_version(root / "pyproject.toml")
+    if not re.fullmatch(r"\d+\.\d+\.\d+", version):
+        raise ReleaseError(
+            f"version {version} is not X.Y.Z; pre-releases are not published"
+        )
     if tag != f"v{version}":
         raise ReleaseError(f"tag {tag} does not match the package version {version}")
     notes = section((root / "CHANGELOG.md").read_text(encoding="utf-8"), version)
