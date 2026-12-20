@@ -353,7 +353,7 @@ CONCEPTS: dict[str, dict[str, Any]] = {
     ),
     "testnet": _row(
         "A practice copy of a blockchain. The tokens on it are for testing and are worth nothing.",
-        "Live-provider runs here are restricted to Arc Testnet. Mock mode makes no on-chain transfers.",
+        "Live-provider runs use Arc Testnet by default. Mainnet needs ARC_NETWORK=mainnet and an explicit acknowledgement that the guard contract is unaudited. Mock mode makes no on-chain transfers.",
     ),
     "treasury": _row(
         "The pool of USDC this business pays from. It is one balance, not a budget per invoice.",

@@ -334,7 +334,7 @@ class Settings(BaseSettings):
     risk_history_min_paid_count: int = 5
     risk_amount_outlier_multiple: Decimal = Decimal("3")
 
-    # Circle Developer-Controlled Wallets (Arc Testnet only).
+    # Circle Developer-Controlled Wallets, on the configured Arc network.
     circle_api_key: str | None = None
     circle_entity_secret: str | None = None
     circle_wallet_id: str | None = None
@@ -359,10 +359,9 @@ class Settings(BaseSettings):
     # deterministic fallback template carries the same cap so the two cannot diverge.
     case_draft_max_chars: int = 240
 
-    # Local-key (EOA) executor: an alternative to Circle's Developer-Controlled Wallets for
-    # Arc Testnet. Here the payer key is held locally, which makes it suitable for testnet
-    # runs and for developing without Circle credentials. It is deliberately Arc Testnet
-    # only, and the guard's on-chain budget limits apply exactly as they do for Circle.
+    # Local-key (EOA) executor: an alternative to Circle's Developer-Controlled Wallets. The payer
+    # key is held locally, on the configured Arc network, and the guard's on-chain budget limits
+    # apply exactly as they do for Circle. On mainnet that key controls real USDC.
     local_payment_private_key: str | None = Field(default=None, repr=False)
     local_payment_address: str | None = None
     local_payment_rpc_url: str | None = None

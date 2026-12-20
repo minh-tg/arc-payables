@@ -1,4 +1,4 @@
-"""Arc Testnet executor that holds the payer key locally instead of at Circle.
+"""Arc executor that holds the payer key locally instead of at Circle.
 
 This is the same payment path as the Circle adapter — an exact-allowance ``approve`` followed
 by ``PaymentGuard.pay`` with a policy-signed permit — but the payer is an EOA whose key lives
@@ -8,7 +8,7 @@ in production, where the key should not sit next to the backend.
 
 What it deliberately keeps identical to the Circle path:
 
-* Arc Testnet only, asserted from the node's ``eth_chainId`` before anything is sent.
+* The configured Arc network only, asserted from the node's ``eth_chainId`` before anything is sent.
 * The guard's on-chain budget caps, which the backend cannot exceed.
 * An exact allowance, so the guard can pull exactly the authorized amount and no more.
 * The transaction hash is persisted before waiting for a receipt, so a crash mid-submission
@@ -71,7 +71,7 @@ class LocalPaymentError(RuntimeError):
 
 
 class LocalKeyPaymentProvider:
-    """`PaymentProvider` backed by a locally held payer key on Arc Testnet."""
+    """`PaymentProvider` backed by a locally held payer key on the configured Arc network."""
 
     def __init__(self, settings, signer=None):
         self.settings = settings
