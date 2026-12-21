@@ -1,0 +1,88 @@
+name: Docs
+
+# Builds the documentation site with mkdocs --strict, so a broken link or anchor fails the pull
+# request. On main it also deploys the site to GitHub Pages, once Pages is enabled for the
+# repository with GitHub Actions as its source; until then the deploy is skipped with a notice.
+#
+# Every pull request runs the build, with no path filter: docs pages link to files elsewhere in the
+# repository, so renaming one of those files breaks the docs without touching docs/.
+on:
+  push:
+    branches: [main]
+    paths:
+      - docs/**
+      - mkdocs.yml
+      - script/mkdocs_hooks.py
+      - pyproject.toml
+      - uv.lock
+      - .github/workflows/docs.yml
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docs-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    name: Build the documentation site
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: read
+    outputs:
+      deploy: ${{ steps.pages.outputs.deploy }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+      # The Python suite skips these without the docs group.
+      - name: Test the link hook
+        run: uv run --frozen --group docs pytest -q tests/test_mkdocs_hooks.py
+      - name: Build
+        env:
+          NO_MKDOCS_2_WARNING: "1"
+        run: uv run --frozen --only-group docs mkdocs build --strict
+      - id: pages
+        name: Check that Pages deploys from this workflow
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Only a 404 means Pages is off. Any other error fails the run, so a rate limit or an
+          # outage cannot skip the deploy behind a green run.
+          if ! build_type="$(gh api "repos/$GITHUB_REPOSITORY/pages" --jq .build_type 2>err.txt)"; then
+            if grep -q 'HTTP 404' err.txt; then
+              build_type=none
+            else
+              cat err.txt
+              exit 1
+            fi
+          fi
+          if [ "$build_type" = workflow ]; then
+            echo "deploy=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::GitHub Pages is not enabled with GitHub Actions as its source, so the site is built but not deployed."
+            echo "deploy=false" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/upload-pages-artifact@v5
+        if: steps.pages.outputs.deploy == 'true'
+        with:
+          path: site
+
+  deploy:
+    name: Deploy to GitHub Pages
+    needs: build
+    if: needs.build.outputs.deploy == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5

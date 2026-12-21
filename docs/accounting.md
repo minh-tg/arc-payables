@@ -102,6 +102,7 @@ When a $250.00 USDC payment settles on Arc, the connector submits an ERPNext Pay
 | **Total** | | | **$250.00** | **$250.00** |
 
 *Invariants:*
+
 * Zero imbalance: `Debit == Credit == settlement_amount`.
 * Outstanding balance on linked Purchase Invoice decreases by exactly $250.00.
 * Party ledger matches on-chain recipient proof in `tx_hash`.
@@ -117,6 +118,7 @@ When Arc execution expends 0.005125 USDC across approve and guard calls:
 | **Total** | | | **$0.01** | **$0.01** |
 
 *Invariants:*
+
 * Micro-cent gas costs round up to the next full cent ($0.005125 -> $0.01) so ledger books never understate expense.
 * Remark field on Journal Entry preserves the unrounded fractional unit figure (`fee_units: 5125`).
 * Fee is booked against the FinOps cost centre, keeping operational overhead isolated from supplier COGS.

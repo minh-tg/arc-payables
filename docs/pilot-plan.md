@@ -16,6 +16,7 @@ Explain that payments, accounting and screening are simulated. A demo viewing, s
 batch or controlled wallet is not verified customer usage.
 
 Record privately before access:
+
 - Participant role, workflow, actual problem and consent.
 - Data owner, allowed scope, redaction, storage/retention and permission to publish.
 - Measured baseline process/time, event-window dates and before/after evidence.

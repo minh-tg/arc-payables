@@ -39,6 +39,7 @@ Leave that terminal running. Open **http://127.0.0.1:8097/console/** in a fresh 
 Use this URL, **not the existing app on port 8000**.
 
 The launcher:
+
 - Forces mock payment and accounting adapters, fixture screening and heuristics.
 - Discards inherited environment credentials and starts outside the project's `.env` directory.
 - Creates a new temporary database and backup directory for every run.
