@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from decimal import Decimal
 
+import pytest
 from fastapi.testclient import TestClient
 
 from arc_payables.attention import build_attention
@@ -171,7 +172,9 @@ def test_the_console_can_read_every_definition_it_names(runtime):
 
 
 def test_the_live_checks_report_a_mock_deployment_as_nothing_to_reach(runtime):
-    outcome = live_checks(runtime["workflow"], runtime["settings"])
+    from test_verify_arc import _rpc
+
+    outcome = live_checks(runtime["workflow"], runtime["settings"], rpc=_rpc())
 
     names = [check["name"] for check in outcome["checks"]]
     assert names == ["payment provider", "arc testnet and guard", "accounting"]
@@ -229,7 +232,9 @@ def test_a_broken_accounting_probe_is_reported_not_raised(runtime, monkeypatch):
 
     # The mock connector has no probe of its own, so a failing one is attached to the instance.
     monkeypatch.setattr(runtime["accounting"], "probe", broken, raising=False)
-    outcome = live_checks(runtime["workflow"], settings)
+    from test_verify_arc import _rpc
+
+    outcome = live_checks(runtime["workflow"], settings, rpc=_rpc())
 
     accounting = next(check for check in outcome["checks"] if check["name"] == "accounting")
     assert accounting["ok"] is False
@@ -317,3 +322,11 @@ def test_attention_requires_the_key(runtime):
     client = _client(runtime)
     assert client.get("/attention").status_code == 401
     assert client.get("/attention", headers={"X-API-Key": "setup-test-key"}).status_code == 200
+
+
+def test_the_suite_refuses_connections_past_this_machine():
+    import socket
+
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        with pytest.raises(OSError, match="may not connect"):
+            sock.connect(("192.0.2.1", 443))  # TEST-NET-1, never routed
