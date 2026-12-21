@@ -19,6 +19,7 @@
 ```bash
 uv sync                     # dependencies, pinned by uv.lock
 uv run pytest -q            # Python suite
+uv run pytest -q --cov      # with coverage; CI fails below fail_under in pyproject.toml
 uv run ruff check .         # lint; CI fails on any finding
 uv run ruff format .        # format; CI checks it with ruff format --check
 forge test                  # Solidity suite
