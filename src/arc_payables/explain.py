@@ -62,7 +62,7 @@ DECISIONS: dict[str, dict[str, Any]] = {
     ),
     "ESCALATE": _row(
         "Needs a human before anything else happens.",
-        "Review the failed checks below and acknowledge the ones you accept.",
+        "Open the invoice, review its failed checks and acknowledge the ones you accept.",
     ),
 }
 
