@@ -512,6 +512,9 @@ def create_app(
             "demo_available": simulated
             and settings.screening_provider == "fixture"
             and settings.decision_layer != "dual_process",
+            # How a reviewer clears a reviewable exception here: a signed-in approver, a shared
+            # approval token, or not at all, in which case the console does not offer the form.
+            "approval": "oidc" if settings.auth_mode == "oidc" else "token" if settings.approval_token else "off",
         }
         limits = getattr(workflow.payment_provider, "guard_limits", None)
         try:

@@ -32,6 +32,8 @@ def test_empty_demo_can_be_started_without_credentials_and_never_pays(tmp_path):
         "demo_available": True,
         "network": "testnet",
         "network_label": "Arc Testnet",
+        # The demo sets no approval credential, so the console must not offer an approval form.
+        "approval": "off",
     }
     assert client.post("/demo/start").json()["seeded"] is True
     assert len(store.list_invoices()) == 2

@@ -29,6 +29,10 @@ a release renames that section to the new version.
 
 ### Fixed
 
+- With no approval credential set, the invoice page offered an approval form that could never
+  succeed. It now says human approval is off and points at `APPROVAL_TOKEN`, and Setup shows that
+  setting as off rather than not needed. `/setup` reports how approval works under
+  `deployment.approval` (`oidc`, `token` or `off`).
 - A failed check on the invoice page was explained with the words for a passing one: a failed
   reserve check read "Paying leaves the configured treasury reserve untouched". Each check now says
   what it checks, and a failed one also says what to do next.

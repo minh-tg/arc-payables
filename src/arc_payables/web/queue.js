@@ -48,6 +48,23 @@ function addPayablePanel() {
 
 async function renderQueue(root) {
   const [plan, invoices, history] = await Promise.all([api('/plan'), api('/invoices'), api('/plans')]);
+  // Names read better than ids. /suppliers reads the accounting system per supplier, so the queue
+  // renders with ids first and fills names in when that answer arrives, never waiting on it.
+  const supplierCells = [];
+  const supplierCell = (id) => {
+    const cell = h('td', {}, id || '—');
+    if (id) supplierCells.push([cell, id]);
+    return cell;
+  };
+  const fillSupplierNames = () => api('/suppliers').then((suppliers) => {
+    const names = new Map((suppliers || []).map((item) => [item.supplier_id, item.name]));
+    for (const [cell, id] of supplierCells) {
+      if (names.get(id) && cell.isConnected) cell.replaceChildren(names.get(id), h('span', { class: 'muted mono', style: 'display: block; font-size: var(--text-xs); margin-top: 2px;' }, id));
+    }
+  }).catch(() => {});
+  // The plan runs a live, read-only decision for every invoice. One nobody has evaluated yet is a
+  // preview, and the row says so.
+  const unevaluated = new Set(invoices.filter(({ state }) => state === 'RECEIVED').map(({ invoice }) => invoice.id));
   root.append(sectionHeading({ title: 'Payment queue', count: invoices.length }));
 
   const feedback = h('div', { role: 'status', 'aria-live': 'polite' });
@@ -66,7 +83,7 @@ async function renderQueue(root) {
         h('a', { href: `#/invoice/${encodeURIComponent(invoice.id)}`, style: 'font-weight: 500;' }, invoice.invoice_number || invoice.id),
         invoice.invoice_number ? h('span', { class: 'muted mono', style: 'display: block; font-size: var(--text-xs); margin-top: 2px;' }, invoice.id) : null,
       ),
-      h('td', {}, invoice.supplier_id || '—'),
+      supplierCell(invoice.supplier_id),
       h('td', { class: 'num' }, money(invoice.amount)),
       h('td', { title: invoice.due_date || null }, formatDate(invoice.due_date)),
       h('td', {}, badge(state, stateTone(state))),
@@ -97,11 +114,11 @@ async function renderQueue(root) {
       {},
       h('td', {}, String(index + 1)),
       h('td', {}, h('a', { href: `#/invoice/${encodeURIComponent(entry.invoice_id)}` }, entry.invoice_number)),
-      h('td', {}, entry.supplier_id),
+      supplierCell(entry.supplier_id),
       h('td', { class: 'num' }, money(entry.amount_usdc)),
       h('td', {}, (entry.reasons || []).map(humanizeCode).join(', ') || '—'),
       h('td', { class: 'num' }, money(entry.projected_balance_usdc)),
-      h('td', {}, entry.reason),
+      h('td', {}, entry.reason, unevaluated.has(entry.invoice_id) ? h('p', { class: 'muted' }, 'Not evaluated yet. This is a preview of its checks; evaluate it before paying.') : null),
     ),
   );
   root.append(panel('Pay in this order', table(['#', 'Invoice', 'Supplier', 'Amount', 'Why', 'Balance after', 'Detail'], orderedRows)));
@@ -204,6 +221,7 @@ async function renderQueue(root) {
     historyRows.length ? table(['Recorded at', 'Outcome', 'Ordered by', 'Selected invoice', 'Settlement', 'Evidence'], historyRows)
       : h('p', { class: 'muted' }, 'No worker plans recorded yet. Manual payments do not create worker plans.'),
   ));
+  fillSupplierNames();
 }
 
 registerView('queue', renderQueue);

@@ -1569,4 +1569,6 @@ class APWorkflow:
             public["permit_id"] = permit.get("payment_id")
             public["permit_expires_at"] = permit.get("expiry")
             public["permit_evidence_hash"] = permit.get("evidence_hash")
+            # Where the money went, which the supplier record cannot answer once its wallet changes.
+            public["recipient"] = permit.get("recipient")
         return public

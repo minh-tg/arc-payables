@@ -188,3 +188,15 @@ def test_invoice_document_upload_prompt_injection_is_neutralized(runtime):
     assert decision["action"] in (DecisionAction.HOLD.value, DecisionAction.ESCALATE.value)
     # The untrusted attacker address is flagged as a payee mismatch against trusted supplier
     assert any(check["code"] == "payee_mismatch" for check in decision["policy_checks"])
+
+
+def test_an_invoice_names_the_wallet_its_payment_went_to(runtime):
+    """The supplier record can change after payment, so the payment itself carries its recipient."""
+    client = runtime["client"]
+    invoice_id = runtime["legitimate_id"]
+    client.post(f"/invoices/{invoice_id}/evaluate")
+    assert client.post(f"/invoices/{invoice_id}/payment").status_code == 200
+    payment = client.get(f"/invoices/{invoice_id}").json()["payment"]
+    assert (
+        payment["recipient"].lower() == runtime["store"].get_supplier_fixture("SUP-ACME-001")["approved_wallet"].lower()
+    )

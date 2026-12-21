@@ -8,6 +8,7 @@ function stateBadge(state) {
   if (state === 'set') return badge('set', 'good');
   if (state === 'demo_default') return badge('demo example', 'warn');
   if (state === 'not_needed') return badge('not needed here', '');
+  if (state === 'off') return badge('off', 'warn');
   return badge('missing', 'bad');
 }
 
@@ -73,7 +74,7 @@ async function renderSetup(root) {
     // mock connector) stays open even though its setting is present.
     const live = data.deployment?.mode !== 'demo';
     const standIn = group.requirements.some((item) => ['fixture', 'mock', 'unavailable'].includes(String(item.value)));
-    const settled = group.complete && !group.requirements.some((item) => item.state === 'demo_default') && !(live && standIn);
+    const settled = group.complete && !group.requirements.some((item) => ['demo_default', 'off'].includes(item.state)) && !(live && standIn);
     root.append(
       (settled ? collapsible : panel)(
         h('span', {}, `${group.name} `, group.complete ? badge('complete', 'good') : badge('incomplete', 'warn')),

@@ -87,10 +87,15 @@ def _rows(group: Group, settings: Any) -> list[dict[str, Any]]:
             and (settings.payment_provider != "mock" or settings.accounting_provider != "mock")
         ):
             value = None  # Demo credentials cannot open an external-provider deployment.
+        state = _state(requirement, value)
+        if requirement.env == "APPROVAL_TOKEN" and state == "not_needed" and settings.auth_mode != "oidc":
+            # Not required to start, but without it no escalated invoice can be approved: say so
+            # rather than calling it not needed.
+            state = "off"
         rows.append(
             {
                 "env": requirement.env,
-                "state": _state(requirement, value),
+                "state": state,
                 "value": _display(requirement, value),
                 "breaks": requirement.breaks,
             }
