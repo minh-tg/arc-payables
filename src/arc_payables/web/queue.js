@@ -151,12 +151,14 @@ async function renderQueue(root) {
     more.replaceChildren(
       actionButton(`Show ${Math.min(PAGE, total - invoices.length)} more`, async () => {
         const before = queueShown;
-        queueShown = { count: invoices.length + PAGE, total };
+        const wanted = { count: invoices.length + PAGE, total };
+        queueShown = wanted;
         let page;
         try {
           page = await apiPage(`/invoices?limit=${PAGE}&cursor=${encodeURIComponent(nextCursor)}`);
         } catch (error) {
-          queueShown = before;
+          // Undo only this press: leaving the queue or an Evaluate may have set a newer count since.
+          if (queueShown === wanted) queueShown = before;
           throw error;
         }
         // An Evaluate may have re-rendered the queue meanwhile; it loaded this page itself.
