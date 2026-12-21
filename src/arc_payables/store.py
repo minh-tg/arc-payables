@@ -372,9 +372,16 @@ class SQLiteEvidenceStore:
         next_after = int(rows[-1]["position"]) if more and rows else None
         return [row["id"] for row in rows], next_after, total
 
-    def invoice_ids_in_state(self, state: str) -> list[str]:
+    def unevaluated_invoice_ids(self) -> list[str]:
+        """Invoices with no recorded decision, whatever state a failed evaluation left them in.
+
+        RECEIVED is included even with a decision, because an invoice put back there has to be
+        evaluated again before anyone relies on the old one.
+        """
         with self._connect() as connection:
-            rows = connection.execute("SELECT id FROM invoices WHERE state=?", (state,)).fetchall()
+            rows = connection.execute(
+                "SELECT id FROM invoices WHERE decision_json IS NULL OR state='RECEIVED'"
+            ).fetchall()
         return [row["id"] for row in rows]
 
     def list_supplier_invoices(self, supplier_id: str, invoice_number: str) -> list[InvoiceRecord]:

@@ -842,7 +842,7 @@ def create_app(
         body = prioritiser.plan().to_dict()
         # The plan previews every invoice, including ones nobody has evaluated. Their ids come with
         # it, in one query, so a reader can mark those rows as previews. Not part of the plan digest.
-        body["unevaluated"] = workflow.store.invoice_ids_in_state(WorkflowState.RECEIVED.value)
+        body["unevaluated"] = workflow.store.unevaluated_invoice_ids()
         return body
 
     @app.get("/plans", tags=["planning"], dependencies=[Depends(require_api_key)])

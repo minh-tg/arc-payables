@@ -46,18 +46,20 @@ function addPayablePanel() {
   );
 }
 
-// How many invoices the queue showed last, so a re-render after Evaluate keeps the rows that were
-// loaded with Show more.
+// What the queue showed last, so a re-render after Evaluate keeps every row the reader had loaded:
+// how many (raised when Show more is pressed, so a re-render mid-load still loads that page), and the
+// last one, because invoices arriving meanwhile push rows down the newest-first list.
 const PAGE = 50;
-let queueShown = PAGE;
+let queueShown = { count: PAGE, lastId: null };
 
-// The first `count` invoices, following the cursor when one page (at most 500) is not enough.
-async function loadInvoices(count) {
+// The newest invoices, following the cursor until both `count` rows and `lastId` are loaded.
+async function loadInvoices({ count, lastId }) {
   const first = await apiPage(`/invoices?limit=${Math.min(count, 500)}`);
   const items = [...first.items];
   let next = first.next;
-  while (next && items.length < count) {
-    const page = await apiPage(`/invoices?limit=${Math.min(count - items.length, 500)}&cursor=${encodeURIComponent(next)}`);
+  const enough = () => items.length >= count && (!lastId || items.some(({ invoice }) => invoice.id === lastId));
+  while (next && !enough()) {
+    const page = await apiPage(`/invoices?limit=${Math.min(Math.max(count - items.length, PAGE), 500)}&cursor=${encodeURIComponent(next)}`);
     items.push(...page.items);
     next = page.next;
   }
@@ -70,6 +72,7 @@ async function renderQueue(root) {
   const invoices = [...first.items];
   let nextCursor = first.next;
   const total = first.total ?? invoices.length;
+  queueShown = { count: Math.max(invoices.length, PAGE), lastId: invoices.at(-1)?.invoice.id ?? null };
   // Names read better than ids. /suppliers reads the accounting system per supplier, so the queue
   // renders with ids first and fills names in when that answer arrives, never waiting on it.
   const supplierCells = [];
@@ -142,10 +145,20 @@ async function renderQueue(root) {
     }
     more.replaceChildren(
       actionButton(`Show ${Math.min(PAGE, total - invoices.length)} more`, async () => {
-        const page = await apiPage(`/invoices?limit=${PAGE}&cursor=${encodeURIComponent(nextCursor)}`);
+        const before = queueShown;
+        queueShown = { ...before, count: invoices.length + PAGE };
+        let page;
+        try {
+          page = await apiPage(`/invoices?limit=${PAGE}&cursor=${encodeURIComponent(nextCursor)}`);
+        } catch (error) {
+          queueShown = before;
+          throw error;
+        }
+        // An Evaluate may have re-rendered the queue meanwhile; it loaded this page itself.
+        if (!invoiceTable.isConnected) return;
         invoices.push(...page.items);
         nextCursor = page.next;
-        queueShown = invoices.length;
+        queueShown = { count: invoices.length, lastId: invoices.at(-1).invoice.id };
         // Only the new rows are built; table() labels their cells for the narrow layout, and they
         // move into the existing body so the rows already shown keep their filled-in names.
         const added = table(headers, page.items.map(invoiceRow));

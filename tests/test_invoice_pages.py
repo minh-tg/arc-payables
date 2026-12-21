@@ -107,3 +107,19 @@ def test_a_crafted_cursor_is_refused_not_a_crash(runtime):
         response = runtime["client"].get(f"/invoices?limit=5&cursor={cursor}")
         assert response.status_code == 400
         assert response.json()["detail"]["code"] == "invalid_cursor"
+
+
+def test_a_failed_evaluation_still_counts_as_unevaluated(runtime, monkeypatch):
+    """A read that fails leaves no decision, so the plan's ranking of it is still only a preview."""
+    client = runtime["client"]
+    legitimate = runtime["legitimate_id"]
+
+    def unreachable(invoice):
+        raise RuntimeError("accounting is down")
+
+    monkeypatch.setattr(runtime["accounting"], "get_invoice_evidence", unreachable)
+    assert client.post(f"/invoices/{legitimate}/evaluate").status_code >= 500
+    monkeypatch.undo()
+    detail = client.get(f"/invoices/{legitimate}").json()
+    assert detail["decision"] is None and detail["state"] != "RECEIVED"
+    assert legitimate in client.get("/plan").json()["unevaluated"]
