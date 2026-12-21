@@ -22,7 +22,7 @@ from urllib.parse import quote, unquote, urlsplit
 
 import markdown
 from markdown.extensions import Extension
-from markdown.treeprocessors import Treeprocessor
+from markdown.treeprocessors import Treeprocessor, UnescapeTreeprocessor
 
 # Under the mkdocs logger, so mkdocs build --strict counts these warnings and fails.
 log = logging.getLogger("mkdocs.hooks.links")
@@ -118,11 +118,17 @@ class _RepoLinks(Treeprocessor):
             self.page["repo_url"],
             self.page["exists"],
         )
+        # Backslash escapes are still placeholders until 'unescape' (0) runs, so decode them first.
+        unescape = UnescapeTreeprocessor(self.md).unescape
         for el in root.iter():
             attr = {"a": "href", "img": "src"}.get(el.tag)
             if attr and el.get(attr):
                 url = github_url(
-                    el.get(attr), src, repo_url, image=el.tag == "img", exists=exists
+                    unescape(el.get(attr)),
+                    src,
+                    repo_url,
+                    image=el.tag == "img",
+                    exists=exists,
                 )
                 if url is not None:
                     el.set(attr, url)

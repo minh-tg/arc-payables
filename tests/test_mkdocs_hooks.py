@@ -117,3 +117,10 @@ def test_raw_html_link_outside_docs_warns(caplog):
     messages = warnings(caplog, text)
     assert len(messages) == 2
     assert "../assets/arch.png" in messages[0] and "../HISTORY.md" in messages[1]
+
+
+def test_backslash_escape_in_the_target_is_decoded():
+    seen = []
+    html = render(r"[a](../foo\_bar.md)", exists=lambda p: seen.append(p) or True)
+    assert seen == ["foo_bar.md"]
+    assert f'href="{REPO}/blob/main/foo_bar.md"' in html
