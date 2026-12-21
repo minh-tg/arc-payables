@@ -38,6 +38,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v7
+      # The Python suite skips these without the docs group.
+      - name: Test the link hook
+        run: uv run --frozen --group docs pytest -q tests/test_mkdocs_hooks.py
       - name: Build
         env:
           NO_MKDOCS_2_WARNING: "1"
