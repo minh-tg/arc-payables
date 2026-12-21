@@ -23,6 +23,13 @@ a release renames that section to the new version.
   lists `wallet_unverified` in `acknowledged_checks` is refused with 422 `invalid_review_scope`, or
   409 `not_escalated` when the unverified wallet is the only reason the invoice is held.
 
+### Changed
+
+- The console leads each screen with what needs doing. A held invoice lists each failure once, with
+  its next step, and the full evidence starts closed. The payment queue shows the queue, the pay
+  order and what is not payable, with adding a payable and the planning detail closed below.
+  Setup opens only the groups that still need something.
+
 ### Fixed
 
 - A failed check on the invoice page was explained with the words for a passing one: a failed

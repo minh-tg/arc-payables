@@ -348,6 +348,8 @@ def assert_layout_rules(browser) -> None:
         assert not stray, (route, "stray text with explanations off", stray)
 
     page.goto(f"{BASE_URL}/console/#/queue", wait_until="domcontentloaded")
+    # Adding a payable starts closed; open it before reading its controls.
+    page.locator("summary", has_text="Add a payable").click()
     page.get_by_role("button", name="Import payable").wait_for(timeout=10000)
     boxes = page.evaluate(
         """() => {
@@ -373,6 +375,8 @@ def assert_layout_rules(browser) -> None:
 
     # Money and dates read the way a ledger prints them, and a figure column has a right-aligned heading.
     page.goto(f"{BASE_URL}/console/#/queue", wait_until="domcontentloaded")
+    # Adding a payable starts closed; open it before reading its controls.
+    page.locator("summary", has_text="Add a payable").click()
     page.get_by_role("button", name="Import payable").wait_for(timeout=10000)
     formats = page.evaluate(
         """async () => {
