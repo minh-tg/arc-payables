@@ -3,9 +3,11 @@ from __future__ import annotations
 import hashlib
 import statistics
 import unicodedata
-from dataclasses import asdict
+from collections.abc import Iterable
+from dataclasses import asdict, dataclass
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
+from functools import lru_cache
 from typing import Any
 
 from .domain import (
@@ -274,6 +276,9 @@ def payment_window(settings: Settings, invoice: InvoiceRecord, today: date) -> t
     return due_soon, discount_due
 
 
+# The duplicate check compares every invoice with every other, so a plan normalizes each stored number
+# once per invoice it ranks. The result depends on the text alone, so it is safe to remember.
+@lru_cache(maxsize=65536)
 def normalize_invoice_number(value: str | None) -> str:
     """An invoice number compared without case, spacing, punctuation or leading zeros.
 
@@ -338,33 +343,55 @@ def _settled_amount_units(payment: dict) -> int | None:
     return amount if amount > 0 else None
 
 
-def load_invoice_history(store, invoice: InvoiceRecord, converter: CurrencyConverter) -> InvoiceHistory:
-    """Read the other recorded invoices and this supplier's settlements before evaluation.
+@dataclass(frozen=True)
+class RecordedInvoice:
+    """One stored invoice as the history checks see it: its state, and its settlement if it has one."""
 
-    One read-only pass over the store, so `evaluate` stays a function of its inputs. A payment
-    without a settled date or a convertible positive amount is dropped rather than guessed at;
-    the policy then reports insufficient history instead of a comparison it cannot support.
+    invoice: InvoiceRecord
+    state: str
+    settled: SettledPayment | None
+
+
+def read_recorded_invoices(store, converter: CurrencyConverter) -> tuple[RecordedInvoice, ...]:
+    """Every recorded invoice and its settlement, from one read-only query.
+
+    A payment without a settled date or a convertible positive amount is dropped rather than guessed
+    at; the policy then reports insufficient history instead of a comparison it cannot support.
     """
-    others: list[InvoiceRecord] = []
-    other_states: list[tuple[str, str]] = []
-    settled: list[SettledPayment] = []
-    for other, state in store.list_invoices():
-        if other.id == invoice.id:
-            continue
-        others.append(other)
-        other_states.append((other.id, state))
-        payment = store.get_payment(other.id)
-        if not payment:
-            continue
-        settled_on = _settled_date(payment)
-        amount_units = _settled_amount_units(payment)
-        if amount_units is None:
-            amount_units = converter.settlement_amount_usdc(other.amount_units, other.currency)
-        if settled_on is None or amount_units is None or amount_units <= 0:
-            continue
-        recipient = (payment.get("permit") or {}).get("recipient")
-        settled.append(SettledPayment(other.id, other.supplier_id, amount_units, settled_on, recipient))
-    return InvoiceHistory(tuple(others), tuple(settled), tuple(other_states))
+    recorded: list[RecordedInvoice] = []
+    for invoice, state, payment in store.invoices_with_payments():
+        settled = _settled_payment(invoice, payment, converter) if payment else None
+        recorded.append(RecordedInvoice(invoice, state, settled))
+    return tuple(recorded)
+
+
+def _settled_payment(invoice: InvoiceRecord, payment: dict, converter: CurrencyConverter) -> SettledPayment | None:
+    settled_on = _settled_date(payment)
+    amount_units = _settled_amount_units(payment)
+    if amount_units is None:
+        amount_units = converter.settlement_amount_usdc(invoice.amount_units, invoice.currency)
+    if settled_on is None or amount_units is None or amount_units <= 0:
+        return None
+    recipient = (payment.get("permit") or {}).get("recipient")
+    return SettledPayment(invoice.id, invoice.supplier_id, amount_units, settled_on, recipient)
+
+
+def invoice_history(recorded: Iterable[RecordedInvoice], invoice_id: str) -> InvoiceHistory:
+    """The recorded invoices other than this one, as the history `evaluate` takes."""
+    others = [item for item in recorded if item.invoice.id != invoice_id]
+    return InvoiceHistory(
+        tuple(item.invoice for item in others),
+        tuple(item.settled for item in others if item.settled is not None),
+        tuple((item.invoice.id, item.state) for item in others),
+    )
+
+
+def load_invoice_history(store, invoice: InvoiceRecord, converter: CurrencyConverter) -> InvoiceHistory:
+    """Read the other recorded invoices and their settlements now, before one evaluation.
+
+    One read-only pass over the store, so `evaluate` stays a function of its inputs.
+    """
+    return invoice_history(read_recorded_invoices(store, converter), invoice.id)
 
 
 def _duplicate_number_checks(
