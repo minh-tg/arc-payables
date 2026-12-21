@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import ipaddress
+import socket
 from pathlib import Path
 
 import pytest
@@ -10,6 +12,44 @@ from arc_payables.mock_adapters import MockAccountingConnector, MockPaymentProvi
 from arc_payables.seed import seed_demo
 from arc_payables.settings import Settings
 from arc_payables.store import SQLiteEvidenceStore
+
+pytest_plugins = ["pytester"]
+
+_real_connect = socket.socket.connect
+# Code under test often catches the refusal and reports the endpoint as unreachable, so each blocked
+# address is also recorded and the test fails at teardown.
+_blocked: list[object] = []
+
+
+def _loopback_only_connect(self, address):
+    """The suite is hermetic: a test that reaches past this machine fails instead of passing on a live answer."""
+    if isinstance(address, tuple):
+        host = address[0]
+        try:
+            allowed = ipaddress.ip_address(host).is_loopback
+        except ValueError:
+            allowed = host == "localhost"
+        if not allowed:
+            _blocked.append(address)
+            raise OSError(f"tests may not connect to {address}; inject a fake client instead")
+    return _real_connect(self, address)
+
+
+@pytest.fixture(autouse=True)
+def _no_network(request):
+    _blocked.clear()
+    yield
+    if _blocked and "allow_blocked_connect" not in request.keywords:
+        attempts = ", ".join(str(address) for address in _blocked)
+        pytest.fail(f"tried to connect past this machine: {attempts}; inject a fake client instead")
+
+
+def pytest_configure(config):
+    socket.socket.connect = _loopback_only_connect
+
+
+def pytest_unconfigure(config):
+    socket.socket.connect = _real_connect
 
 
 @pytest.fixture
