@@ -48,7 +48,9 @@ a release renames that section to the new version.
   invoice that also had a check no approval can clear. They now point at what blocks it, and
   `next_actions` answers `resolve_blocking_evidence` with only the blocking checks.
 - An invoice held because screening flagged its supplier now says not to pay and to investigate the
-  match. The case card and the draft note used to ask for a record to be corrected.
+  match. The case card, the alert and the draft note used to ask for a record to be corrected.
+- An invoice whose supplier record is missing offered an approval form that the server always
+  refused. It now asks for the record.
 - The forecast called the total of unpayable invoices a shortfall, as if that much cash were
   missing. The console now says what those invoices are worth. The API field is unchanged.
 - One held, escalated, failed or unreconciled invoice with cents in its amount made `GET /attention`

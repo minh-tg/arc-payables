@@ -16,6 +16,8 @@ import uuid
 from dataclasses import asdict, replace
 from datetime import date, timedelta
 
+import pytest
+
 from arc_payables import cases, worker
 from arc_payables.alerting import WebhookSink
 from arc_payables.domain import DecisionAction, InvoiceRecord, WorkflowState
@@ -186,6 +188,7 @@ def test_the_payload_is_the_documented_shape(runtime):
     assert payload["events"][0]["detail"] is None
     assert cases.case_summary(store.case_row(runtime["legitimate_id"]), store.case_items(runtime["legitimate_id"])) == {
         "status": "open",
+        "screening_matches": 0,
         "source_fixes": 0,
         "reviews": 1,
     }
@@ -629,7 +632,7 @@ def test_attention_rows_carry_the_case_counts(runtime):
 
     rows = [row for item in body["items"] if item["code"] == "invoice_escalated" for row in item["detail"]["invoices"]]
     row = next(row for row in rows if row["invoice_id"] == runtime["legitimate_id"])
-    assert row["case"] == {"status": cases.OPEN, "source_fixes": 0, "reviews": 1}
+    assert row["case"] == {"status": cases.OPEN, "source_fixes": 0, "reviews": 1, "screening_matches": 0}
     assert all(row["case"] is None for row in rows if row["invoice_id"] != runtime["legitimate_id"])
 
 
@@ -658,3 +661,20 @@ def test_an_invoice_that_is_not_due_yet_is_not_a_record_to_correct(runtime):
         invoice,
     )
     assert [item["check_code"] for item in items] == ["amount_limit"]
+
+
+@pytest.mark.parametrize(
+    ("fix", "counts", "summary"),
+    [
+        (cases.SOURCE_RECORD, (0, 0, 1), "a screening match to investigate, do not pay"),
+        (cases.HUMAN_REVIEW, (0, 1, 0), "1 review to acknowledge"),
+    ],
+)
+def test_a_screening_match_is_never_counted_as_a_record_to_correct(fix, counts, summary):
+    item = {"check_code": "screening_flagged", "fix": fix, "source_type": "Screening result", "source_id": "SUP-1"}
+    row = {"invoice_id": "inv-1", "status": cases.OPEN}
+
+    counted = cases.case_summary(row, [item])
+
+    assert (counted["source_fixes"], counted["reviews"], counted["screening_matches"]) == counts
+    assert cases.case_alert(row, [item], "INV-1").summary == f"Invoice INV-1 is held: {summary}"

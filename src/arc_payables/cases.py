@@ -190,6 +190,17 @@ def _screening_flagged(items: list[dict[str, Any]]) -> bool:
     return any(item["check_code"] == "screening_flagged" for item in items)
 
 
+def _split(items: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
+    """Records to correct, reviews to acknowledge, and screening matches nobody may approve.
+
+    A match is not a record to correct. Where a deployment lets a reviewer accept one, it is a review.
+    """
+    reviews = [item for item in items if item["fix"] == HUMAN_REVIEW]
+    rest = [item for item in items if item["fix"] == SOURCE_RECORD]
+    matches = [item for item in rest if item["check_code"] == "screening_flagged"]
+    return [item for item in rest if item not in matches], reviews, matches
+
+
 def draft_item(items: list[dict[str, Any]]) -> dict[str, Any] | None:
     """The item a draft is written for: the first record a person can correct, or None.
 
@@ -274,10 +285,12 @@ def _repeats_invoice_text(text: str, untrusted: str) -> bool:
 
 def case_summary(row: dict[str, Any], items: list[dict[str, Any]]) -> dict[str, Any]:
     """The counts the attention queue shows, split by who can act on each item."""
+    records, reviews, matches = _split(items)
     return {
         "status": row["status"],
-        "source_fixes": sum(1 for item in items if item["fix"] == SOURCE_RECORD),
-        "reviews": sum(1 for item in items if item["fix"] == HUMAN_REVIEW),
+        "source_fixes": len(records),
+        "reviews": len(reviews),
+        "screening_matches": len(matches),
     }
 
 
@@ -296,9 +309,10 @@ def add_case_summaries(store: Any, body: dict[str, Any]) -> dict[str, Any]:
 
 def case_alert(case: dict[str, Any], items: list[dict[str, Any]], invoice_number: str) -> Alert:
     """One alert for one open case. Ids and counts only: no secret, no configured URL, no prose."""
-    records = [item for item in items if item["fix"] == SOURCE_RECORD]
-    reviews = [item for item in items if item["fix"] == HUMAN_REVIEW]
+    records, reviews, matches = _split(items)
     parts: list[str] = []
+    if matches:
+        parts.append("a screening match to investigate, do not pay")
     if records:
         named = [
             f"{item['source_type']} {item['source_id']}" if item["source_id"] else item["source_type"]

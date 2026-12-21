@@ -159,6 +159,7 @@ assert.equal(caseCell({case: {status: 'open', source_fixes: 2, reviews: 1}}).chi
 assert.equal(caseCell({case: {status: 'open', source_fixes: 1, reviews: 0}}).children[0], '1 record');
 assert.equal(caseCell({case: {status: 'open', source_fixes: 0, reviews: 1}}).children[0], '1 review');
 assert.equal(caseCell({}), '—');
+assert.equal(caseCell({case: {status: 'open', source_fixes: 0, reviews: 1, screening_matches: 1}}).children[0], 'do not pay: screening match, 1 review');
 const cleared = caseCell({case: {status: 'cleared', source_fixes: 0, reviews: 0}});
 assert.equal(cleared.children[0], '—');
 assert.equal(cleared.children[1], ' ');
