@@ -17,6 +17,15 @@ a release renames that section to the new version.
   lists `wallet_unverified` in `acknowledged_checks` is refused with 422 `invalid_review_scope`, or
   409 `not_escalated` when the unverified wallet is the only reason the invoice is held.
 
+### Added
+
+- `GET /invoices` pages when you pass `limit` (1 to 500), and `cursor` for the next page, newest
+  first by creation, so an invoice that changes while you page keeps its place. The
+  `X-Total-Count`, `X-Next-Cursor` and `Link: rel="next"` headers describe the page. Without
+  `limit` the endpoint returns every invoice, newest change first, as before. `GET /plan` also
+  lists the ids of invoices nobody has evaluated yet, under `unevaluated`. The payment queue now
+  loads 50 invoices at a time with a Show more button.
+
 ### Changed
 
 - The console is named Arc Payables, like the package, the image and the docs. It was called

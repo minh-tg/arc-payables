@@ -145,7 +145,7 @@ export class ApiError extends Error {
   }
 }
 
-export async function api(path, { method = 'GET', body = null, approval = false } = {}) {
+export async function api(path, { method = 'GET', body = null, approval = false, withHeaders = false } = {}) {
   if (!['demo', 'testnet_tokens', 'oidc'].includes(staffSession.mode)) throw new ApiError(503, { code: 'identity_required', message: 'Authentication is unavailable or must be configured. No shared-token fallback is allowed.' });
   const headers = { Accept: 'application/json' };
   if (!usesOIDC() && apiKey()) headers['X-API-Key'] = apiKey();
@@ -180,7 +180,14 @@ export async function api(path, { method = 'GET', body = null, approval = false 
     const detail = payload && (payload.detail || payload.error) ? (payload.detail || payload.error) : payload;
     throw new ApiError(response.status, detail);
   }
-  return payload;
+  return withHeaders ? { payload, headers: response.headers } : payload;
+}
+
+// One page of a paged list: its rows, the cursor for the next page (null on the last) and the total.
+export async function apiPage(path) {
+  const { payload, headers } = await api(path, { withHeaders: true });
+  const total = headers.get('X-Total-Count');
+  return { items: payload || [], next: headers.get('X-Next-Cursor'), total: total === null ? null : Number(total) };
 }
 
 // Money is printed the way a ledger prints it: thousands separators and at least two decimals. USDC has

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import hashlib
 import hmac
 import json
@@ -13,7 +14,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Annotated, Any
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Request, status
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, PlainTextResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -593,9 +594,49 @@ def create_app(
             "alert_delivery": detail.get("alert_delivery", []),
         }
 
+    def encode_cursor(position: int) -> str:
+        return base64.urlsafe_b64encode(json.dumps([position]).encode()).decode().rstrip("=")
+
+    def decode_cursor(raw: str) -> int:
+        try:
+            # A real cursor is a few dozen characters. Refusing longer input first keeps a crafted
+            # one from reaching the JSON parser, where deep nesting raises RecursionError.
+            if len(raw) > 64:
+                raise ValueError(raw[:64])
+            key = json.loads(base64.urlsafe_b64decode(raw + "=" * (-len(raw) % 4)))
+            # SQLite integers are signed 64-bit; a larger position cannot be one this API issued.
+            if not (isinstance(key, list) and len(key) == 1 and type(key[0]) is int and 0 < key[0] < 2**63):
+                raise ValueError(raw)
+        except ValueError:
+            raise HTTPException(
+                status_code=400,
+                detail={"code": "invalid_cursor", "message": "The cursor is not one this API returned."},
+            ) from None
+        return key[0]
+
     @app.get("/invoices", tags=["invoices"], dependencies=[Depends(require_api_key)])
-    def list_invoices() -> list[dict[str, Any]]:
-        return workflow.list_invoices()
+    def list_invoices(
+        response: Response,
+        limit: Annotated[int | None, Query(ge=1, le=500)] = None,
+        cursor: str | None = None,
+    ) -> list[dict[str, Any]]:
+        """Invoices. Without limit or cursor, every invoice, newest change first, as before.
+
+        With limit (1-500), one page, newest first by creation, so an invoice that changes while
+        someone pages keeps its place: the
+        X-Total-Count header counts all invoices, and while more remain, X-Next-Cursor and a Link
+        header with rel="next" give the cursor for the next page. A cursor without a limit pages by 50.
+        """
+        if limit is None and cursor is None:
+            return workflow.list_invoices()
+        size = limit or 50
+        items, next_key, total = workflow.invoice_page(size, decode_cursor(cursor) if cursor else None)
+        response.headers["X-Total-Count"] = str(total)
+        if next_key is not None:
+            token = encode_cursor(next_key)
+            response.headers["X-Next-Cursor"] = token
+            response.headers["Link"] = f'</invoices?limit={size}&cursor={token}>; rel="next"'
+        return items
 
     @app.post(
         "/invoices", status_code=status.HTTP_201_CREATED, tags=["invoices"], dependencies=[Depends(require_api_key)]
@@ -798,7 +839,11 @@ def create_app(
         guarded payment path.
         """
         prioritiser = PaymentPrioritiser(workflow, planner=build_order_planner(settings))
-        return prioritiser.plan().to_dict()
+        body = prioritiser.plan().to_dict()
+        # The plan previews every invoice, including ones nobody has evaluated. Their ids come with
+        # it, in one query, so a reader can mark those rows as previews. Not part of the plan digest.
+        body["unevaluated"] = workflow.store.unevaluated_invoice_ids()
+        return body
 
     @app.get("/plans", tags=["planning"], dependencies=[Depends(require_api_key)])
     def recorded_payment_plans() -> dict[str, Any]:

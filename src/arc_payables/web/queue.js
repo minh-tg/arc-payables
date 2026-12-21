@@ -1,4 +1,4 @@
-import { actionButton, api, badge, can, collapsible, concept, h, humanizeCode, lede, nextStep, panel, refresh, registerView, sectionHeading, stateTone, table, formatDate, money } from './app.js';
+import { actionButton, api, apiPage, badge, can, collapsible, concept, h, humanizeCode, lede, nextStep, panel, refresh, registerView, sectionHeading, stateTone, table, formatDate, money } from './app.js';
 
 // Two ways in. Importing adopts the accounting record, which is the normal route. Recording a document
 // holds it until a person links it to a payable, because a captured document is not a payable.
@@ -46,8 +46,36 @@ function addPayablePanel() {
   );
 }
 
+// How many invoices the queue shows, and the total when it was read, so a re-render on the same view
+// (Evaluate, Refresh) keeps the rows the reader loaded. The count is raised when Show more is pressed,
+// so a re-render mid-load still loads that page. Opening another view starts again from one page.
+const PAGE = 50;
+let queueShown = { count: PAGE, total: null };
+window.addEventListener('hashchange', () => { queueShown = { count: PAGE, total: null }; });
+
+// The newest invoices. The list is newest first and only ever grows at the top, so keeping the same
+// rows means loading as many as before plus however many arrived since.
+async function loadInvoices({ count, total }) {
+  const first = await apiPage(`/invoices?limit=${Math.min(count, 500)}`);
+  const items = [...first.items];
+  const target = count + (total === null ? 0 : Math.max(0, (first.total ?? total) - total));
+  let next = first.next;
+  while (next && items.length < target) {
+    const page = await apiPage(`/invoices?limit=${Math.min(target - items.length, 500)}&cursor=${encodeURIComponent(next)}`);
+    items.push(...page.items);
+    next = page.next;
+  }
+  return { items, next, total: first.total };
+}
+
 async function renderQueue(root) {
-  const [plan, invoices, history] = await Promise.all([api('/plan'), api('/invoices'), api('/plans')]);
+  // The invoice list is paged: 50 at a time, newest first, and more on request.
+  const [plan, first, history] = await Promise.all([api('/plan'), loadInvoices(queueShown), api('/plans')]);
+  const invoices = [...first.items];
+  let nextCursor = first.next;
+  const total = first.total ?? invoices.length;
+  // A render that finishes after the reader left must not undo the reset made on leaving.
+  if (window.location.hash.startsWith('#/queue')) queueShown = { count: Math.max(invoices.length, PAGE), total };
   // Names read better than ids. /suppliers reads the accounting system per supplier, so the queue
   // renders with ids first and fills names in when that answer arrives, never waiting on it.
   const supplierCells = [];
@@ -56,24 +84,36 @@ async function renderQueue(root) {
     if (id) supplierCells.push([cell, id]);
     return cell;
   };
-  const fillSupplierNames = () => api('/suppliers').then((suppliers) => {
-    const names = new Map((suppliers || []).map((item) => [item.supplier_id, item.name]));
-    for (const [cell, id] of supplierCells) {
-      if (names.get(id) && cell.isConnected) cell.replaceChildren(names.get(id), h('span', { class: 'muted mono', style: 'display: block; font-size: var(--text-xs); margin-top: 2px;' }, id));
-    }
-  }).catch(() => {});
+  // Read once per render and reused for every page, so Show more never asks the accounting system again.
+  let namesRequest = null;
+  const fillSupplierNames = () => {
+    namesRequest ??= api('/suppliers').then((suppliers) => new Map((suppliers || []).map((item) => [item.supplier_id, item.name]))).catch(() => new Map());
+    const pending = supplierCells.splice(0);
+    namesRequest.then((names) => {
+      for (const [cell, id] of pending) {
+        if (names.get(id) && cell.isConnected) cell.replaceChildren(names.get(id), h('span', { class: 'muted mono', style: 'display: block; font-size: var(--text-xs); margin-top: 2px;' }, id));
+      }
+    });
+  };
   // The plan runs a live, read-only decision for every invoice. One nobody has evaluated yet is a
-  // preview, and the row says so.
-  const unevaluated = new Set(invoices.filter(({ state }) => state === 'RECEIVED').map(({ invoice }) => invoice.id));
-  root.append(sectionHeading({ title: 'Payment queue', count: invoices.length }));
+  // preview, and its row says so; /plan lists those ids, whichever page they would sit on.
+  const unevaluated = new Set(plan.unevaluated || []);
+  root.append(sectionHeading({ title: 'Payment queue', count: total }));
 
   const feedback = h('div', { role: 'status', 'aria-live': 'polite' });
   const evaluate = async (invoiceId) => {
+    // Read the place at the press, before any earlier Evaluate can swap the view for Loading….
+    const y = window.scrollY;
+    const view = window.location.hash;
     await api(`/invoices/${encodeURIComponent(invoiceId)}/evaluate`, { method: 'POST' });
+    // The whole view re-renders so the pay order reflects the new decision; keep the reader's place.
+    // refresh() can take a while on a large ledger; if the reader has moved to another view by then,
+    // leave that view where it is.
     await refresh();
+    if (window.location.hash === view) window.scrollTo(0, y);
   };
 
-  const invoiceRows = invoices.map(({ invoice, state, payment }) =>
+  const invoiceRow = ({ invoice, state, payment }) =>
     h(
       'tr',
       {},
@@ -96,14 +136,62 @@ async function renderQueue(root) {
             ? actionButton('Evaluate', () => evaluate(invoice.id), feedback)
             : h('span', { class: 'muted' }, 'Operator role required'),
       ),
-    ),
-  );
+    );
+
+  const headers = ['Invoice', 'Supplier', 'Amount', 'Due', 'State', 'Action'];
+  const invoiceTable = table(headers, invoices.map(invoiceRow));
+  const more = h('div', { class: 'action-row' });
+  // Its own live region: sharing the Evaluate one would let a finished page erase a failed evaluation.
+  const pageStatus = h('div', { role: 'status', 'aria-live': 'polite', class: 'muted' });
+  const showMore = () => {
+    if (!nextCursor) {
+      more.replaceChildren(invoices.length < total ? h('p', { class: 'muted' }, `${invoices.length} of ${total} shown.`) : '');
+      return;
+    }
+    more.replaceChildren(
+      actionButton(`Show ${Math.min(PAGE, total - invoices.length)} more`, async () => {
+        const before = queueShown;
+        const wanted = { count: invoices.length + PAGE, total };
+        queueShown = wanted;
+        let page;
+        try {
+          page = await apiPage(`/invoices?limit=${PAGE}&cursor=${encodeURIComponent(nextCursor)}`);
+        } catch (error) {
+          // Undo only this press: leaving the queue or an Evaluate may have set a newer count since.
+          if (queueShown === wanted) queueShown = before;
+          throw error;
+        }
+        // An Evaluate may have re-rendered the queue meanwhile; it loaded this page itself.
+        if (!invoiceTable.isConnected) return;
+        invoices.push(...page.items);
+        nextCursor = page.next;
+        queueShown = { count: invoices.length, total };
+        // Only the new rows are built; table() labels their cells for the narrow layout, and they
+        // move into the existing body so the rows already shown keep their filled-in names.
+        const added = table(headers, page.items.map(invoiceRow));
+        const newRows = page.items.length ? [...added.querySelectorAll('tbody tr')] : [];
+        invoiceTable.querySelector('tbody').append(...newRows);
+        // The pressed button is replaced below. Move focus on only if the reader has not taken it
+        // somewhere else meanwhile, such as a field they started typing in.
+        const active = document.activeElement;
+        const keepsFocus = active && active !== document.body && !more.contains(active);
+        showMore();
+        fillSupplierNames();
+        if (!keepsFocus) newRows[0]?.querySelector('a')?.focus();
+        pageStatus.replaceChildren(`${newRows.length} more invoices. ${invoices.length} of ${total} shown.`);
+      }, pageStatus),
+      h('span', { class: 'muted' }, ` ${invoices.length} of ${total} shown`),
+    );
+  };
+  showMore();
 
   root.append(
     panel(
       'Invoices in queue',
       lede('Open an invoice to see its evidence and what it still needs.'),
-      table(['Invoice', 'Supplier', 'Amount', 'Due', 'State', 'Action'], invoiceRows),
+      invoiceTable,
+      more,
+      pageStatus,
       feedback,
     ),
   );
