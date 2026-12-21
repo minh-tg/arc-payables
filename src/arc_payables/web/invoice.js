@@ -229,6 +229,20 @@ async function renderInvoice(root, [invoiceId]) {
     // full evidence starts closed instead of listing every failure a second time.
     const caseOpen = caseResult && !(caseResult instanceof Error) && caseResult.status === 'open' && (caseResult.items || []).length > 0;
     const passedCount = material.filter((check) => check.passed).length;
+    // The case lists only what someone has to fix; a check that failed for another reason (an invoice
+    // that is not due yet) is shown here, so closing the full table hides nothing that still fails.
+    if (caseOpen) {
+      const inCase = new Set((caseResult.items || []).map((item) => item.check_code));
+      const alsoFailing = material.filter((check) => !check.passed && !inCase.has(check.code));
+      if (alsoFailing.length) {
+        root.append(panel('Also failing',
+          table(['Check', 'Evidence'], alsoFailing.map((check) => h('tr', {},
+            h('td', {}, h('div', { style: 'font-weight: 500;' }, humanizeCode(check.code))),
+            h('td', {}, check.detail, explainAction('checks', check.code) ? h('p', { class: 'muted' }, explainAction('checks', check.code)) : null),
+          ))),
+        ));
+      }
+    }
     root.append((caseOpen ? collapsible : panel)(caseOpen ? `All evidence checks · ${passedCount}/${material.length} passed` : 'Evidence checks',
       h('p', { class: 'muted' }, `${passedCount}/${material.length} checks passed. Blocking evidence and reviewable exceptions are different decisions.${advisoryNote}`),
       table(['Check', 'Result', 'What you can do', 'Evidence'], [...checks].sort((a, b) => Number(a.passed) - Number(b.passed)).map((check) => {
