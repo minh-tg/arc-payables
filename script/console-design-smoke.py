@@ -20,7 +20,9 @@ except ImportError:
     raise SystemExit(0) from None
 
 BASE_URL = os.environ.get("BASE_URL", "http://127.0.0.1:8097")
-SHOTS = Path(os.environ.get("CONSOLE_DESIGN_SHOTS_DIR", Path(tempfile.gettempdir()) / "arc-payables-console-design-smoke"))
+SHOTS = Path(
+    os.environ.get("CONSOLE_DESIGN_SHOTS_DIR", Path(tempfile.gettempdir()) / "arc-payables-console-design-smoke")
+)
 CHROMIUM_PATH = os.environ.get("CHROMIUM_PATH")
 ROUTES = {
     "overview": "Overview",
