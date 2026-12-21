@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import hashlib
 import hmac
 import json
@@ -13,7 +14,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Annotated, Any
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Request, status
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, PlainTextResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -593,9 +594,43 @@ def create_app(
             "alert_delivery": detail.get("alert_delivery", []),
         }
 
+    def encode_cursor(key: tuple[str, str]) -> str:
+        return base64.urlsafe_b64encode(json.dumps(list(key)).encode()).decode().rstrip("=")
+
+    def decode_cursor(raw: str) -> tuple[str, str]:
+        try:
+            key = json.loads(base64.urlsafe_b64decode(raw + "=" * (-len(raw) % 4)))
+            if not (isinstance(key, list) and len(key) == 2 and all(isinstance(part, str) for part in key)):
+                raise ValueError(raw)
+        except ValueError:
+            raise HTTPException(
+                status_code=400,
+                detail={"code": "invalid_cursor", "message": "The cursor is not one this API returned."},
+            ) from None
+        return key[0], key[1]
+
     @app.get("/invoices", tags=["invoices"], dependencies=[Depends(require_api_key)])
-    def list_invoices() -> list[dict[str, Any]]:
-        return workflow.list_invoices()
+    def list_invoices(
+        response: Response,
+        limit: Annotated[int | None, Query(ge=1, le=500)] = None,
+        cursor: str | None = None,
+    ) -> list[dict[str, Any]]:
+        """Invoices, newest change first.
+
+        Without limit or cursor, every invoice, as before. With limit (1-500), one page: the
+        X-Total-Count header counts all invoices, and while more remain, X-Next-Cursor and a Link
+        header with rel="next" give the cursor for the next page. A cursor without a limit pages by 50.
+        """
+        if limit is None and cursor is None:
+            return workflow.list_invoices()
+        size = limit or 50
+        items, next_key, total = workflow.invoice_page(size, decode_cursor(cursor) if cursor else None)
+        response.headers["X-Total-Count"] = str(total)
+        if next_key is not None:
+            token = encode_cursor(next_key)
+            response.headers["X-Next-Cursor"] = token
+            response.headers["Link"] = f'</invoices?limit={size}&cursor={token}>; rel="next"'
+        return items
 
     @app.post(
         "/invoices", status_code=status.HTTP_201_CREATED, tags=["invoices"], dependencies=[Depends(require_api_key)]

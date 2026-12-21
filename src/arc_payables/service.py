@@ -1361,6 +1361,13 @@ class APWorkflow:
     def list_invoices(self) -> list[dict[str, Any]]:
         return [self.get_invoice(invoice.id) for invoice, _ in self.store.list_invoices()]
 
+    def invoice_page(
+        self, limit: int, after: tuple[str, str] | None = None
+    ) -> tuple[list[dict[str, Any]], tuple[str, str] | None, int]:
+        """One page of the invoice list, as list_invoices shapes each row."""
+        ids, next_key, total = self.store.invoice_page(limit, after)
+        return [self.get_invoice(invoice_id) for invoice_id in ids], next_key, total
+
     def events(self, invoice_id: str) -> list[dict[str, Any]]:
         self._invoice_or_404(invoice_id)
         return self.store.events(invoice_id)

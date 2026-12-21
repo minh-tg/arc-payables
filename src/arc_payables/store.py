@@ -344,8 +344,36 @@ class SQLiteEvidenceStore:
 
     def list_invoices(self) -> list[tuple[InvoiceRecord, str]]:
         with self._connect() as connection:
-            rows = connection.execute("SELECT data_json,state FROM invoices ORDER BY updated_at DESC").fetchall()
+            rows = connection.execute(
+                "SELECT data_json,state FROM invoices ORDER BY updated_at DESC,id DESC"
+            ).fetchall()
         return [(invoice_from_dict(json.loads(row["data_json"])), row["state"]) for row in rows]
+
+    def invoice_page(
+        self, limit: int, after: tuple[str, str] | None = None
+    ) -> tuple[list[str], tuple[str, str] | None, int]:
+        """One page of invoice ids, newest change first, and the key the next page starts after.
+
+        Keyset paging on (updated_at, id): a page never repeats a row of the page before it. An
+        invoice that changes while someone pages moves to the front, so it can be missed until the
+        list is read again from the start.
+        """
+        with self._connect() as connection:
+            total = int(connection.execute("SELECT COUNT(*) FROM invoices").fetchone()[0])
+            if after is None:
+                rows = connection.execute(
+                    "SELECT id,updated_at FROM invoices ORDER BY updated_at DESC,id DESC LIMIT ?", (limit + 1,)
+                ).fetchall()
+            else:
+                rows = connection.execute(
+                    "SELECT id,updated_at FROM invoices WHERE (updated_at,id) < (?,?) "
+                    "ORDER BY updated_at DESC,id DESC LIMIT ?",
+                    (after[0], after[1], limit + 1),
+                ).fetchall()
+        more = len(rows) > limit
+        rows = rows[:limit]
+        next_key = (rows[-1]["updated_at"], rows[-1]["id"]) if more and rows else None
+        return [row["id"] for row in rows], next_key, total
 
     def list_supplier_invoices(self, supplier_id: str, invoice_number: str) -> list[InvoiceRecord]:
         with self._connect() as connection:

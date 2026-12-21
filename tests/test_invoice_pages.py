@@ -1,0 +1,70 @@
+"""Paging the invoice list: GET /invoices?limit=&cursor=."""
+
+from __future__ import annotations
+
+import dataclasses
+import uuid
+
+
+def _add(runtime, count: int) -> list[str]:
+    base = runtime["store"].get_invoice(runtime["legitimate_id"])
+    ids = []
+    for index in range(count):
+        invoice = dataclasses.replace(base, id=f"page-{index:03d}", invoice_number=f"PAGE-{index:03d}")
+        runtime["store"].create_invoice(invoice, str(uuid.uuid4()))
+        ids.append(invoice.id)
+    return ids
+
+
+def _walk(client, limit: int) -> tuple[list[str], list[int]]:
+    seen, totals, cursor = [], [], None
+    while True:
+        url = f"/invoices?limit={limit}" + (f"&cursor={cursor}" if cursor else "")
+        response = client.get(url)
+        assert response.status_code == 200
+        seen += [row["invoice"]["id"] for row in response.json()]
+        totals.append(int(response.headers["X-Total-Count"]))
+        cursor = response.headers.get("X-Next-Cursor")
+        if cursor is None:
+            assert "Link" not in response.headers
+            return seen, totals
+        assert response.headers["Link"] == f'</invoices?limit={limit}&cursor={cursor}>; rel="next"'
+
+
+def test_pages_cover_every_invoice_once_in_the_unpaged_order(runtime):
+    _add(runtime, 23)
+    client = runtime["client"]
+    everything = [row["invoice"]["id"] for row in client.get("/invoices").json()]
+    assert len(everything) == 25
+
+    seen, totals = _walk(client, 7)
+    assert seen == everything
+    assert totals == [25] * 4
+
+
+def test_without_limit_the_list_is_whole_and_carries_no_paging_headers(runtime):
+    response = runtime["client"].get("/invoices")
+    assert len(response.json()) == 2
+    assert "X-Next-Cursor" not in response.headers and "X-Total-Count" not in response.headers
+
+
+def test_a_cursor_without_a_limit_pages_by_fifty(runtime):
+    _add(runtime, 60)
+    client = runtime["client"]
+    first = client.get("/invoices?limit=1")
+    page = client.get(f"/invoices?cursor={first.headers['X-Next-Cursor']}")
+    assert len(page.json()) == 50
+
+
+def test_a_forged_or_broken_cursor_is_refused(runtime):
+    client = runtime["client"]
+    for cursor in ("not-base64!!", "eyJhIjogMX0", "WyJvbmx5LW9uZSJd"):
+        response = client.get(f"/invoices?limit=5&cursor={cursor}")
+        assert response.status_code == 400
+        assert response.json()["detail"]["code"] == "invalid_cursor"
+
+
+def test_a_limit_outside_the_range_is_refused(runtime):
+    client = runtime["client"]
+    assert client.get("/invoices?limit=0").status_code == 422
+    assert client.get("/invoices?limit=501").status_code == 422

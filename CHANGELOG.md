@@ -9,6 +9,8 @@ a release renames that section to the new version.
 
 ### Upgrading
 
+- **One migration runs on start-up:** `014_invoices_page_index.sql` adds an index on the invoice
+  list's order, `(updated_at, id)`. It changes no data.
 - **A reviewer can no longer approve a payment to an unverified supplier wallet.** An invoice whose
   supplier wallet is not verified in the accounting system is now held until it is verified there.
   Before, a reviewer could acknowledge `wallet_unverified` and the worker could then pay the
@@ -16,6 +18,13 @@ a release renames that section to the new version.
   suppliers' wallets in ERPNext, then evaluate their held invoices again. An approval that
   lists `wallet_unverified` in `acknowledged_checks` is refused with 422 `invalid_review_scope`, or
   409 `not_escalated` when the unverified wallet is the only reason the invoice is held.
+
+### Added
+
+- `GET /invoices` pages when you pass `limit` (1 to 500), and `cursor` for the next page. The
+  `X-Total-Count`, `X-Next-Cursor` and `Link: rel="next"` headers describe the page. Without
+  `limit` the endpoint returns every invoice, as before. The payment queue now loads 50 invoices at
+  a time with a Show more button.
 
 ### Changed
 
