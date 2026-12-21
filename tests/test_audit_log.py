@@ -9,6 +9,7 @@ material that could re-authorize a payment.
 from __future__ import annotations
 
 import sqlite3
+from contextlib import closing
 from decimal import Decimal
 
 import pytest
@@ -293,7 +294,7 @@ def test_the_report_never_returns_reusable_authorization_material(runtime):
 
 def test_the_report_carries_the_integrity_verdict_of_the_chain(runtime):
     _settle(runtime, runtime["legitimate_id"])
-    with sqlite3.connect(runtime["settings"].database_path) as connection:
+    with closing(sqlite3.connect(runtime["settings"].database_path)) as connection, connection:
         connection.execute("UPDATE audit_events SET payload_json='{}' WHERE id=1")
 
     report = payment_report(runtime["workflow"], runtime["legitimate_id"])
