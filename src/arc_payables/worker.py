@@ -24,9 +24,10 @@ import signal
 import sys
 import threading
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Any, Callable
+from typing import Any
 
 from .domain import DecisionAction, utcnow
 from .service import APWorkflow, WorkflowError
@@ -614,9 +615,10 @@ def _autopay(workflow: APWorkflow, invoices, remaining: int) -> StepReport:
             summary = {"id": plan_id, "ordered_by": plan.ordered_by, "input_digest": plan.input_digest}
             step.detail.setdefault("plans", []).append(summary)
 
+            # Called only within this iteration, so the loop variables are the current plan's.
             def finish(status: str, **outcome) -> None:
-                workflow.store.finish_payment_plan(plan_id, status, outcome)
-                summary.update(status=status, **outcome)
+                workflow.store.finish_payment_plan(plan_id, status, outcome)  # noqa: B023
+                summary.update(status=status, **outcome)  # noqa: B023
 
             # Persist a changed blocking decision as well as the advice. Reserve allocation
             # exclusions are not review decisions; those remain eligible for a funded later pass.
@@ -776,7 +778,6 @@ def run_forever(
     `sleep` and `on_pass` are injectable so the loop can be tested without waiting and without
     capturing stdout.
     """
-    from .alerting import WebhookSink
 
     stop = stop_event or threading.Event()
     waiter = sleep or (lambda seconds: stop.wait(seconds))

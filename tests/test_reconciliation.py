@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 from eth_abi import encode as abi_encode
 from eth_utils import keccak
+from mainnet_settings import MAINNET as _MAINNET
 
 from arc_payables import reconcile as reconcile_module
 from arc_payables.currency import USDCOnlyConverter
@@ -85,7 +86,7 @@ def _workflow(tmp_path: Path, *, guard: str = GUARD, payer: str = PAYER):
 
 def _settle(workflow, invoice_id: str) -> dict:
     workflow.evaluate(invoice_id)
-    result = workflow.submit_payment(invoice_id)
+    workflow.submit_payment(invoice_id)
     payment = workflow.store.get_payment(invoice_id)
     assert payment is not None
     assert payment["permit"], "the fixture must produce a real permit"
@@ -698,8 +699,6 @@ def test_a_replaced_attempt_that_settled_on_chain_is_reported_against_its_invoic
     assert report.ok is False
     assert [f.invoice_id for f in findings] == [invoice_id]
 
-
-from mainnet_settings import MAINNET as _MAINNET
 
 MAINNET = {**_MAINNET}
 

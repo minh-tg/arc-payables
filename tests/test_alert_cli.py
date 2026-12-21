@@ -10,8 +10,6 @@ from __future__ import annotations
 
 import json
 
-import pytest
-
 from arc_payables.alert_cli import main
 from arc_payables.alerting import WebhookSink
 

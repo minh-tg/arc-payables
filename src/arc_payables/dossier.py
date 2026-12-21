@@ -26,6 +26,7 @@ from typing import Any
 from eth_account import Account
 
 from .domain import (
+    USDC_SCALE,
     AccountingEvidence,
     InvoiceLine,
     InvoiceRecord,
@@ -37,7 +38,6 @@ from .domain import (
     ScreeningStatus,
     SupplierRecord,
     TreasurySnapshot,
-    USDC_SCALE,
     network_label,
 )
 from .policy import compute_evidence_hash

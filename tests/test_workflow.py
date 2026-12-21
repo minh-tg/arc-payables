@@ -5,20 +5,17 @@ import uuid
 from dataclasses import asdict, replace
 from datetime import date, timedelta
 from decimal import Decimal
-from pathlib import Path
 
-from fastapi.testclient import TestClient
 import pytest
 
 from arc_payables.currency import USDCOnlyConverter
-from arc_payables.domain import DecisionAction, InvoiceRecord, ScreeningStatus, USDC_SCALE, WorkflowState
+from arc_payables.domain import USDC_SCALE, DecisionAction, InvoiceRecord, WorkflowState
 from arc_payables.mock_adapters import MockAccountingConnector, MockPaymentProvider
 from arc_payables.policy import DeterministicPolicy, payment_window
 from arc_payables.seed import APPROVED_WALLET, ATTACKER_WALLET, SUPPLIER_ID, seed_demo
 from arc_payables.service import APWorkflow, WorkflowError
 from arc_payables.settings import Settings
 from arc_payables.store import SQLiteEvidenceStore
-
 
 ERP_INVOICE_CURRENCY = "USD"
 # The demo ERP is denominated in USD while invoices settle in USDC at the configured rate.
@@ -75,8 +72,8 @@ def test_legitimate_invoice_is_eligible_and_mock_payment_records_erp(runtime):
     assert evaluated["decision"]["confidence"]["level"] == "HIGH"
     refs = {item["id"] for item in evaluated["decision"]["evidence"]}
     assert f"supplier:{SUPPLIER_ID}:wallet" in refs
-    assert f"po:PO-ACME-2026-001" in refs
-    assert f"receipt:PR-ACME-2026-001" in refs
+    assert "po:PO-ACME-2026-001" in refs
+    assert "receipt:PR-ACME-2026-001" in refs
 
     result = runtime["workflow"].submit_payment(runtime["legitimate_id"])
     assert result["state"] == WorkflowState.ERP_RECORDED.value

@@ -116,7 +116,7 @@ def test_verify_matches_the_published_head_and_reports_uncovered_newer_entries(t
     assert outcome.verdict == "MATCH" and outcome.exit_code == 0
     text = _text(outcome)
     assert f"MATCH  local audit head equals the published head at entry {anchored}" in text
-    assert f"the 2 newer entries are not covered" in text
+    assert "the 2 newer entries are not covered" in text
     assert f"Local head @{anchored}:" in text and "Not proven:" in text
     assert head[:10] + "..." + head[-6:] in text
 

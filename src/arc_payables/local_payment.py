@@ -24,8 +24,9 @@ interface is 6 decimals; they are the same balance, so the measured cost is conv
 from __future__ import annotations
 
 import time
+from collections.abc import Callable
 from dataclasses import replace
-from typing import Any, Callable
+from typing import Any
 
 import httpx
 from eth_abi import encode as abi_encode
@@ -33,7 +34,6 @@ from eth_account import Account
 from eth_utils import keccak, to_checksum_address
 
 from .domain import (
-    USDC_SCALE,
     PaymentPermit,
     PaymentStatus,
     PaymentSubmission,

@@ -11,6 +11,7 @@ import shutil
 from pathlib import Path
 
 import pytest
+from mainnet_settings import MAINNET as _MAINNET
 
 from arc_payables.circle_adapter import CircleAdapterError, CircleDeveloperControlledWalletProvider
 from arc_payables.currency import USDCOnlyConverter
@@ -35,7 +36,6 @@ from arc_payables.store import SQLiteEvidenceStore
 pytestmark = pytest.mark.skipif(not shutil.which("anvil"), reason="anvil (Foundry) is required")
 
 SUPPLIER = "0x1111111111111111111111111111111111111111"
-from mainnet_settings import MAINNET as _MAINNET
 
 MAINNET = {**_MAINNET}
 

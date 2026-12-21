@@ -14,7 +14,7 @@ from arc_payables.accounting import (
     compute_payment_entry_amounts,
     payload_fields,
 )
-from arc_payables.domain import InvoiceRecord, PAYABLE_INVOICE_STATUSES, USDC_SCALE
+from arc_payables.domain import PAYABLE_INVOICE_STATUSES, USDC_SCALE, InvoiceRecord
 from arc_payables.frappe_adapter import FrappeAccountingConnector, FrappeAdapterError
 from arc_payables.ports import PaymentMapping
 from arc_payables.service import APWorkflow
@@ -983,9 +983,9 @@ def test_an_invoice_of_the_configured_company_keeps_its_status():
 
 def test_a_settlement_is_referenced_by_its_own_chain_not_the_configured_network():
     """The reference names the network the payment was signed for, whatever the deployment says now."""
-    from arc_payables.domain import ARC_TESTNET_CHAIN_ID
-
     from mainnet_settings import MAINNET
+
+    from arc_payables.domain import ARC_TESTNET_CHAIN_ID
 
     mainnet = FrappeAccountingConnector(_settings(**MAINNET))
     assert mainnet.payment_reference("0xab", ARC_TESTNET_CHAIN_ID) == "ARC-TESTNET:0xab"

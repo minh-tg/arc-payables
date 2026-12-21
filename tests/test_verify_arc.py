@@ -5,6 +5,7 @@ from pathlib import Path
 
 import httpx
 import pytest
+from mainnet_settings import MAINNET as _MAINNET
 
 from arc_payables.domain import ARC_TESTNET_CHAIN_ID, ARC_TESTNET_USDC
 from arc_payables.settings import Settings
@@ -321,8 +322,6 @@ def test_paymaster_check_stops_after_the_attempt_limit():
     assert check.verdict == "INCONCLUSIVE" and check.exit_code == 3
     assert len(calls) == 4
 
-
-from mainnet_settings import MAINNET as _MAINNET
 
 MAINNET = {**_MAINNET, "payment_provider": "circle"}
 

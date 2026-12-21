@@ -12,7 +12,7 @@ import time
 import pytest
 
 from arc_payables.domain import PaymentPermit
-from arc_payables.pkcs11_signer import PKCS11Error, _InitializeArgs, _initialize
+from arc_payables.pkcs11_signer import PKCS11Error, _initialize, _InitializeArgs
 from arc_payables.security import EIP712PermitSigner, SignerBackendUnavailable, build_permit_signer
 from arc_payables.settings import Settings
 
@@ -127,7 +127,7 @@ def test_pkcs11_factory_fails_closed_without_a_usable_library(tmp_path):
             )
         )
     # A file that is not a loadable PKCS#11 library must fail closed, not be ignored.
-    with pytest.raises(Exception):
+    with pytest.raises(Exception):  # noqa: B017 - the loader's error type differs by platform
         build_permit_signer(
             Settings(
                 _env_file=None,

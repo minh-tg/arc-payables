@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 
 from arc_payables.api import create_app
 from arc_payables.domain import DecisionAction
-from arc_payables.seed import seed_demo, SUPPLIER_ID
+from arc_payables.seed import SUPPLIER_ID, seed_demo
 from arc_payables.settings import Settings
 from arc_payables.store import SQLiteEvidenceStore
 
@@ -127,9 +127,10 @@ def test_there_is_no_event_stream_holding_a_worker_thread_per_tab(runtime):
 
 def test_an_api_key_in_the_query_string_is_not_accepted(tmp_path):
     """A key in a URL is written to access logs and proxy logs. Only the header carries it."""
+    from fastapi.testclient import TestClient
+
     from arc_payables.api import create_app
     from arc_payables.settings import Settings
-    from fastapi.testclient import TestClient
 
     client = TestClient(
         create_app(settings=Settings(_env_file=None, database_path=tmp_path / "q.sqlite3", api_key="query-key"))

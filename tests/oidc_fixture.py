@@ -105,6 +105,7 @@ def fixture_app():
     import os
     from html import escape
     from urllib.parse import urlencode
+
     from fastapi import FastAPI, Request
     from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 

@@ -22,7 +22,7 @@ import os
 import sys
 import tempfile
 from dataclasses import replace
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 
@@ -420,7 +420,7 @@ def main() -> int:
         planner_env["planner_api_key"] = os.environ["PLANNER_API_KEY"]
 
     report = {
-        "checked_at_utc": datetime.now(timezone.utc).isoformat(),
+        "checked_at_utc": datetime.now(UTC).isoformat(),
         "model": model,
         "endpoint_host": base_url.split("//", 1)[-1].split("/", 1)[0],
         "planner_timeout_seconds": Settings(_env_file=None).planner_timeout_seconds,

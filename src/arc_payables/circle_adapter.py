@@ -1,29 +1,28 @@
 from __future__ import annotations
 
-from collections import OrderedDict
 import base64
 import threading
 import time
 import uuid
+from collections import OrderedDict
+from collections.abc import Callable
 from dataclasses import replace
-from datetime import datetime
-from decimal import Decimal, ROUND_CEILING
-from typing import Any, Callable
+from decimal import ROUND_CEILING, Decimal
+from typing import Any
 from urllib.parse import quote
 
 import httpx
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
-from eth_abi import decode
 
 from .crypto_utils import encrypt_circle_entity_secret
 from .domain import (
+    USDC_SCALE,
     PaymentPermit,
     PaymentStatus,
     PaymentSubmission,
     ScreeningStatus,
     TreasurySnapshot,
-    USDC_SCALE,
     add_operation_fee,
     utcnow,
 )
@@ -166,7 +165,7 @@ class CircleDeveloperControlledWalletProvider(PaymentProvider):
     def __init__(
         self,
         settings: Settings,
-        signer: "PermitSigner",
+        signer: PermitSigner,
         client: httpx.Client | None = None,
         rpc_client: httpx.Client | None = None,
     ):

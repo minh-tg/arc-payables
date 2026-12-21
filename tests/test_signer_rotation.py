@@ -15,9 +15,9 @@ from pathlib import Path
 
 import pytest
 
+from arc_payables.currency import USDCOnlyConverter
 from arc_payables.mock_adapters import MockAccountingConnector, MockPaymentProvider
 from arc_payables.policy import DeterministicPolicy
-from arc_payables.currency import USDCOnlyConverter
 from arc_payables.security import EIP712PermitSigner
 from arc_payables.seed import seed_demo
 from arc_payables.service import APWorkflow

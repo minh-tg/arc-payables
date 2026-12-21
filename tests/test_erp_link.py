@@ -7,16 +7,13 @@ or approval of the captured document for that accounting record.
 
 from __future__ import annotations
 
-import asyncio
-import json
 import uuid
-from dataclasses import asdict, replace
-from datetime import date
+from dataclasses import replace
 
 import pytest
 
-from arc_payables.domain import DecisionAction, InvoiceRecord, USDC_SCALE, WorkflowState
-from arc_payables.seed import APPROVED_WALLET, ATTACKER_WALLET, SUPPLIER_ID
+from arc_payables.domain import USDC_SCALE, DecisionAction, InvoiceRecord, WorkflowState
+from arc_payables.seed import APPROVED_WALLET, ATTACKER_WALLET
 from arc_payables.service import WorkflowError
 
 REVIEWER_TOKEN = "review-token-for-linking"

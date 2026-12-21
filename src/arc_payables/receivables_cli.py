@@ -34,7 +34,7 @@ def main() -> None:
         receivables = workflow.accounting.list_receivables()
     except Exception as exc:
         print(f"Could not read receivables: {type(exc).__name__}: {exc}")
-        raise SystemExit(1)
+        raise SystemExit(1) from None
     if not receivables:
         print("No open receivables. The forecast counts outflows only.")
         return

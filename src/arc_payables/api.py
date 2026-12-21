@@ -8,9 +8,9 @@ import logging
 import re
 import time
 import uuid
-from pathlib import Path
 from datetime import date
 from decimal import Decimal
+from pathlib import Path
 from typing import Annotated, Any
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request, status
@@ -20,17 +20,18 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from . import __version__
-from .auth import MUTATIONS, OIDCAuth, fail as auth_fail, mount_auth
 from .attention import build_attention
 from .audit_log import list_payments, payment_report, verify_payment
-from .circle_adapter import CircleNotificationKeyUnavailable, CircleNotificationKeys, verify_notification_signature
+from .auth import MUTATIONS, OIDCAuth, mount_auth
+from .auth import fail as auth_fail
+from .circle_adapter import CircleNotificationKeys, CircleNotificationKeyUnavailable, verify_notification_signature
 from .deliberation import build_order_planner
 from .domain import InvoiceLine, InvoiceRecord, WorkflowState, usdc_to_units
 from .forecast import build_forecast
+from .metrics import collect, render
 from .monitoring import rescreen_suppliers, supplier_risk_overview
 from .prioritisation import PaymentPrioritiser
-from .metrics import collect, render
-from .runtime import DisabledPaymentProvider, build_workflow
+from .runtime import build_workflow
 from .service import WorkflowError
 from .settings import Settings, get_settings
 from .setup_check import inventory, live_checks

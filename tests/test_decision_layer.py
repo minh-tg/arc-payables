@@ -15,7 +15,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from arc_payables.agent import EvidenceDecisionAgent, JUDGEMENT_CODES
+from arc_payables.agent import JUDGEMENT_CODES, EvidenceDecisionAgent
 from arc_payables.api import create_app
 from arc_payables.currency import USDCOnlyConverter
 from arc_payables.deliberation import (

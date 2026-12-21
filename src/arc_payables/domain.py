@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from enum import StrEnum
 from typing import Any
@@ -116,7 +116,7 @@ def retry_backoff_seconds(attempts: int, *, base: int = 60, cap: int = 3600) -> 
 
 
 def utcnow() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 def usdc_to_units(value: Decimal | str | int) -> int:

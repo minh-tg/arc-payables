@@ -1,8 +1,8 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timezone
-from decimal import Decimal, ROUND_HALF_UP
+from datetime import UTC, datetime
+from decimal import ROUND_HALF_UP, Decimal
 
 from .domain import USDC_DECIMALS
 
@@ -184,8 +184,8 @@ class OracleCurrencyConverter(MultiCurrencyConverter):
     def update_quote(self, quote: OracleRateQuote, now: datetime | None = None) -> None:
         """Ingest a fresh oracle quote after freshness and slippage validation."""
         curr = quote.currency.upper()
-        current_time = now or datetime.now(timezone.utc)
-        quote_time = quote.timestamp if quote.timestamp.tzinfo else quote.timestamp.replace(tzinfo=timezone.utc)
+        current_time = now or datetime.now(UTC)
+        quote_time = quote.timestamp if quote.timestamp.tzinfo else quote.timestamp.replace(tzinfo=UTC)
 
         age = (current_time - quote_time).total_seconds()
         if age > self.max_age_seconds:
@@ -222,7 +222,7 @@ class OracleCurrencyConverter(MultiCurrencyConverter):
         if rate.updated_at is None:
             # Baseline configured rate without explicit oracle quote
             return True
-        current_time = now or datetime.now(timezone.utc)
+        current_time = now or datetime.now(UTC)
         age = (current_time - rate.updated_at).total_seconds()
         return 0 <= age <= self.max_age_seconds
 

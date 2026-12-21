@@ -29,9 +29,8 @@ from datetime import date, timedelta
 from typing import Any
 
 from .agent import EvidenceDecisionAgent
-from .domain import DecisionAction, InvoiceRecord, USDC_SCALE, units_to_usdc
+from .domain import USDC_SCALE, DecisionAction, InvoiceRecord, WorkflowState, units_to_usdc
 from .service import WorkflowError, invoice_fingerprint
-from .domain import WorkflowState
 
 #: Codes recorded for invoices that are visible in a plan but not payable.
 EXCLUDED_NOT_ELIGIBLE = "not_payable_now"
@@ -406,7 +405,7 @@ class PaymentPrioritiser:
         trace = {**trace, "outcome": "used"}
         by_id = {item["invoice"].id: item for item in payable}
         reordered = [dict(by_id[invoice_id]) for invoice_id, _reason in order_ids]
-        for position, (invoice_id, reason) in enumerate(order_ids):
+        for position, (_invoice_id, reason) in enumerate(order_ids):
             reordered[position]["reason"] = reason
         return reordered, [trace]
 

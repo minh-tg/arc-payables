@@ -7,23 +7,21 @@ See ERPNext/Frappe v15 schemas and frappe/client.py for the independent contract
 
 from __future__ import annotations
 
+import json
 from copy import deepcopy
 from decimal import Decimal
-import json
 from urllib.parse import unquote
 
 import httpx
 import pytest
 
 from arc_payables.erpnext_bootstrap import (
-    BootstrapError,
-    FEE_ACCOUNT_NAME,
-    FrappeClient,
     SEED_FIELD,
-    SETTLEMENT_ACCOUNT_NAME,
     SUPPLIER_WALLET_FIELD,
     SUPPLIER_WALLET_VERIFIED_FIELD,
     TRANSACTION_TYPES,
+    BootstrapError,
+    FrappeClient,
     bootstrap,
     main,
 )

@@ -1,9 +1,9 @@
 """The guided console is a real workflow, never a shortcut around payment safety."""
 
-from pathlib import Path
 import json
 import shutil
 import subprocess
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient

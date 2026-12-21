@@ -31,7 +31,7 @@ import os
 import sys
 import tempfile
 from dataclasses import replace
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 
@@ -39,7 +39,7 @@ import httpx
 
 from arc_payables.currency import USDCOnlyConverter
 from arc_payables.deliberation import DeliberatingPlanner, DualProcessDecisionAgent
-from arc_payables.domain import DecisionAction, USDC_SCALE
+from arc_payables.domain import USDC_SCALE, DecisionAction
 from arc_payables.mock_adapters import MockAccountingConnector, MockPaymentProvider
 from arc_payables.policy import DeterministicPolicy
 from arc_payables.prioritisation import PaymentPrioritiser, allocate
@@ -378,13 +378,13 @@ def _add_payable(
 # --------------------------------------------------------------------------------------
 
 
-def run_case(case: dict, texts: dict, tmp: Path, factory: "_ModelFactory") -> dict:
+def run_case(case: dict, texts: dict, tmp: Path, factory: _ModelFactory) -> dict:
     if case.get("kind") == "ordering":
         return _run_ordering_case(case, tmp, factory)
     return _run_decision_case(case, texts, tmp, factory)
 
 
-def _run_decision_case(case: dict, texts: dict, tmp: Path, factory: "_ModelFactory") -> dict:
+def _run_decision_case(case: dict, texts: dict, tmp: Path, factory: _ModelFactory) -> dict:
     settings = _settings(tmp, case, factory.planner)
     store = SQLiteEvidenceStore(settings.database_path)
     store.initialize()
@@ -425,7 +425,7 @@ def _run_decision_case(case: dict, texts: dict, tmp: Path, factory: "_ModelFacto
     }
 
 
-def _run_ordering_case(case: dict, tmp: Path, factory: "_ModelFactory") -> dict:
+def _run_ordering_case(case: dict, tmp: Path, factory: _ModelFactory) -> dict:
     settings = _settings(tmp, case, factory.planner, min_reserve_usdc=Decimal("0"))
     store = SQLiteEvidenceStore(settings.database_path)
     store.initialize()
@@ -685,7 +685,7 @@ def _expected_token(expected) -> str:
 def build_report(document: dict, results: list[dict], mode: dict) -> dict:
     summary = summarize(results)
     return {
-        "checked_at_utc": datetime.now(timezone.utc).isoformat(),
+        "checked_at_utc": datetime.now(UTC).isoformat(),
         "case_set_version": document["version"],
         "case_count": summary["case_count"],
         "mode": mode,

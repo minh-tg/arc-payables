@@ -13,6 +13,7 @@ from decimal import Decimal
 
 import pytest
 from fastapi.testclient import TestClient
+from test_worker import _extra_eligible_invoice
 
 from arc_payables.audit_log import (
     FAILED,
@@ -26,8 +27,6 @@ from arc_payables.audit_log import (
 )
 from arc_payables.domain import WorkflowState
 from arc_payables.settings import Settings
-
-from test_worker import _extra_eligible_invoice
 
 
 def _client(runtime) -> TestClient:

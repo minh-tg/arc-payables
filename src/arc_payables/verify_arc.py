@@ -12,7 +12,6 @@ guard with no cap configured is not a guarded guard.
 from __future__ import annotations
 
 import argparse
-import sys
 import time
 from collections.abc import Callable
 from dataclasses import dataclass

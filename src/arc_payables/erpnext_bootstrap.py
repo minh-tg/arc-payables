@@ -12,15 +12,15 @@ ERPNext. Provisioning permissions/credentials must not be given to the agent/run
 from __future__ import annotations
 
 import argparse
-from copy import deepcopy
-from datetime import date
-from decimal import Decimal, InvalidOperation
 import hashlib
 import json
 import os
 import re
 import shlex
 import sys
+from copy import deepcopy
+from datetime import date
+from decimal import Decimal, InvalidOperation
 from typing import Any
 from urllib.parse import quote, urlsplit
 
@@ -57,7 +57,7 @@ def check(doc: dict, expected: dict, label: str) -> None:
         if isinstance(value, list):
             if not isinstance(actual, list) or len(actual) != len(value):
                 raise BootstrapError(f"{label}: conflicting {field}")
-            for row, wanted in zip(actual, value):
+            for row, wanted in zip(actual, value, strict=True):
                 if not isinstance(row, dict):
                     raise BootstrapError(f"{label}: invalid {field}")
                 check(row, wanted, label)

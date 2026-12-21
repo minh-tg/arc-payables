@@ -6,13 +6,14 @@ then the autopay step refuses and fails, so the pass reports degraded and the op
 
 from __future__ import annotations
 
+from mainnet_settings import MAINNET
+
 from arc_payables import worker
 from arc_payables.mock_adapters import MockAccountingConnector, MockPaymentProvider
 from arc_payables.runtime import build_workflow
 from arc_payables.seed import seed_demo
 from arc_payables.settings import Settings
 from arc_payables.store import SQLiteEvidenceStore
-from mainnet_settings import MAINNET
 
 
 def _mainnet_workflow(tmp_path, **overrides):

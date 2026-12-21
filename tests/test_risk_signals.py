@@ -20,10 +20,10 @@ import pytest
 
 from arc_payables.currency import USDCOnlyConverter
 from arc_payables.domain import (
+    USDC_SCALE,
     DecisionAction,
     InvoiceHistory,
     SettledPayment,
-    USDC_SCALE,
 )
 from arc_payables.mock_adapters import MockAccountingConnector, MockPaymentProvider
 from arc_payables.policy import (
@@ -36,11 +36,10 @@ from arc_payables.policy import (
 )
 from arc_payables.ports import AgentRecommendation
 from arc_payables.prioritisation import PaymentPrioritiser
-from arc_payables.seed import seed_demo
+from arc_payables.seed import _erp_payable, _replace_amount, seed_demo
 from arc_payables.service import APWorkflow
 from arc_payables.settings import Settings
 from arc_payables.store import SQLiteEvidenceStore
-from arc_payables.seed import _erp_payable, _replace_amount
 
 TODAY = date.today()
 ROOT = Path(__file__).resolve().parents[1]

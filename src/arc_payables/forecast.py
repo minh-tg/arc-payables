@@ -22,7 +22,7 @@ from dataclasses import dataclass, field
 from datetime import date, timedelta
 from typing import Any
 
-from .domain import USDC_SCALE, WorkflowState, units_to_usdc
+from .domain import WorkflowState, units_to_usdc
 from .prioritisation import PaymentPrioritiser
 
 #: Workflow states in which the money has already left, or is on its way out.

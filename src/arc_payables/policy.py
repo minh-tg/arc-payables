@@ -4,11 +4,13 @@ import hashlib
 import statistics
 import unicodedata
 from dataclasses import asdict
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
 from .domain import (
+    PAYABLE_INVOICE_STATUSES,
+    USDC_SCALE,
     AccountingEvidence,
     ConfidenceAssessment,
     Decision,
@@ -16,12 +18,10 @@ from .domain import (
     EvidenceRef,
     InvoiceHistory,
     InvoiceRecord,
-    PAYABLE_INVOICE_STATUSES,
     PolicyCheck,
     ScreeningStatus,
     SettledPayment,
     TreasurySnapshot,
-    USDC_SCALE,
     WorkflowState,
     is_evm_address,
     units_to_usdc,
@@ -1086,9 +1086,9 @@ class DeterministicPolicy:
         if reserve_breach and not _human_ack(current_approval, "cash_reserve"):
             missing.append("Human review of the configured cash-reserve breach.")
 
-        from datetime import datetime, timezone
+        from datetime import datetime
 
-        age_seconds = (datetime.now(timezone.utc) - treasury.captured_at).total_seconds()
+        age_seconds = (datetime.now(UTC) - treasury.captured_at).total_seconds()
         fresh = 0 <= age_seconds <= self.settings.max_treasury_snapshot_age_seconds
         checks.append(
             PolicyCheck(

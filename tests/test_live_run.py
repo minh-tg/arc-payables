@@ -19,8 +19,8 @@ from arc_payables.live_run import preflight
 from arc_payables.local_payment import LocalKeyPaymentProvider
 from arc_payables.mock_adapters import MockAccountingConnector
 from arc_payables.policy import DeterministicPolicy
-from arc_payables.seed import seed_demo
 from arc_payables.security import EIP712PermitSigner
+from arc_payables.seed import seed_demo
 from arc_payables.service import APWorkflow
 from arc_payables.settings import Settings
 from arc_payables.store import SQLiteEvidenceStore

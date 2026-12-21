@@ -6,7 +6,7 @@ import sqlite3
 import time
 import uuid
 from dataclasses import asdict
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
 
@@ -799,7 +799,7 @@ class SQLiteEvidenceStore:
             return None
         updated = datetime.fromisoformat(row["updated_at"])
         if updated.tzinfo is None:
-            updated = updated.replace(tzinfo=timezone.utc)
+            updated = updated.replace(tzinfo=UTC)
         return (utcnow() - updated).total_seconds()
 
     def find_payment_by_operation(self, provider_transaction_id: str) -> tuple[str, dict] | None:

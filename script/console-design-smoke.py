@@ -9,14 +9,15 @@ from __future__ import annotations
 
 import json
 import os
-from pathlib import Path
 import tempfile
+from pathlib import Path
 
 try:
-    from playwright.sync_api import Error as PlaywrightError, Page, sync_playwright
+    from playwright.sync_api import Error as PlaywrightError
+    from playwright.sync_api import Page, sync_playwright
 except ImportError:
     print("SKIP  Playwright is not installed")
-    raise SystemExit(0)
+    raise SystemExit(0) from None
 
 BASE_URL = os.environ.get("BASE_URL", "http://127.0.0.1:8097")
 SHOTS = Path(os.environ.get("CONSOLE_DESIGN_SHOTS_DIR", Path(tempfile.gettempdir()) / "tameion-console-design-smoke"))

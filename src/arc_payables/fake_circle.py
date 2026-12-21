@@ -38,7 +38,6 @@ from Crypto.PublicKey import RSA
 from eth_account import Account
 from eth_utils import to_checksum_address
 
-from .crypto_utils import encrypt_circle_entity_secret
 from .domain import ARC_TESTNET_CHAIN_ID, ARC_TESTNET_USDC, USDC_SCALE
 from .evm import encode_used, selector
 
@@ -92,7 +91,7 @@ class AnvilChain:
         self.guard_address: str | None = None
 
     # -- lifecycle ---------------------------------------------------------------------
-    def start(self, timeout: float = 30.0) -> "AnvilChain":
+    def start(self, timeout: float = 30.0) -> AnvilChain:
         if shutil.which(self.binary) is None:
             raise FakeExecutorError(f"{self.binary} is not installed; install Foundry to run the fake executor")
         self.process = subprocess.Popen(
@@ -134,7 +133,7 @@ class AnvilChain:
                 self.process.kill()
         self.process = None
 
-    def __enter__(self) -> "AnvilChain":
+    def __enter__(self) -> AnvilChain:
         return self.start()
 
     def __exit__(self, *exc) -> None:
@@ -337,7 +336,7 @@ class FakeCircleApi:
         self._thread: threading.Thread | None = None
 
     # -- lifecycle ---------------------------------------------------------------------
-    def start(self) -> "FakeCircleApi":
+    def start(self) -> FakeCircleApi:
         api = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -419,7 +418,7 @@ class FakeCircleApi:
             self._server.server_close()
         self._server = None
 
-    def __enter__(self) -> "FakeCircleApi":
+    def __enter__(self) -> FakeCircleApi:
         return self.start()
 
     def __exit__(self, *exc) -> None:
@@ -512,7 +511,7 @@ def main() -> None:
         print("")
         print("Point a local backend at it with:")
         print("  PAYMENT_PROVIDER=circle")
-        print(f"  CIRCLE_API_KEY=fake-circle-key")
+        print("  CIRCLE_API_KEY=fake-circle-key")
         print(f"  CIRCLE_ENTITY_SECRET={DEFAULT_ENTITY_SECRET}")
         print(f"  CIRCLE_WALLET_ID={api.state.wallet_id}")
         print(f"  CIRCLE_WALLET_ADDRESS={chain.wallet.address}")

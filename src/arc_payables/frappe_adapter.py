@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import date, datetime
+from datetime import date
 from decimal import Decimal, InvalidOperation
 from typing import Any
 from urllib.parse import quote
@@ -16,6 +16,7 @@ from .accounting import (
     payload_fields,
 )
 from .domain import (
+    USDC_SCALE,
     AccountingEvidence,
     ERPWriteResult,
     InvoiceLine,
@@ -26,12 +27,9 @@ from .domain import (
     ReceiptLine,
     ScreeningStatus,
     SupplierRecord,
-    USDC_SCALE,
-    utcnow,
 )
 from .ports import PaymentMapping, Receivable
 from .settings import Settings
-
 
 PAYMENT_REFERENCE = "{prefix}:{tx_hash}"
 """Reference number on the Payment Entry: the Arc transaction that settled it, prefixed with its
@@ -47,7 +45,7 @@ so the books must not present it as an Arc transaction."""
 SIMULATED_FEE_REFERENCE = "SIMULATED-FEE:{tx_hash}"
 
 
-def create_accounting_connector(settings, store) -> "FrappeAccountingConnector":
+def create_accounting_connector(settings, store) -> FrappeAccountingConnector:
     """Entry-point factory for ACCOUNTING_PROVIDER=frappe."""
     return FrappeAccountingConnector(settings)
 

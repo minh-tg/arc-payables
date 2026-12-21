@@ -13,7 +13,6 @@ from decimal import Decimal
 from pathlib import Path
 
 import pytest
-
 from fastapi.testclient import TestClient
 
 from arc_payables.api import create_app
@@ -310,7 +309,7 @@ def _oklch_luminance(lightness: float, chroma: float, hue: float) -> float:
 
     a = chroma * math.cos(math.radians(hue))
     b = chroma * math.sin(math.radians(hue))
-    l = (lightness + 0.3963377774 * a + 0.2158037573 * b) ** 3
+    l = (lightness + 0.3963377774 * a + 0.2158037573 * b) ** 3  # noqa: E741 - OKLab's l, m, s
     m = (lightness - 0.1055613458 * a - 0.0638541728 * b) ** 3
     s = (lightness - 0.0894841775 * a - 1.2914855480 * b) ** 3
     red = 4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s

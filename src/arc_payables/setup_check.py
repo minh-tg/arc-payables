@@ -523,7 +523,7 @@ def inventory(settings: Any) -> dict[str, Any]:
     flagged: list[str] = []
     for group in groups:
         rows = _rows(group, settings)
-        for requirement, row in zip(group.requirements, rows):
+        for requirement, row in zip(group.requirements, rows, strict=True):
             if row["state"] == "missing" and requirement.required:
                 missing.append(row["env"])
             elif row["state"] == "demo_default":
@@ -534,7 +534,7 @@ def inventory(settings: Any) -> dict[str, Any]:
                 "summary": group.summary,
                 "complete": not any(
                     row["state"] == "missing" and requirement.required
-                    for requirement, row in zip(group.requirements, rows)
+                    for requirement, row in zip(group.requirements, rows, strict=True)
                 ),
                 "requirements": rows,
             }
@@ -549,7 +549,7 @@ def inventory(settings: Any) -> dict[str, Any]:
 
 def live_checks(workflow: Any, settings: Any, *, rpc: Any | None = None) -> dict[str, Any]:
     """Probe what can only be confirmed against the world. Read-only; nothing is signed or sent."""
-    from .verify_arc import RpcClient, provider_view, verify
+    from .verify_arc import provider_view, verify
 
     checks: list[dict[str, Any]] = []
 

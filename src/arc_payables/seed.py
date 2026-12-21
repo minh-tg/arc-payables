@@ -7,7 +7,7 @@ from dataclasses import asdict
 from datetime import date, timedelta
 from decimal import Decimal
 
-from .domain import InvoiceLine, InvoiceRecord, USDC_SCALE, utcnow
+from .domain import USDC_SCALE, InvoiceLine, InvoiceRecord
 from .settings import get_settings
 from .store import SQLiteEvidenceStore
 

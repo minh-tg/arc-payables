@@ -5,7 +5,7 @@ import threading
 import time
 import uuid
 from dataclasses import replace
-from datetime import date, datetime
+from datetime import date
 from decimal import Decimal
 from typing import Any
 
@@ -13,11 +13,12 @@ from eth_account import Account
 
 from .accounting import CENT, bookable_fee_amount
 from .domain import (
+    PAYABLE_INVOICE_STATUSES,
+    USDC_SCALE,
     AccountingEvidence,
     ERPWriteResult,
     InvoiceLine,
     InvoiceRecord,
-    PAYABLE_INVOICE_STATUSES,
     PaymentPermit,
     PaymentStatus,
     PaymentSubmission,
@@ -28,7 +29,6 @@ from .domain import (
     ScreeningStatus,
     SupplierRecord,
     TreasurySnapshot,
-    USDC_SCALE,
     add_operation_fee,
     is_evm_address,
     utcnow,
@@ -38,14 +38,7 @@ from .security import EIP712PermitSigner
 from .store import SQLiteEvidenceStore
 
 
-class MockAccountingConnector:
-    def __init__(self, store: SQLiteEvidenceStore):
-        self.store = store
-        self.entries: dict[str, dict[str, Any]] = {}
-        self.fail_next_write = False
-
-
-def create_accounting_connector(settings, store) -> "MockAccountingConnector":
+def create_accounting_connector(settings, store) -> MockAccountingConnector:
     """Entry-point factory for ACCOUNTING_PROVIDER=mock."""
     return MockAccountingConnector(
         store,

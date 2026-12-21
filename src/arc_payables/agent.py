@@ -21,7 +21,7 @@ from __future__ import annotations
 
 from decimal import Decimal
 
-from .domain import DecisionAction, PAYABLE_INVOICE_STATUSES
+from .domain import PAYABLE_INVOICE_STATUSES, DecisionAction
 from .ports import AgentRecommendation
 
 #: Observations that a slower deliberating layer may revisit, because they are trade-offs

@@ -10,12 +10,12 @@ from __future__ import annotations
 from typing import Any
 
 from .circle_adapter import CircleDeveloperControlledWalletProvider
-from .currency import MultiCurrencyConverter, USDCOnlyConverter
-from .ports import CurrencyConverter
+from .currency import USDCOnlyConverter
 from .domain import ScreeningStatus
 from .local_payment import LocalKeyPaymentProvider
 from .mock_adapters import MockPaymentProvider
 from .policy import DeterministicPolicy
+from .ports import CurrencyConverter
 from .screening import build_screening_provider
 from .security import EIP712PermitSigner, build_permit_signer
 from .service import APWorkflow

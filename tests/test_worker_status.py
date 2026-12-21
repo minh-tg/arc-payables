@@ -26,7 +26,6 @@ def _client_with_key(runtime) -> tuple[TestClient, str]:
         database_path=runtime["settings"].database_path,
         api_key=key,
     )
-    from arc_payables.api import create_app
 
     app = create_app(
         settings=settings,

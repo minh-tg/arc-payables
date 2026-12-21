@@ -7,12 +7,11 @@ screening is unclear) is untouched unless the operator explicitly opts into redu
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 from test_prioritisation import _add_invoice, _workspace
 
-from arc_payables.domain import ScreeningStatus, USDC_SCALE, WorkflowState
+from arc_payables.domain import USDC_SCALE, ScreeningStatus, WorkflowState
 from arc_payables.monitoring import rescreen_suppliers, supplier_risk_overview
 from arc_payables.screening import FixtureScreeningProvider
 from arc_payables.seed import APPROVED_WALLET, seed_demo

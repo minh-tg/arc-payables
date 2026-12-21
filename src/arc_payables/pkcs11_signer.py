@@ -24,7 +24,6 @@ from eth_keys import keys
 from .domain import PaymentPermit
 from .security import SignerBackendUnavailable, permit_typed_message
 
-
 SECP256K1_N = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141
 
 

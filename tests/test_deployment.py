@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import yaml
@@ -69,7 +69,7 @@ def test_worker_healthcheck_detects_missing_stale_and_recent_passes(tmp_path: Pa
 
     store = SQLiteEvidenceStore(database)
     store.initialize()
-    now = datetime(2026, 10, 1, tzinfo=timezone.utc)
+    now = datetime(2026, 10, 1, tzinfo=UTC)
     store.record_worker_run(
         (now - timedelta(seconds=901)).isoformat(),
         (now - timedelta(seconds=900)).isoformat(),

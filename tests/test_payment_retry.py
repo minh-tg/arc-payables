@@ -432,9 +432,8 @@ def test_a_failed_invoice_is_in_the_plan_and_the_forecast_as_owed_but_not_agent_
 
 def test_a_failed_invoice_still_blocks_a_duplicate_numbered_invoice(runtime):
     """A failed payment leaves the bill owed and retryable, so a second copy must not be paid."""
-    from dataclasses import replace
-
     import uuid as _uuid
+    from dataclasses import replace
 
     invoice_id = _fail_first_attempt(runtime)
     original = runtime["store"].get_invoice(invoice_id)

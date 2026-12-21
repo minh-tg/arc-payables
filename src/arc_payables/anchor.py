@@ -24,8 +24,9 @@ import argparse
 import os
 import sys
 import time
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from typing import Any, Callable, Mapping
+from typing import Any
 
 from eth_abi import decode, encode
 from eth_account import Account

@@ -6,7 +6,8 @@ import sys
 
 import pytest
 
-from arc_payables import runtime, settings as settings_module, worker
+from arc_payables import runtime, worker
+from arc_payables import settings as settings_module
 from arc_payables.settings import Settings
 from arc_payables.worker import _build_parser, _cli_or_setting
 

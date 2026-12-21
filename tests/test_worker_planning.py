@@ -7,13 +7,13 @@ from dataclasses import replace
 from decimal import Decimal
 
 import pytest
+from test_prioritisation import _add_invoice, _reversing_planner, _workspace
 
 from arc_payables import worker
-from arc_payables.domain import DecisionAction, USDC_SCALE, WorkflowState
+from arc_payables.domain import USDC_SCALE, DecisionAction, WorkflowState
 from arc_payables.prioritisation import PaymentPrioritiser
 from arc_payables.seed import APPROVED_WALLET
 from arc_payables.store import SQLiteEvidenceStore
-from test_prioritisation import _add_invoice, _reversing_planner, _workspace
 
 
 def _queue(tmp_path, *, headroom=100):
@@ -369,6 +369,7 @@ def test_continuously_changing_inputs_are_bounded_without_payment(tmp_path, monk
 def test_concurrent_authorizations_cannot_both_spend_the_same_headroom(tmp_path, monkeypatch):
     from concurrent.futures import ThreadPoolExecutor
     from threading import Barrier
+
     from arc_payables.service import WorkflowError
 
     _, store, workflow, provider, discount, overdue = _queue(tmp_path)

@@ -15,11 +15,10 @@ from decimal import Decimal
 from pathlib import Path
 
 import httpx
-import pytest
 
 from arc_payables.currency import USDCOnlyConverter
 from arc_payables.deliberation import DeliberatingPlanner, build_order_planner
-from arc_payables.domain import DecisionAction, USDC_SCALE
+from arc_payables.domain import USDC_SCALE, DecisionAction
 from arc_payables.mock_adapters import MockAccountingConnector, MockPaymentProvider
 from arc_payables.policy import DeterministicPolicy
 from arc_payables.prioritisation import EXCLUDED_BELOW_RESERVE, EXCLUDED_NOT_ELIGIBLE, PaymentPrioritiser, plan_digest

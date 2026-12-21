@@ -210,8 +210,8 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def validate_identity_configuration(self):
-        from urllib.parse import urlsplit
         from ipaddress import ip_address
+        from urllib.parse import urlsplit
 
         if self.environment.strip().lower() == "production" and self.auth_mode != "oidc":
             raise ValueError("Production requires AUTH_MODE=oidc.")

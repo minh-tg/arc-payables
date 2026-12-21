@@ -34,10 +34,11 @@ import sqlite3
 import subprocess
 import sys
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 from .security import recover_digest_signer
 
@@ -63,7 +64,7 @@ class BackupError(RuntimeError):
 
 
 def _utc_stamp(moment: datetime) -> str:
-    return moment.astimezone(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    return moment.astimezone(UTC).strftime("%Y%m%dT%H%M%SZ")
 
 
 def _sha256(path: Path) -> str:
@@ -209,7 +210,7 @@ def create_backup(
     if not source.exists():
         raise BackupError(f"database {source} does not exist")
     target_dir.mkdir(parents=True, exist_ok=True)
-    moment = (now or (lambda: datetime.now(timezone.utc)))()
+    moment = (now or (lambda: datetime.now(UTC)))()
     stem = f"arc-payables-{_utc_stamp(moment)}" + (f"-{label}" if label else "")
     final_path = target_dir / f"{stem}{BACKUP_SUFFIX}"
     manifest_path = target_dir / f"{stem}{MANIFEST_SUFFIX}"
@@ -243,7 +244,7 @@ def create_backup(
     elapsed = time.monotonic() - started
 
     manifest = {
-        "created_at": moment.astimezone(timezone.utc).isoformat(),
+        "created_at": moment.astimezone(UTC).isoformat(),
         "source": str(source),
         "backup": final_path.name,
         "size_bytes": final_path.stat().st_size,
@@ -281,7 +282,7 @@ def create_backup(
                 f"the off-host hook did not finish within {hook_timeout_seconds}s; the backup exists "
                 f"locally at {final_path} but was NOT shipped, so this run is not a completed "
                 "off-host backup"
-            )
+            ) from None
         manifest["hook"] = {"command": hook, "returncode": process.returncode}
         if process.returncode != 0:
             manifest["hook"]["error"] = (hook_stderr or hook_stdout or "")[:400]
@@ -450,7 +451,7 @@ def restore_drill(
         "backup": str(source),
         "restored_to": str(destination),
         "restore_seconds": round(elapsed, 3),
-        "checked_at": (now or (lambda: datetime.now(timezone.utc)))().astimezone(timezone.utc).isoformat(),
+        "checked_at": (now or (lambda: datetime.now(UTC)))().astimezone(UTC).isoformat(),
         "manifest_created_at": manifest.get("created_at"),
         "database": report,
         "checkpoint": manifest.get("database", {}).get("recovery_point"),

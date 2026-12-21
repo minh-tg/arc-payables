@@ -12,10 +12,8 @@ import uuid
 from datetime import datetime, timedelta
 from decimal import Decimal
 
-from arc_payables.domain import utcnow
-
 from arc_payables import worker
-from arc_payables.domain import WorkflowState
+from arc_payables.domain import WorkflowState, utcnow
 from arc_payables.service import APWorkflow, WorkflowError
 
 

@@ -3,19 +3,19 @@
 import hashlib
 import json
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from decimal import Decimal
 from urllib.parse import urlencode
 
 import pytest
 from fastapi.testclient import TestClient
+from oidc_fixture import FakeOIDC
 from pydantic import ValidationError
 
 from arc_payables.api import create_app
 from arc_payables.auth import LOGIN_COOKIE, SESSION_COOKIE
 from arc_payables.seed import seed_demo
 from arc_payables.settings import Settings
-from oidc_fixture import FakeOIDC
 
 
 @pytest.fixture
@@ -292,7 +292,7 @@ def test_legacy_approval_is_not_promoted_but_new_review_preserves_history(desk):
             **body,
             "reviewer": "unverified legacy reviewer",
             "evidence_hash": decision["evidence_hash"],
-            "created_at": datetime.now(timezone.utc).isoformat(),
+            "created_at": datetime.now(UTC).isoformat(),
         },
     )
     assert signed(desk, "operator").post(f"/invoices/{invoice_id}/evaluate").json()["state"] == "ESCALATED"

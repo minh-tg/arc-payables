@@ -7,14 +7,13 @@ and require the verifier to notice.
 
 from __future__ import annotations
 
+import itertools
 import json
 from pathlib import Path
 
-import pytest
-
+from arc_payables.currency import USDCOnlyConverter
 from arc_payables.mock_adapters import MockAccountingConnector
 from arc_payables.policy import DeterministicPolicy
-from arc_payables.currency import USDCOnlyConverter
 from arc_payables.security import EIP712PermitSigner, recover_digest_signer
 from arc_payables.seed import seed_demo
 from arc_payables.service import APWorkflow
@@ -49,9 +48,9 @@ def _chain_rows(store: SQLiteEvidenceStore) -> list[dict]:
 
 def _evaluate_suspicious(store, suspicious_id: str) -> None:
     """Append more events through a real workflow decision."""
+    from arc_payables.currency import USDCOnlyConverter
     from arc_payables.mock_adapters import MockAccountingConnector, MockPaymentProvider
     from arc_payables.policy import DeterministicPolicy
-    from arc_payables.currency import USDCOnlyConverter
     from arc_payables.service import APWorkflow
     from arc_payables.settings import Settings
 
@@ -82,7 +81,7 @@ def test_each_entry_links_to_the_previous_one(tmp_path):
     store, _, _ = _runtime(tmp_path)
     rows = _chain_rows(store)
     assert rows[0]["prev_hash"] == GENESIS_HASH
-    for previous, current in zip(rows, rows[1:]):
+    for previous, current in itertools.pairwise(rows):
         assert current["prev_hash"] == previous["event_hash"]
 
 

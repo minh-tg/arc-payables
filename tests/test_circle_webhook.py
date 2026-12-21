@@ -14,13 +14,12 @@ import json
 import uuid
 
 import httpx
-import pytest
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from fastapi.testclient import TestClient
 
 from arc_payables.api import create_app
-from arc_payables.circle_adapter import CircleNotificationKeyUnavailable, CircleNotificationKeys
+from arc_payables.circle_adapter import CircleNotificationKeys, CircleNotificationKeyUnavailable
 from arc_payables.domain import WorkflowState
 from arc_payables.mock_adapters import MockAccountingConnector, MockPaymentProvider
 from arc_payables.seed import seed_demo

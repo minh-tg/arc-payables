@@ -28,9 +28,10 @@ import importlib.util
 import json
 import sys
 import tempfile
-from datetime import datetime, timezone
+from collections.abc import Callable
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
 VERSION = "v2"
@@ -279,7 +280,7 @@ def build_report(results: list[dict[str, Any]], live: dict[str, str] | None = No
     on = sum(1 for result in results if result["on"] == "PAY_NOW")
     off = sum(1 for result in results if result["off"] == "PAY_NOW")
     return {
-        "generated_at_utc": datetime.now(timezone.utc).isoformat(),
+        "generated_at_utc": datetime.now(UTC).isoformat(),
         "version": VERSION,
         "corpus": {
             "seeds": len(SEEDS),

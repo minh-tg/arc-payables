@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 import sqlite3
 import sys
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 
@@ -28,8 +28,8 @@ def is_healthy(database: Path, *, now: datetime | None = None) -> bool:
     except (TypeError, ValueError):
         return False
     if finished.tzinfo is None:
-        finished = finished.replace(tzinfo=timezone.utc)
-    now = now or datetime.now(timezone.utc)
+        finished = finished.replace(tzinfo=UTC)
+    now = now or datetime.now(UTC)
     age_seconds = (now - finished).total_seconds()
     interval = max(1, int(os.environ.get("WORKER_INTERVAL_SECONDS", "60")))
     max_age = max(900, interval * 5)

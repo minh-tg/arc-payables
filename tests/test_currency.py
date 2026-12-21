@@ -1,19 +1,18 @@
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+
 import pytest
 
 from arc_payables.currency import (
-    CurrencyRate,
     MultiCurrencyConverter,
     OracleCurrencyConverter,
     OracleRateQuote,
     USDCOnlyConverter,
 )
-from arc_payables.domain import DecisionAction, InvoiceLine, InvoiceRecord
+from arc_payables.domain import InvoiceLine, InvoiceRecord
 from arc_payables.policy import DeterministicPolicy
-from arc_payables.settings import Settings
 
 
 def test_usdc_only_converter_basic():
@@ -82,7 +81,7 @@ def test_multi_currency_invalid_rate_rejected():
 
 
 def test_oracle_currency_converter_freshness_and_staleness():
-    now = datetime(2026, 10, 9, 12, 0, 0, tzinfo=timezone.utc)
+    now = datetime(2026, 10, 9, 12, 0, 0, tzinfo=UTC)
     oracle = OracleCurrencyConverter(
         base_rates={"EUR": Decimal("1.08")},
         max_age_seconds=300,  # 5 minutes
@@ -112,7 +111,7 @@ def test_oracle_currency_converter_freshness_and_staleness():
 
 
 def test_oracle_currency_converter_slippage_protection():
-    now = datetime(2026, 10, 9, 12, 0, 0, tzinfo=timezone.utc)
+    now = datetime(2026, 10, 9, 12, 0, 0, tzinfo=UTC)
     oracle = OracleCurrencyConverter(
         base_rates={"EUR": Decimal("1.00")},
         max_age_seconds=600,
@@ -141,7 +140,7 @@ def test_oracle_currency_converter_slippage_protection():
 
 
 def test_oracle_future_quote_rejected():
-    now = datetime(2026, 10, 9, 12, 0, 0, tzinfo=timezone.utc)
+    now = datetime(2026, 10, 9, 12, 0, 0, tzinfo=UTC)
     oracle = OracleCurrencyConverter(base_rates={"EUR": Decimal("1.08")})
     future_quote = OracleRateQuote(
         currency="EUR",
@@ -161,7 +160,7 @@ def test_policy_evaluates_multi_currency_invoice(runtime):
     )
     policy = DeterministicPolicy(settings, converter)
 
-    today = datetime.now(timezone.utc).date()
+    today = datetime.now(UTC).date()
     invoice = InvoiceRecord(
         id="inv-eur-001",
         supplier_id="sup-acme-001",

@@ -19,12 +19,10 @@ is a dry run, so inspecting what would happen is free.
 from __future__ import annotations
 
 import argparse
-import sys
 from dataclasses import dataclass, field
-from typing import Any
 
 from .api import create_app
-from .domain import USDC_SCALE, units_to_usdc
+from .domain import units_to_usdc
 from .settings import Settings, get_settings
 from .verify_arc import RpcClient, provider_view, verify
 
