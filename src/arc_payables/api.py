@@ -599,6 +599,10 @@ def create_app(
 
     def decode_cursor(raw: str) -> int:
         try:
+            # A real cursor is a few dozen characters. Refusing longer input first keeps a crafted
+            # one from reaching the JSON parser, where deep nesting raises RecursionError.
+            if len(raw) > 64:
+                raise ValueError(raw[:64])
             key = json.loads(base64.urlsafe_b64decode(raw + "=" * (-len(raw) % 4)))
             # SQLite integers are signed 64-bit; a larger position cannot be one this API issued.
             if not (isinstance(key, list) and len(key) == 1 and type(key[0]) is int and 0 < key[0] < 2**63):

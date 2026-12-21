@@ -47,13 +47,26 @@ function addPayablePanel() {
 }
 
 // How many invoices the queue showed last, so a re-render after Evaluate keeps the rows that were
-// loaded with Show more. The API serves at most 500 in one page.
-let queueShown = 50;
+// loaded with Show more.
+const PAGE = 50;
+let queueShown = PAGE;
+
+// The first `count` invoices, following the cursor when one page (at most 500) is not enough.
+async function loadInvoices(count) {
+  const first = await apiPage(`/invoices?limit=${Math.min(count, 500)}`);
+  const items = [...first.items];
+  let next = first.next;
+  while (next && items.length < count) {
+    const page = await apiPage(`/invoices?limit=${Math.min(count - items.length, 500)}&cursor=${encodeURIComponent(next)}`);
+    items.push(...page.items);
+    next = page.next;
+  }
+  return { items, next, total: first.total };
+}
 
 async function renderQueue(root) {
   // The invoice list is paged: 50 at a time, newest first, and more on request.
-  const PAGE = 50;
-  const [plan, first, history] = await Promise.all([api('/plan'), apiPage(`/invoices?limit=${Math.min(queueShown, 500)}`), api('/plans')]);
+  const [plan, first, history] = await Promise.all([api('/plan'), loadInvoices(queueShown), api('/plans')]);
   const invoices = [...first.items];
   let nextCursor = first.next;
   const total = first.total ?? invoices.length;

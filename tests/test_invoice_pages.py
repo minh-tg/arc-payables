@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import base64
 import dataclasses
+import json
 import uuid
 
 
@@ -98,11 +100,10 @@ def test_the_plan_names_invoices_nobody_has_evaluated(runtime):
     assert legitimate not in client.get("/plan").json()["unevaluated"]
 
 
-def test_a_cursor_past_the_sqlite_integer_range_is_refused_not_a_crash(runtime):
-    import base64
-    import json
-
-    cursor = base64.urlsafe_b64encode(json.dumps([10**20]).encode()).decode().rstrip("=")
-    response = runtime["client"].get(f"/invoices?limit=5&cursor={cursor}")
-    assert response.status_code == 400
-    assert response.json()["detail"]["code"] == "invalid_cursor"
+def test_a_crafted_cursor_is_refused_not_a_crash(runtime):
+    """A position past SQLite's integers, and JSON nested deep enough to exhaust the parser."""
+    for payload in (json.dumps([10**20]), "[" * 20_000):
+        cursor = base64.urlsafe_b64encode(payload.encode()).decode().rstrip("=")
+        response = runtime["client"].get(f"/invoices?limit=5&cursor={cursor}")
+        assert response.status_code == 400
+        assert response.json()["detail"]["code"] == "invalid_cursor"
