@@ -51,7 +51,10 @@ function caseCard(caseFile) {
       ? 'The last check found nothing failing. This is not an approval. The invoice continues through the normal payment path and its own checks.'
       : null;
   const events = caseFile.events || [];
-  const recordsToCorrect = (caseFile.items || []).some((item) => item.fix !== 'human_review');
+  // Checks that no record edit can clear: an invoice that is not due yet waits, and a stale balance
+  // is refreshed. They do not hold back the reviewer.
+  const NOT_A_RECORD = new Set(['payment_timing', 'treasury_fresh']);
+  const recordsToCorrect = (caseFile.items || []).some((item) => item.fix !== 'human_review' && !NOT_A_RECORD.has(item.check_code));
   const card = panel(
     'Exception case',
     h(
@@ -147,11 +150,15 @@ async function renderInvoice(root, [invoiceId]) {
       ? badge('Matches ERP record · Verification passed', 'good')
       : badge('Mismatch ignored · Document address discarded', 'warn');
 
+  // Only a verified wallet in the accounting system can receive a payment. Without one, nothing here
+  // may suggest that a payment would go anywhere.
+  const destinationReady = Boolean(supplier?.wallet && supplier?.wallet_verified);
+  const whereItGoes = destinationReady ? ' A payment would go to the verified record on the left.' : '';
   const addressNote = !invoice.invoice_payee_address
-    ? 'No address was printed on the invoice. A payment would go to the verified record on the left.'
+    ? `No address was printed on the invoice.${whereItGoes}`
     : addressesMatch
-      ? 'The invoice prints the same address as the verified record.'
-      : 'The invoice prints a different address, which can be a sign of tampering. It is never used. A payment would go to the verified record on the left.';
+      ? 'The invoice prints the same address as the supplier record.'
+      : `The invoice prints a different address, which can be a sign of tampering. It is never used.${whereItGoes}`;
 
   root.append(panel('Where the money would go',
     lede('A payment goes only to the verified supplier wallet in your accounting system, never to an address printed on the invoice. Whether this invoice is paid at all is decided by the checks.'),
@@ -160,7 +167,7 @@ async function renderInvoice(root, [invoiceId]) {
         h('h3', {}, 'Verified payout destination (ERP master record)'),
         h('p', { class: 'mono' }, supplier?.wallet || 'No supplier wallet configured'),
         badge(supplier?.wallet_verified ? 'Active destination · Human verified' : 'Not verified · payment blocked', supplier?.wallet_verified ? 'good' : 'bad'),
-        h('p', { class: 'muted', style: 'font-size: var(--text-sm); margin-top: 8px; margin-bottom: 0;' }, 'If this invoice is paid, the money goes here.'),
+        h('p', { class: 'muted', style: 'font-size: var(--text-sm); margin-top: 8px; margin-bottom: 0;' }, destinationReady ? 'If this invoice is paid, the money goes here.' : 'Nothing can be paid to this supplier until its wallet is verified in the accounting system.'),
       ),
       h('div', { class: 'destination' },
         h('h3', {}, 'Address printed on invoice document'),
