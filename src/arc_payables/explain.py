@@ -66,31 +66,52 @@ DECISIONS: dict[str, dict[str, Any]] = {
     ),
 }
 
-#: Every policy check, passing or extended when it fails.
+#: Every policy check: what it confirms, and what to do when it fails. The console shows these next
+#: to a failed check, so the plain line must read true whatever the result.
 CHECKS: dict[str, dict[str, Any]] = {
-    "invoice_payable": _row("The accounting books show this invoice as owed, not paid or cancelled."),
-    "duplicate_invoice": _row("This invoice number appears once. A matching reference would smell like a double bill."),
+    "invoice_payable": _row(
+        "Checks the accounting books show this invoice as owed, not paid or cancelled.",
+        "If it fails: the books say it is paid or cancelled. Open the Purchase Invoice in the accounting system.",
+    ),
+    "accounting_invoice_match": _row(
+        "Checks the invoice's amount, currency, supplier and lines match the payable in the accounting system.",
+        "If it fails: correct the Purchase Invoice in the accounting system. A reviewer cannot accept a mismatch.",
+    ),
+    "erp_link_required": _row(
+        "Checks this invoice is linked to a payable in the accounting system, which sets the amount and destination.",
+        "Link it to its ERPNext Purchase Invoice from this page, then evaluate again.",
+    ),
+    "duplicate_invoice": _row("Checks this invoice number appears only once, so one bill is not paid twice."),
     "supplier_record": _row(
-        "The supplier exists in the accounting books, so the destination comes from a record you verified.",
+        "Checks the supplier exists in the accounting books, so the destination comes from a record you verified.",
         "If this fails: review the supplier in ERPNext, not the invoice.",
     ),
     "supplier_blocked": _row(
         "The accounting system itself blocked this supplier. A finance team already made this call.",
         "Clear the hold or disabled state in the accounting system. Nothing here can override it.",
     ),
-    "invoice_line_total": _row("The line items add up to the billed total."),
-    "purchase_order_match": _row("The purchase order covers what was billed, for the same supplier."),
+    "invoice_line_total": _row(
+        "Checks the line items add up to the billed total.",
+        "If it fails: correct the lines or the total in the accounting system.",
+    ),
+    "purchase_order_match": _row(
+        "Checks a purchase order for the same supplier covers what was billed.",
+        "If it fails: correct the purchase order or the invoice lines, or have a reviewer accept the difference.",
+    ),
     "missing_purchase_order": _row(
         "No purchase order supports this invoice. Without one, there is no proof anyone approved the spend.",
         "Link one, or have a human waive it explicitly.",
     ),
-    "receipt_match": _row("The goods were received in the invoiced quantities."),
+    "receipt_match": _row(
+        "Checks the goods were received in the invoiced quantities.",
+        "If it fails: record the missing receipt, or have a reviewer accept the difference.",
+    ),
     "missing_receipt": _row(
         "No goods receipt covers these lines. Nothing has proven this arrived.",
         "Record the receipt, or have a human waive it explicitly.",
     ),
     "settlement_currency": _row(
-        "The invoice is payable in USDC, so no exchange rate has to be guessed.",
+        "Checks the invoice is payable in USDC, so no exchange rate has to be guessed.",
         "A foreign currency needs explicit rate configuration first.",
     ),
     "payee_mismatch": _row(
@@ -102,14 +123,26 @@ CHECKS: dict[str, dict[str, Any]] = {
         "Tick the wallet verified box in ERPNext. That is the one step the tooling never does for you.",
     ),
     "address_screening": _row(
-        "The counterparty cleared sanctions and watchlist screening.",
+        "Checks the counterparty against sanctions and watchlist screening.",
         "If it fails: the risk tier shrinks what may be paid, or a human reviews.",
     ),
-    "amount_limit": _row("The amount fits the automatic limit for this counterparty's risk tier."),
-    "cash_reserve": _row("Paying leaves the configured treasury reserve untouched."),
-    "treasury_fresh": _row("The treasury balance was read seconds ago, not hours ago."),
-    "payment_timing": _row("Now is a reasonable time to pay: due soon, or a discount makes early payment pay."),
-    "early_discount": _row("An early-payment discount is available and was priced into the timing."),
+    "amount_limit": _row(
+        "Checks the amount is within the automatic limit for this counterparty's risk tier. Above it, a person decides.",
+        "If it fails: a reviewer approves the payment or leaves it held.",
+    ),
+    "cash_reserve": _row(
+        "Checks that paying leaves the configured treasury reserve untouched.",
+        "If it fails: wait for inflows, or have a reviewer accept paying into the reserve.",
+    ),
+    "treasury_fresh": _row(
+        "Checks the treasury balance was read recently, not hours ago.",
+        "If it fails: refresh the balance and evaluate again.",
+    ),
+    "payment_timing": _row(
+        "Checks now is a sensible time to pay: due soon, or an early-payment discount makes paying early worth it.",
+        "If it fails: nothing is wrong. The invoice waits and is checked again closer to its due date.",
+    ),
+    "early_discount": _row("Checks whether an early-payment discount applies, and prices it into the timing."),
     "duplicate_number_same_supplier": _row(
         "This supplier already has an invoice with this number. Paying both would pay one bill twice.",
         "Open the matching Purchase Invoice, then cancel or correct the duplicate. A reviewer cannot clear this.",
