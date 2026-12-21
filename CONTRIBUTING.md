@@ -54,12 +54,13 @@ The tag starts `.github/workflows/release.yml`, which runs one tag at a time. It
 unless the tag equals `v` plus the pyproject version, the changelog section is dated, the version is
 plain X.Y.Z, and the tagged commit is on `main` or a `release/*` branch. It then checks the Python
 archives, starts the image on amd64 and arm64, pushes `ghcr.io/minh-tg/arc-payables:X.Y.Z` and
-`:X.Y`, plus `:latest` when the tag is the highest plain `vX.Y.Z` tag, and creates the GitHub
-release with the changelog section as its notes and the wheel and source archive attached.
+`:X.Y`, and creates the GitHub release with the changelog section as its notes and the wheel and
+source archive attached. When the version is higher than every published release, the image also
+gets `:latest` and the GitHub release is marked Latest. A patch on an older line gets neither.
 
 A failed run publishes what finished before the failure. Fix the cause, delete the release and the
-tag if they were created, and push the tag again. Delete a refused tag too, because a stray
-`vX.Y.Z` above the real version keeps `:latest` from moving.
+tag if they were created, and push the tag again. A refused tag publishes nothing and does not
+affect `:latest`. Delete it anyway, so every version tag has a release.
 
 After the first release, check that the package at
 <https://github.com/users/minh-tg/packages/container/package/arc-payables> is public. GitHub may
