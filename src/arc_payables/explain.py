@@ -140,7 +140,7 @@ CHECKS: dict[str, dict[str, Any]] = {
     ),
     "payment_timing": _row(
         "Checks now is a sensible time to pay: due soon, or an early-payment discount makes paying early worth it.",
-        "If it fails: nothing is wrong. The invoice waits and is checked again closer to its due date.",
+        "If it fails: nothing is wrong with the records. The invoice is not due yet, and paying early earns no discount.",
     ),
     "early_discount": _row("Checks whether an early-payment discount applies, and prices it into the timing."),
     "duplicate_number_same_supplier": _row(
