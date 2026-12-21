@@ -134,7 +134,11 @@ async function renderInvoice(root, [invoiceId]) {
     api(`/invoices/${encodeURIComponent(invoiceId)}/case`).catch((error) => error),
   ]);
   const invoice = detail.invoice, decision = detail.decision;
-  const supplier = suppliers.find((item) => item.supplier_id === invoice.supplier_id);
+  // /suppliers lists only suppliers with an open invoice, so a fully paid supplier falls back to the
+  // record as it was at this invoice's last evaluation, and the page says which one it shows.
+  const liveSupplier = suppliers.find((item) => item.supplier_id === invoice.supplier_id);
+  const snapshot = detail.evidence?.supplier;
+  const supplier = liveSupplier || (snapshot ? { supplier_id: snapshot.id, name: snapshot.name, wallet: snapshot.approved_wallet, wallet_verified: snapshot.wallet_verified, fromSnapshot: true } : undefined);
   const actions = invoiceActions(detail);
   const base = `/invoices/${encodeURIComponent(invoiceId)}`;
   const feedback = h('div', { role: 'status', 'aria-live': 'polite' });
@@ -174,10 +178,10 @@ async function renderInvoice(root, [invoiceId]) {
     lede('A payment goes only to the supplier wallet in your accounting system, never to an address printed on the invoice. Whether this invoice is paid at all is decided by the checks.'),
     h('div', { class: 'destination-grid' },
       h('div', { class: 'destination trusted' },
-        h('h3', {}, 'Verified payout destination (ERP master record)'),
+        h('h3', {}, supplier?.fromSnapshot ? 'Payout destination (ERP record at the last evaluation)' : 'Verified payout destination (ERP master record)'),
         h('p', { class: 'mono' }, supplier?.wallet || 'No supplier wallet configured'),
         badge(supplier?.wallet_verified ? 'Active destination · Human verified' : 'Not verified · payment blocked', supplier?.wallet_verified ? 'good' : 'bad'),
-        h('p', { class: 'muted', style: 'font-size: var(--text-sm); margin-top: 8px; margin-bottom: 0;' }, detail.payment?.confirmation_status === 'CONFIRMED' ? (paidTo && supplier?.wallet && paidTo.toLowerCase() !== supplier.wallet.toLowerCase() ? 'This invoice was paid to a different wallet than the supplier record shows now. The settlement below names it.' : 'This invoice has been paid. The settlement below names the wallet it went to.') : detail.payment && detail.payment.state !== 'FAILED' ? 'A payment for this invoice is in progress or not yet confirmed. The settlement below shows where it stands.' : destinationReady ? 'If this invoice is paid, the money goes here.' : hasWallet ? 'Not verified in the accounting system. Verify it there: this console pays only a verified wallet.' : 'The supplier record has no wallet, so nothing can be paid to this supplier.'),
+        h('p', { class: 'muted', style: 'font-size: var(--text-sm); margin-top: 8px; margin-bottom: 0;' }, detail.payment?.confirmation_status === 'CONFIRMED' ? (paidTo && supplier?.wallet && paidTo.toLowerCase() !== supplier.wallet.toLowerCase() ? (supplier.fromSnapshot ? 'This invoice was paid to a different wallet than the supplier record held at its last evaluation. The settlement below names it.' : 'This invoice was paid to a different wallet than the supplier record shows now. The settlement below names it.') : 'This invoice has been paid. The settlement below names the wallet it went to.') : detail.payment && detail.payment.state !== 'FAILED' ? 'A payment for this invoice is in progress or not yet confirmed. The settlement below shows where it stands.' : destinationReady ? 'If this invoice is paid, the money goes here.' : hasWallet ? 'Not verified in the accounting system. Verify it there: this console pays only a verified wallet.' : 'The supplier record has no wallet, so nothing can be paid to this supplier.'),
       ),
       h('div', { class: 'destination' },
         h('h3', {}, 'Address printed on invoice document'),
@@ -308,7 +312,7 @@ async function renderInvoice(root, [invoiceId]) {
       detail.payment.confirmation_status ? badge(detail.payment.confirmation_status, stateTone(detail.payment.confirmation_status)) : '—',
       setup?.deployment?.payment_provider === 'mock' ? badge('Simulated', 'warn') : null,
     ),
-      h('dt', {}, 'Paid to'), h('dd', { class: 'mono' }, detail.payment.recipient || '—'),
+      h('dt', {}, detail.payment.confirmation_status === 'CONFIRMED' ? 'Paid to' : detail.payment.state === 'FAILED' ? 'Attempted to' : 'Sending to'), h('dd', { class: 'mono' }, detail.payment.recipient || '—'),
       h('dt', {}, 'Transaction'), h('dd', {}, detail.payment.transaction_hash || '—'), h('dt', {}, 'Payment Entry'), h('dd', {}, detail.payment.erp_entry_id || 'Not recorded yet'),
       h('dt', {}, 'Fee Entry'), h('dd', {}, detail.payment.erp_fee_entry_id || (detail.payment.erp_fee_status === 'NOT_APPLICABLE' ? 'No fee to record' : detail.payment.fee_units == null ? 'Not known yet' : 'Not recorded yet'))),
   ));
