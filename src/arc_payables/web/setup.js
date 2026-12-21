@@ -2,7 +2,7 @@
 // a setting, because credentials belong in the environment and secret files rather than in a page
 // reachable with one shared API key.
 
-import { api, badge, can, concept, errorPanel, h, lede, panel, plainWords, refresh, registerView, sectionHeading, table } from './app.js';
+import { api, badge, can, collapsible, concept, errorPanel, h, lede, panel, plainWords, refresh, registerView, sectionHeading, table } from './app.js';
 
 function stateBadge(state) {
   if (state === 'set') return badge('set', 'good');
@@ -68,8 +68,11 @@ async function renderSetup(root) {
         h('td', { class: 'muted' }, item.breaks),
       ),
     );
+    // A group with nothing missing and no demo value left starts closed, so the screen opens on what
+    // still needs doing.
+    const settled = group.complete && !group.requirements.some((item) => item.state === 'demo_default');
     root.append(
-      panel(
+      (settled ? collapsible : panel)(
         h('span', {}, `${group.name} `, group.complete ? badge('complete', 'good') : badge('incomplete', 'warn')),
         h('p', { class: 'muted' }, group.summary),
         table(['Setting', 'State', 'Value', 'What breaks without it'], rows),

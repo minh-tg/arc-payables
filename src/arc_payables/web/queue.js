@@ -1,4 +1,4 @@
-import { actionButton, api, badge, can, concept, h, humanizeCode, lede, nextStep, panel, refresh, registerView, sectionHeading, stateTone, table, formatDate, money } from './app.js';
+import { actionButton, api, badge, can, collapsible, concept, h, humanizeCode, nextStep, panel, refresh, registerView, sectionHeading, stateTone, table, formatDate, money } from './app.js';
 
 // Two ways in. Importing adopts the accounting record, which is the normal route. Recording a document
 // holds it until a person links it to a payable, because a captured document is not a payable.
@@ -33,7 +33,7 @@ function addPayablePanel() {
     window.location.hash = `#/invoice/${encodeURIComponent(created.invoice.id)}`;
   }, feedback);
 
-  return panel(
+  return collapsible(
     'Add a payable',
     h('h3', {}, 'Import from ERPNext'),
     h('p', { class: 'muted' }, 'Adopts the accounting record\'s amount, currency and lines. This is the normal route into the queue.'),
@@ -85,18 +85,9 @@ async function renderQueue(root) {
   root.append(
     panel(
       'Invoices in queue',
-      lede(
-        'All supplier invoices evaluated against configured policy checks. Select an invoice to inspect line items, match evidence, or resolve exceptions.',
-      ),
       table(['Invoice', 'Supplier', 'Amount', 'Due', 'State', 'Action'], invoiceRows),
       feedback,
     ),
-  );
-
-  root.append(
-    can('operate')
-      ? addPayablePanel()
-      : panel('Add a payable', h('p', { class: 'muted' }, 'Operator role required to import or record an invoice.')),
   );
 
   const orderedRows = plan.ordered.map((entry, index) =>
@@ -125,13 +116,17 @@ async function renderQueue(root) {
     ),
   );
   root.append(panel('Not payable now', table(['Invoice', 'Amount', 'Policy', 'Reason'], excludedRows)));
+  if (can('operate')) root.append(addPayablePanel());
 
-  root.append(
-    panel(
-      'Treasury capacity',
-      lede(
-        'Read-only preview of spendable balance after accounting for the reserve floor. The worker plans only policy-eligible invoices and rechecks balances before each payment.',
-      ),
+  const capacity = h(
+    'div',
+    {},
+    h('h3', {}, 'Treasury capacity'),
+    h(
+      'p',
+      { class: 'muted' },
+      'Read-only preview of spendable balance after accounting for the reserve floor. The worker plans only policy-eligible invoices and rechecks balances before each payment.',
+    ),
       h(
         'dl',
         { class: 'facts' },
@@ -167,7 +162,6 @@ async function renderQueue(root) {
             ),
           )
         : null,
-    ),
   );
 
   const labels = {
@@ -202,7 +196,9 @@ async function renderQueue(root) {
       )),
     );
   });
-  root.append(panel('Recorded worker plans',
+  root.append(collapsible('How the order was planned',
+    capacity,
+    h('h3', {}, 'Recorded worker plans'),
     h('p', { class: 'muted' }, 'Advice is recorded before authorization. Only the first selected invoice is attempted, then the worker replans. A payment attempt is not proof of settlement; inspect its confirmation and ledger result. Reading this history never moves funds.'),
     historyRows.length ? table(['Recorded at', 'Outcome', 'Ordered by', 'Selected invoice', 'Settlement', 'Evidence'], historyRows)
       : h('p', { class: 'muted' }, 'No worker plans recorded yet. Manual payments do not create worker plans.'),

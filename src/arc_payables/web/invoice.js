@@ -1,5 +1,5 @@
 // One decision workspace. UI affordances never replace the server's policy or authorization.
-import { actionButton, api, approvalToken, can, usesOIDC, badge, concept, confirmPayment, deploymentContext, deploymentLabel, errorPanel, explain, explainAction, formatTimestamp, h, humanizeCode, lede, panel, plainWords, refresh, registerView, sectionHeading, stateTone, table, formatAmount, formatDate } from './app.js';
+import { actionButton, api, approvalToken, can, collapsible, usesOIDC, badge, concept, confirmPayment, deploymentContext, deploymentLabel, errorPanel, explain, explainAction, formatTimestamp, h, humanizeCode, lede, panel, plainWords, refresh, registerView, sectionHeading, stateTone, table, formatAmount, formatDate } from './app.js';
 
 export function invoiceActions(detail) {
   const checks = detail.decision?.policy_checks || [];
@@ -69,7 +69,8 @@ function caseCard(caseFile, blocked) {
         h(
           'tr',
           {},
-          h('td', {}, h('div', { style: 'font-weight: 500;' }, humanizeCode(item.check_code)), h('p', { class: 'muted' }, item.detail)),
+          h('td', {}, h('div', { style: 'font-weight: 500;' }, humanizeCode(item.check_code)), h('p', { class: 'muted' }, item.detail),
+            explainAction('checks', item.check_code) ? h('p', { class: 'muted' }, explainAction('checks', item.check_code)) : null),
           h('td', {}, caseRecord(item, blocked)),
           h('td', {}, item.owner_role),
         ),
@@ -224,8 +225,12 @@ async function renderInvoice(root, [invoiceId]) {
     const advisoryNote = advisory.length
       ? ` ${advisory.length} advisory note${advisory.length === 1 ? '' : 's'} ${advisory.length === 1 ? 'does' : 'do'} not change the decision.`
       : '';
-    root.append(panel('Evidence checks',
-      h('p', { class: 'muted' }, `${material.filter((check) => check.passed).length}/${material.length} checks passed. Blocking evidence and reviewable exceptions are different decisions.${advisoryNote}`),
+    // While a case is open, its table above is the one list of what failed and who fixes it, so the
+    // full evidence starts closed instead of listing every failure a second time.
+    const caseOpen = caseResult && !(caseResult instanceof Error) && caseResult.status === 'open' && (caseResult.items || []).length > 0;
+    const passedCount = material.filter((check) => check.passed).length;
+    root.append((caseOpen ? collapsible : panel)(caseOpen ? `All evidence checks · ${passedCount}/${material.length} passed` : 'Evidence checks',
+      h('p', { class: 'muted' }, `${passedCount}/${material.length} checks passed. Blocking evidence and reviewable exceptions are different decisions.${advisoryNote}`),
       table(['Check', 'Result', 'What you can do', 'Evidence'], [...checks].sort((a, b) => Number(a.passed) - Number(b.passed)).map((check) => {
         const advisoryCheck = ADVISORY_CHECKS.has(check.code);
         return h('tr', {},
