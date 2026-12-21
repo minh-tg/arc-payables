@@ -282,7 +282,7 @@ async function renderInvoice(root, [invoiceId]) {
             h('div', { style: 'font-weight: 500;' }, humanizeCode(check.code)),
           ),
           h('td', {}, advisoryCheck ? badge('Noted', 'neutral') : badge(check.passed ? 'Passed' : 'Failed', check.passed ? 'good' : 'bad')),
-          h('td', {}, advisoryCheck ? 'Nothing required. Does not change the decision.' : check.passed ? 'Nothing needed' : check.code === 'payment_timing' ? 'Nothing to correct · not due yet' : check.overridable && check.requires_human ? 'Human review permitted' : 'Correct evidence · no override'),
+          h('td', {}, advisoryCheck ? 'Nothing required. Does not change the decision.' : check.passed ? 'Nothing needed' : check.code === 'payment_timing' ? 'Nothing to correct · not due yet' : check.overridable && check.requires_human ? 'Human review permitted' : check.code === 'screening_flagged' ? 'Do not pay · investigate the match' : 'Correct evidence · no override'),
           h('td', {}, check.detail,
             !check.passed || advisoryCheck ? h('p', { class: 'muted' }, explain('checks', check.code)) : null,
             !check.passed && !advisoryCheck && explainAction('checks', check.code) ? h('p', { class: 'muted' }, explainAction('checks', check.code)) : null),

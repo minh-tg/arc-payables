@@ -128,7 +128,8 @@ CHECKS: dict[str, dict[str, Any]] = {
     ),
     "screening_flagged": _row(
         "A sanctions or watchlist list names this counterparty.",
-        "Do not pay. Investigate against the original source list.",
+        "Do not pay while this match stands. Investigate it against the original source list. "
+        "Only a deployment that allows it lets a reviewer accept a false positive.",
     ),
     "screening_ambiguous": _row(
         "Screening could not decide whether this counterparty is on a list.",

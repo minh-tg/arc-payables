@@ -179,9 +179,15 @@ def case_payload(row: dict[str, Any], items: list[dict[str, Any]], events: list[
             }
             for item in items
         ],
-        "draft": json.loads(draft_json) if draft_json else None,
+        # A draft stored by an older version can still ask for a flagged supplier's record to be
+        # corrected, and an unchanged case keeps its draft, so the rule applies on reading too.
+        "draft": json.loads(draft_json) if draft_json and not _screening_flagged(items) else None,
         "events": [{"type": event["type"], "at": event["at"], "detail": event["detail"]} for event in events],
     }
+
+
+def _screening_flagged(items: list[dict[str, Any]]) -> bool:
+    return any(item["check_code"] == "screening_flagged" for item in items)
 
 
 def draft_item(items: list[dict[str, Any]]) -> dict[str, Any] | None:
@@ -192,7 +198,7 @@ def draft_item(items: list[dict[str, Any]]) -> dict[str, Any] | None:
     A sanctions match has none either: asking anyone to correct records so the invoice passes its
     next check is the wrong request while the supplier is flagged.
     """
-    if any(item.get("check_code") == "screening_flagged" for item in items):
+    if _screening_flagged(items):
         return None
     for item in items:
         if item.get("fix") == SOURCE_RECORD:
