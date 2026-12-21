@@ -19,6 +19,9 @@ a release renames that section to the new version.
 
 ### Changed
 
+- The console is named Arc Payables, like the package, the image and the docs. It was called
+  Tameion, after the hackathon it started in. The settlements export is now
+  `arc-payables-settlements.csv`.
 - The console leads each screen with what needs doing. A held invoice lists each failure once, with
   its next step, and the full evidence starts closed. The payment queue shows the queue, the pay
   order and what is not payable, with adding a payable and the planning detail closed below.

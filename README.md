@@ -111,8 +111,9 @@ The suites are hermetic: no credentials, funded wallet or live third party. Read
 [SECURITY.md](SECURITY.md) to report a vulnerability. Changes are listed in
 [CHANGELOG.md](CHANGELOG.md).
 
-The project began as an entry to the Arc Canteen Hackathon; [docs/hackathon.md](docs/hackathon.md)
-keeps the judging material and [HISTORY.md](HISTORY.md) the early history.
+The project began as an entry to the Arc Canteen Hackathon (Tameion), and the console carried that
+name until it was renamed Arc Payables. [docs/hackathon.md](docs/hackathon.md) keeps the judging
+material and [HISTORY.md](HISTORY.md) the early history.
 
 ## License
 
