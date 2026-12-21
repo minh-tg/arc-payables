@@ -48,3 +48,20 @@ def test_absolute_urls_and_mail_links_are_left_alone():
 def test_directory_link_uses_the_tree_view():
     out = hooks.rewrite_links("[deploy](../deploy/)", "index.md", REPO)
     assert out == f"[deploy]({REPO}/tree/main/deploy)"
+
+
+def test_image_outside_docs_uses_the_raw_file():
+    out = hooks.rewrite_links("![Arch](../assets/arch.png)", "index.md", REPO)
+    assert out == f"![Arch]({REPO}/raw/main/assets/arch.png)"
+
+
+def test_missing_repository_file_logs_a_warning_that_strict_counts(caplog):
+    md = "[a](../src/PaymentGaurd.sol) [b](../HISTORY.md)"
+    with caplog.at_level("WARNING", logger="mkdocs"):
+        hooks.rewrite_links(
+            md, "how-it-works.md", REPO, exists=lambda p: p == "HISTORY.md"
+        )
+    warnings = [r for r in caplog.records if r.levelname == "WARNING"]
+    assert len(warnings) == 1
+    assert warnings[0].name.startswith("mkdocs.")
+    assert "../src/PaymentGaurd.sol" in warnings[0].getMessage()

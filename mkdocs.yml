@@ -33,9 +33,13 @@ hooks:
 exclude_docs: |
   submission-draft.md
 
+# Warnings fail mkdocs build --strict. A root-relative link (/x) works on GitHub but on Pages
+# resolves outside the site, so it is reported too.
 validation:
   links:
     anchors: warn
+    absolute_links: warn
+    unrecognized_links: warn
 
 markdown_extensions:
   - admonition

@@ -37,8 +37,10 @@ uv run --only-group docs mkdocs serve   # http://127.0.0.1:8000/
 ```
 
 Add a new page to `nav` in `mkdocs.yml`. CI builds the site with `--strict`, so a link to a missing
-page or heading fails the pull request. A link from `docs/` to another file in the repository, such
-as `../deploy/arc-payables/README.md`, becomes a link to that file on GitHub in the site.
+page, heading or repository file fails the pull request, and so does a root-relative link (`/x`),
+which would leave the site on Pages. Link with a relative path instead. A link from `docs/` to
+another file in the repository, such as `../deploy/arc-payables/README.md`, becomes a link to that
+file on GitHub in the site.
 
 Each push to `main` that changes the docs deploys the site to GitHub Pages, once Pages is enabled in
 the repository settings with **GitHub Actions** as its source. After enabling it, run the **Docs**
