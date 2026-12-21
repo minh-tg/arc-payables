@@ -47,12 +47,21 @@ function addPayablePanel() {
 }
 
 async function renderQueue(root) {
-  const [plan, invoices, history, suppliers] = await Promise.all([api('/plan'), api('/invoices'), api('/plans'), api('/suppliers').catch(() => [])]);
-  // Names read better than ids; the id stays visible under the name for anyone matching records.
-  const names = new Map((suppliers || []).map((item) => [item.supplier_id, item.name]));
-  const supplierCell = (id) => names.get(id)
-    ? h('td', {}, names.get(id), h('span', { class: 'muted mono', style: 'display: block; font-size: var(--text-xs); margin-top: 2px;' }, id))
-    : h('td', {}, id || '—');
+  const [plan, invoices, history] = await Promise.all([api('/plan'), api('/invoices'), api('/plans')]);
+  // Names read better than ids. /suppliers reads the accounting system per supplier, so the queue
+  // renders with ids first and fills names in when that answer arrives, never waiting on it.
+  const supplierCells = [];
+  const supplierCell = (id) => {
+    const cell = h('td', {}, id || '—');
+    if (id) supplierCells.push([cell, id]);
+    return cell;
+  };
+  const fillSupplierNames = () => api('/suppliers').then((suppliers) => {
+    const names = new Map((suppliers || []).map((item) => [item.supplier_id, item.name]));
+    for (const [cell, id] of supplierCells) {
+      if (names.get(id) && cell.isConnected) cell.replaceChildren(names.get(id), h('span', { class: 'muted mono', style: 'display: block; font-size: var(--text-xs); margin-top: 2px;' }, id));
+    }
+  }).catch(() => {});
   // The plan runs a live, read-only decision for every invoice. One nobody has evaluated yet is a
   // preview, and the row says so.
   const unevaluated = new Set(invoices.filter(({ state }) => state === 'RECEIVED').map(({ invoice }) => invoice.id));
@@ -212,6 +221,7 @@ async function renderQueue(root) {
     historyRows.length ? table(['Recorded at', 'Outcome', 'Ordered by', 'Selected invoice', 'Settlement', 'Evidence'], historyRows)
       : h('p', { class: 'muted' }, 'No worker plans recorded yet. Manual payments do not create worker plans.'),
   ));
+  fillSupplierNames();
 }
 
 registerView('queue', renderQueue);

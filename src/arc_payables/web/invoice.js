@@ -31,9 +31,10 @@ function field(label, id, placeholder) {
 // reviewer can take says so, and a missing record says there is nothing to open yet. While a blocking
 // check fails, the approval control is not shown, so the reviewer's turn comes later. `blocked` comes
 // from invoiceActions, the same list that hides the control.
-function caseRecord(item, blocked) {
+function caseRecord(item, blocked, approvalOn = true) {
   if (item.fix === 'human_review') {
-    return blocked ? 'A reviewer decides here, once the blocking checks are cleared' : 'A reviewer decides on this page';
+    if (blocked) return 'A reviewer decides here, once the blocking checks are cleared';
+    return approvalOn ? 'A reviewer decides on this page' : 'A reviewer decides, once human approval is turned on';
   }
   if (!item.source_id) {
     return item.source_type === 'Treasury balance' ? item.source_type : 'No record found. Create or link one.';
@@ -43,14 +44,16 @@ function caseRecord(item, blocked) {
 
 // The case file: what failed, which record to correct and who usually handles it. Nothing here is a
 // control. A cleared case is deliberately neutral, because passing checks are not an approval.
-function caseCard(caseFile, blocked) {
+function caseCard(caseFile, blocked, approvalOn = true) {
   const open = caseFile.status === 'open';
   const status = open ? 'Open' : caseFile.status === 'cleared' ? 'Checks now pass' : humanizeCode(caseFile.status);
   // When every item is one a reviewer can accept, there is no record to correct.
-  const reviewOnly = (caseFile.items || []).length > 0 && caseFile.items.every((item) => item.fix === 'human_review');
+  const reviewOnly = !blocked && (caseFile.items || []).length > 0 && caseFile.items.every((item) => item.fix === 'human_review');
   const lead = open
     ? reviewOnly
-      ? 'This invoice needs a reviewer. Each check below is one a reviewer can accept; nothing needs correcting in the accounting system.'
+      ? approvalOn
+        ? 'This invoice needs a reviewer. Each check below is one a reviewer can accept; nothing needs correcting in the accounting system.'
+        : 'Each check below is one a reviewer could accept, but human approval is off in this deployment, so the invoice stays held.'
       : caseFile.last_checked_at
         ? 'Still held after the last check. Correct the records below. The worker rechecks on its next pass.'
         : 'This invoice is held. Correct the records below in the accounting system. The worker rechecks on its next pass.'
@@ -75,7 +78,7 @@ function caseCard(caseFile, blocked) {
           {},
           h('td', {}, h('div', { style: 'font-weight: 500;' }, humanizeCode(item.check_code)), h('p', { class: 'muted' }, item.detail),
             explainAction('checks', item.check_code) ? h('p', { class: 'muted' }, explainAction('checks', item.check_code)) : null),
-          h('td', {}, caseRecord(item, blocked)),
+          h('td', {}, caseRecord(item, blocked, approvalOn)),
           h('td', {}, item.owner_role),
         ),
       ),
@@ -116,10 +119,10 @@ function draftCard(draft) {
 // A missing case is nothing to show. Any other failure is reported inside the case's own panel, so
 // the rest of the invoice page still renders whatever the case route did. The unsent draft is a
 // second card after the case card, only while the case is open.
-function casePanel(result, blocked) {
+function casePanel(result, blocked, approvalOn = true) {
   if (result && result.status === 404) return [];
   if (result instanceof Error) return [panel('Exception case', errorPanel(result))];
-  const nodes = [caseCard(result, blocked)];
+  const nodes = [caseCard(result, blocked, approvalOn)];
   if (result.status === 'open' && result.draft) nodes.push(draftCard(result.draft));
   return nodes;
 }
@@ -145,7 +148,7 @@ async function renderInvoice(root, [invoiceId]) {
   root.append(h('ol', { class: 'payment-stages', 'aria-label': 'Payment lifecycle' },
     [['Evidence', Boolean(decision)], ['Authorized', Boolean(detail.payment)], ['Settled', detail.payment?.confirmation_status === 'CONFIRMED'], ['Ledger recorded', detail.state === 'ERP_RECORDED']].map(([label, complete]) => h('li', { class: complete ? 'done' : '' }, `${complete ? '✓ ' : ''}${label}`)),
   ));
-  const caseNodes = casePanel(caseResult, actions.blocking.length > 0);
+  const caseNodes = casePanel(caseResult, actions.blocking.length > 0, setup?.deployment?.approval !== 'off');
   root.append(...caseNodes);
   const addressesMatch = supplier?.wallet && invoice.invoice_payee_address && supplier.wallet.toLowerCase() === invoice.invoice_payee_address.toLowerCase();
   const addressBadge = !invoice.invoice_payee_address
@@ -172,7 +175,7 @@ async function renderInvoice(root, [invoiceId]) {
         h('h3', {}, 'Verified payout destination (ERP master record)'),
         h('p', { class: 'mono' }, supplier?.wallet || 'No supplier wallet configured'),
         badge(supplier?.wallet_verified ? 'Active destination · Human verified' : 'Not verified · payment blocked', supplier?.wallet_verified ? 'good' : 'bad'),
-        h('p', { class: 'muted', style: 'font-size: var(--text-sm); margin-top: 8px; margin-bottom: 0;' }, detail.payment && detail.payment.state !== 'FAILED' ? 'This invoice has been paid. The settlement below shows the wallet it went to.' : destinationReady ? 'If this invoice is paid, the money goes here.' : hasWallet ? 'Not verified in the accounting system. Verify it there: this console pays only a verified wallet.' : 'The supplier record has no wallet, so nothing can be paid to this supplier.'),
+        h('p', { class: 'muted', style: 'font-size: var(--text-sm); margin-top: 8px; margin-bottom: 0;' }, detail.payment?.confirmation_status === 'CONFIRMED' ? 'This invoice has been paid. The settlement below shows the wallet it went to.' : detail.payment && detail.payment.state !== 'FAILED' ? 'A payment for this invoice is in progress or not yet confirmed. The settlement below shows where it stands.' : destinationReady ? 'If this invoice is paid, the money goes here.' : hasWallet ? 'Not verified in the accounting system. Verify it there: this console pays only a verified wallet.' : 'The supplier record has no wallet, so nothing can be paid to this supplier.'),
       ),
       h('div', { class: 'destination' },
         h('h3', {}, 'Address printed on invoice document'),
@@ -304,7 +307,7 @@ async function renderInvoice(root, [invoiceId]) {
       setup?.deployment?.payment_provider === 'mock' ? badge('Simulated', 'warn') : null,
     ),
       h('dt', {}, 'Transaction'), h('dd', {}, detail.payment.transaction_hash || '—'), h('dt', {}, 'Payment Entry'), h('dd', {}, detail.payment.erp_entry_id || 'Not recorded yet'),
-      h('dt', {}, 'Fee Entry'), h('dd', {}, detail.payment.erp_fee_entry_id || (Number(detail.payment.fee_units) > 0 ? 'Not recorded yet' : 'No fee to record'))),
+      h('dt', {}, 'Fee Entry'), h('dd', {}, detail.payment.erp_fee_entry_id || (detail.payment.erp_fee_status === 'NOT_APPLICABLE' ? 'No fee to record' : detail.payment.fee_units == null ? 'Not known yet' : 'Not recorded yet'))),
   ));
   const verdict = h('div', { role: 'status', 'aria-live': 'polite' });
   root.append(panel(concept('audit_chain', 'Verifiable history'),
