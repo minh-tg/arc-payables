@@ -7,6 +7,16 @@ a release renames that section to the new version.
 
 ## [Unreleased]
 
+### Upgrading
+
+- **A reviewer can no longer approve a payment to an unverified supplier wallet.** An invoice whose
+  supplier wallet is not verified in the accounting system is now held until it is verified there.
+  Before, a reviewer could acknowledge `wallet_unverified` and the worker could then pay the
+  unverified wallet unattended. An approval that acknowledged it no longer counts: verify those
+  suppliers' wallets in ERPNext, then evaluate their held invoices again. An approval that
+  lists `wallet_unverified` in `acknowledged_checks` is refused with 422 `invalid_review_scope`, or
+  409 `not_escalated` when the unverified wallet is the only reason the invoice is held.
+
 ### Changed
 
 - The console leads each screen with what needs doing. A held invoice lists each failure once, with

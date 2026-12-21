@@ -157,7 +157,8 @@ vendor".
 ### 4. Trusted supplier onboarding
 
 A payment destination can only come from the trusted Supplier record, and the record requires a
-verified wallet. That check is enforced in code: an unverified wallet escalates rather than paying.
+verified wallet. That check is enforced in code: an unverified wallet holds the invoice, and no reviewer
+approval can release it. Only verifying the wallet in the accounting system does.
 
 What is *not* programmatically established is who is allowed to verify a wallet, and against what
 evidence. Required evidence: a written onboarding procedure naming the verifier, the evidence they
