@@ -213,5 +213,5 @@ def test_every_class_the_case_surface_writes_has_a_style():
 def test_the_invoice_view_reads_a_missing_case_as_nothing_to_show():
     source = (WEB / "invoice.js").read_text()
     assert re.search(r"api\(`/invoices/\$\{encodeURIComponent\(invoiceId\)\}/case`\)\.catch\(", source)
-    assert "casePanel(result)" in source
+    assert "casePanel(result" in source
     assert "result.status === 404" in source

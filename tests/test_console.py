@@ -43,7 +43,7 @@ def test_the_console_shell_is_served_without_an_api_key(tmp_path):
     # testnet only: mainnet is an opt-in deployment, and the header names the active network.
     assert "operator console" in body
     assert "#/queue" in body and "#/treasury" in body
-    assert "human-verified supplier wallet" in body
+    assert "supplier wallet in the accounting system" in body
     assert "Arc Testnet only" not in body
 
 

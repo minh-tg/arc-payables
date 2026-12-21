@@ -71,7 +71,7 @@ DECISIONS: dict[str, dict[str, Any]] = {
 CHECKS: dict[str, dict[str, Any]] = {
     "invoice_payable": _row(
         "Checks the accounting books show this invoice as owed, not paid or cancelled.",
-        "If it fails: the books say it is paid or cancelled. Open the Purchase Invoice in the accounting system.",
+        "If it fails: the books do not show a submitted, outstanding Purchase Invoice for it. It may be a draft, paid, cancelled, for another company, or not linked yet.",
     ),
     "accounting_invoice_match": _row(
         "Checks the invoice's amount, currency, supplier and lines match the payable in the accounting system.",
