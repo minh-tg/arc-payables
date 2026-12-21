@@ -68,8 +68,12 @@ async function renderQueue(root) {
     }
   }).catch(() => {});
   // The plan runs a live, read-only decision for every invoice. One nobody has evaluated yet is a
-  // preview, and the row says so.
-  const unevaluated = new Set(invoices.filter(({ state }) => state === 'RECEIVED').map(({ invoice }) => invoice.id));
+  // preview, and its row says so. The pay order can name invoices beyond the loaded page, so their
+  // state is looked up one by one after the page renders; the pay order is short.
+  const stateById = new Map(invoices.map(({ invoice, state }) => [invoice.id, state]));
+  const PREVIEW_NOTE = 'Not evaluated yet. This is a preview of its checks; evaluate it before paying.';
+  const previewNote = () => h('p', { class: 'muted' }, PREVIEW_NOTE);
+  const pendingPreview = [];
   root.append(sectionHeading({ title: 'Payment queue', count: total }));
 
   const feedback = h('div', { role: 'status', 'aria-live': 'polite' });
@@ -147,7 +151,11 @@ async function renderQueue(root) {
       h('td', { class: 'num' }, money(entry.amount_usdc)),
       h('td', {}, (entry.reasons || []).map(humanizeCode).join(', ') || '—'),
       h('td', { class: 'num' }, money(entry.projected_balance_usdc)),
-      h('td', {}, entry.reason, unevaluated.has(entry.invoice_id) ? h('p', { class: 'muted' }, 'Not evaluated yet. This is a preview of its checks; evaluate it before paying.') : null),
+      (() => {
+        const cell = h('td', {}, entry.reason, stateById.get(entry.invoice_id) === 'RECEIVED' ? previewNote() : null);
+        if (!stateById.has(entry.invoice_id)) pendingPreview.push([cell, entry.invoice_id]);
+        return cell;
+      })(),
     ),
   );
   root.append(panel('Pay in this order', table(['#', 'Invoice', 'Supplier', 'Amount', 'Why', 'Balance after', 'Detail'], orderedRows)));
@@ -250,6 +258,11 @@ async function renderQueue(root) {
     historyRows.length ? table(['Recorded at', 'Outcome', 'Ordered by', 'Selected invoice', 'Settlement', 'Evidence'], historyRows)
       : h('p', { class: 'muted' }, 'No worker plans recorded yet. Manual payments do not create worker plans.'),
   ));
+  for (const [cell, id] of pendingPreview) {
+    api(`/invoices/${encodeURIComponent(id)}`).then((row) => {
+      if (row?.state === 'RECEIVED' && cell.isConnected) cell.append(previewNote());
+    }).catch(() => {});
+  }
   fillSupplierNames();
 }
 

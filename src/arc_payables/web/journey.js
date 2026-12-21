@@ -12,7 +12,7 @@ export function journeyProgress(invoices) {
   };
 }
 
-export function demoJourney(invoices, deployment) {
+export function demoJourney(invoices, deployment, invoiceCount = invoices.length) {
   if (!deployment?.demo_available || !can('operate')) return null;
   const progress = journeyProgress(invoices);
   const feedback = h('div', { role: 'status', 'aria-live': 'polite' });
@@ -24,7 +24,7 @@ export function demoJourney(invoices, deployment) {
   // No reset control: existing evidence, payments and fixtures are never overwritten by onboarding.
   const start = progress.captured
     ? badge('Examples loaded', 'good')
-    : invoices.length
+    : invoiceCount
       ? h('a', { class: 'btn', href: '#/queue' }, 'Explore existing invoices')
       : initialize;
   const isHistoryVerified = sessionStorage.getItem('demo_audit_verified') === 'true';

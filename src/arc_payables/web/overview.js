@@ -1,5 +1,5 @@
 // Business questions first; operational detail remains available without dominating the landing page.
-import { api, badge, concept, h, lede, logPanel, panel, registerView, sectionHeading, statGrid, table, workerHealth, formatAmount, formatDate, money } from './app.js';
+import { api, apiPage, badge, concept, h, lede, logPanel, panel, registerView, sectionHeading, statGrid, table, workerHealth, formatAmount, formatDate, money } from './app.js';
 import { demoJourney } from './journey.js';
 
 const optional = (path) => api(path).catch(() => null);
@@ -35,9 +35,17 @@ async function renderOverview(root) {
   ]);
   // The guided demo needs only its two invoices, so the overview reads those, and only in the demo,
   // rather than the whole invoice list.
-  const invoices = setup?.deployment?.demo_available
-    ? (await Promise.all(['demo-invoice-legitimate', 'demo-invoice-suspicious'].map((id) => optional(`/invoices/${id}`)))).filter(Boolean)
-    : [];
+  const demo = Boolean(setup?.deployment?.demo_available);
+  const [demoRows, firstPage] = demo
+    ? await Promise.all([
+      Promise.all(['demo-invoice-legitimate', 'demo-invoice-suspicious'].map((id) => optional(`/invoices/${id}`))),
+      apiPage('/invoices?limit=1').catch(() => null),
+    ])
+    : [[], null];
+  const invoices = demoRows.filter(Boolean);
+  // The demo can only load into an empty store, so the guide needs to know whether any invoice
+  // exists at all, not only whether the two demo invoices do.
+  const invoiceCount = firstPage?.total ?? invoices.length;
   // Count what the list below shows, so the card and the list never disagree. The tone stays calm
   // when nothing listed is a warning or worse.
   const listed = (attention.items || []).length;
@@ -54,7 +62,7 @@ async function renderOverview(root) {
     { label: 'Needs your attention', value: String(listed), tone: waiting ? 'warn' : 'good', note: `${attention.critical || 0} critical · ${attention.warning || 0} warning · ${notes} ${notes === 1 ? 'note' : 'notes'}`, icon: 'alert' },
   ]));
   if (!setup) root.append(h('p', { class: 'warn-text', role: 'status' }, 'Environment details unavailable. Payment mode must be confirmed again before submitting.'));
-  const journey = demoJourney(invoices || [], setup?.deployment);
+  const journey = demoJourney(invoices, setup?.deployment, invoiceCount);
   if (journey) root.append(h('details', { class: 'demo-guide', open: !(invoices || []).some((row) => row.invoice.id === 'demo-invoice-legitimate' && row.state === 'ERP_RECORDED') }, h('summary', {}, 'Guided demo · no on-chain funds move'), journey));
   else root.append(panel('Ready for your first payment?',
     h('p', { class: 'muted' }, 'Check the ledger connection, verify supplier destinations, and preview policy decisions before enabling unattended payments.'),
