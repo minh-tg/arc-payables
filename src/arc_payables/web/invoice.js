@@ -31,9 +31,10 @@ function field(label, id, placeholder) {
 // reviewer can take says so, and a missing record says there is nothing to open yet. While a blocking
 // check fails, the approval control is not shown, so the reviewer's turn comes later. `blocked` comes
 // from invoiceActions, the same list that hides the control.
-function caseRecord(item, blocked, approvalOn = true) {
+function caseRecord(item, blocked, approvalOn = true, approvable = true) {
   if (item.fix === 'human_review') {
     if (blocked) return 'A reviewer decides here, once the blocking checks are cleared';
+    if (!approvable) return 'A reviewer decides, once the rest of this invoice is cleared';
     return approvalOn ? 'A reviewer decides on this page' : 'A reviewer decides, once human approval is turned on';
   }
   if (!item.source_id) {
@@ -44,13 +45,17 @@ function caseRecord(item, blocked, approvalOn = true) {
 
 // The case file: what failed, which record to correct and who usually handles it. Nothing here is a
 // control. A cleared case is deliberately neutral, because passing checks are not an approval.
-function caseCard(caseFile, blocked, approvalOn = true) {
+function caseCard(caseFile, blocked, approvalOn = true, approvable = true) {
   const open = caseFile.status === 'open';
   const status = open ? 'Open' : caseFile.status === 'cleared' ? 'Checks now pass' : humanizeCode(caseFile.status);
   // When every item is one a reviewer can accept, there is no record to correct.
-  const reviewOnly = !blocked && (caseFile.items || []).length > 0 && caseFile.items.every((item) => item.fix === 'human_review');
+  // approvable is the console's own approve decision (invoiceActions), the same one that shows the form.
+  const allReview = (caseFile.items || []).length > 0 && caseFile.items.every((item) => item.fix === 'human_review');
+  const reviewOnly = !blocked && approvable && allReview;
   const lead = open
-    ? reviewOnly
+    ? allReview && !reviewOnly
+      ? 'Each check below is one a reviewer can accept, but this invoice is held for another reason first. Your next action below says what clears it.'
+      : reviewOnly
       ? approvalOn
         ? 'This invoice needs a reviewer. Each check below is one a reviewer can accept; nothing needs correcting in the accounting system.'
         : 'Each check below is one a reviewer could accept, but human approval is off in this deployment, so the invoice stays held.'
@@ -78,7 +83,7 @@ function caseCard(caseFile, blocked, approvalOn = true) {
           {},
           h('td', {}, h('div', { style: 'font-weight: 500;' }, humanizeCode(item.check_code)), h('p', { class: 'muted' }, item.detail),
             explainAction('checks', item.check_code) ? h('p', { class: 'muted' }, explainAction('checks', item.check_code)) : null),
-          h('td', {}, caseRecord(item, blocked, approvalOn)),
+          h('td', {}, caseRecord(item, blocked, approvalOn, approvable)),
           h('td', {}, item.owner_role),
         ),
       ),
@@ -119,10 +124,10 @@ function draftCard(draft) {
 // A missing case is nothing to show. Any other failure is reported inside the case's own panel, so
 // the rest of the invoice page still renders whatever the case route did. The unsent draft is a
 // second card after the case card, only while the case is open.
-function casePanel(result, blocked, approvalOn = true) {
+function casePanel(result, blocked, approvalOn = true, approvable = true) {
   if (result && result.status === 404) return [];
   if (result instanceof Error) return [panel('Exception case', errorPanel(result))];
-  const nodes = [caseCard(result, blocked, approvalOn)];
+  const nodes = [caseCard(result, blocked, approvalOn, approvable)];
   if (result.status === 'open' && result.draft) nodes.push(draftCard(result.draft));
   return nodes;
 }
@@ -152,7 +157,7 @@ async function renderInvoice(root, [invoiceId]) {
   root.append(h('ol', { class: 'payment-stages', 'aria-label': 'Payment lifecycle' },
     [['Evidence', Boolean(decision)], ['Authorized', Boolean(detail.payment)], ['Settled', detail.payment?.confirmation_status === 'CONFIRMED'], ['Ledger recorded', detail.state === 'ERP_RECORDED']].map(([label, complete]) => h('li', { class: complete ? 'done' : '' }, `${complete ? '✓ ' : ''}${label}`)),
   ));
-  const caseNodes = casePanel(caseResult, actions.blocking.length > 0, setup?.deployment?.approval !== 'off');
+  const caseNodes = casePanel(caseResult, actions.blocking.length > 0, setup?.deployment?.approval !== 'off', actions.approve);
   root.append(...caseNodes);
   const addressesMatch = supplier?.wallet && invoice.invoice_payee_address && supplier.wallet.toLowerCase() === invoice.invoice_payee_address.toLowerCase();
   const addressBadge = !invoice.invoice_payee_address
