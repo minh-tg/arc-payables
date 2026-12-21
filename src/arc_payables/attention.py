@@ -44,6 +44,7 @@ def build_attention(workflow: Any) -> dict[str, Any]:
     items: list[dict[str, Any]] = []
 
     by_state: dict[str, list[dict[str, Any]]] = {}
+    waiting_units: dict[str, int] = {}
     for invoice, state in store.list_invoices():
         if state not in HUMAN_STATES:
             # Evaluating a failed invoice again moves it to a decision state such as ELIGIBLE, but its
@@ -52,6 +53,7 @@ def build_attention(workflow: Any) -> dict[str, Any]:
             if not payment or payment.get("state") != WorkflowState.FAILED.value:
                 continue
             state = WorkflowState.FAILED.value
+        waiting_units[state] = waiting_units.get(state, 0) + invoice.amount_units
         by_state.setdefault(state, []).append(
             {
                 "invoice_id": invoice.id,
@@ -75,7 +77,7 @@ def build_attention(workflow: Any) -> dict[str, Any]:
                 f"{count} {noun}: {why}",
                 count,
                 invoices=waiting[:MAX_ITEMS],
-                total_usdc=str(sum(int(item["amount_usdc"]) for item in waiting)),
+                total_usdc=units_to_usdc(waiting_units[state]),
             )
         )
 
