@@ -110,7 +110,7 @@ const { texts } = collect(card);
 assert.equal(card.attrs.class, 'card finding');
 assert.ok(texts.includes('Checks now pass'));
 assert.ok(texts.some((text) => String(text).includes('This is not an approval')));
-assert.ok(texts.some((text) => String(text).startsWith('Checked ')));
+assert.ok(texts.some((text) => String(text).startsWith('Rechecked ')));
 """),
     )
 

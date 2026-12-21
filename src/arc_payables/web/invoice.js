@@ -26,9 +26,12 @@ function field(label, id, placeholder) {
 }
 
 // What to correct for one failing check. A record that a person can edit is named, a decision only a
-// reviewer can take says so, and a missing record says there is nothing to open yet.
-function caseRecord(item) {
-  if (item.fix === 'human_review') return 'A reviewer decides on this page';
+// reviewer can take says so, and a missing record says there is nothing to open yet. While another
+// check needs a record corrected, the approval control is not shown, so the reviewer's turn comes later.
+function caseRecord(item, recordsToCorrect) {
+  if (item.fix === 'human_review') {
+    return recordsToCorrect ? 'A reviewer decides here, once the records are corrected' : 'A reviewer decides on this page';
+  }
   if (!item.source_id) {
     return item.source_type === 'Treasury balance' ? item.source_type : 'No record found. Create or link one.';
   }
@@ -48,13 +51,14 @@ function caseCard(caseFile) {
       ? 'The last check found nothing failing. This is not an approval. The invoice continues through the normal payment path and its own checks.'
       : null;
   const events = caseFile.events || [];
+  const recordsToCorrect = (caseFile.items || []).some((item) => item.fix !== 'human_review');
   const card = panel(
     'Exception case',
     h(
       'div',
       { class: 'finding-head' },
       badge(status, open ? 'warn' : 'neutral'),
-      h('span', { class: 'finding-code' }, caseFile.last_checked_at ? `Checked ${formatTimestamp(caseFile.last_checked_at)}` : 'Not checked yet'),
+      h('span', { class: 'finding-code' }, caseFile.last_checked_at ? `Rechecked ${formatTimestamp(caseFile.last_checked_at)}` : 'Not rechecked by the worker yet'),
     ),
     lead ? h('p', {}, lead) : null,
     table(
@@ -64,7 +68,7 @@ function caseCard(caseFile) {
           'tr',
           {},
           h('td', {}, h('div', { style: 'font-weight: 500;' }, humanizeCode(item.check_code)), h('p', { class: 'muted' }, item.detail)),
-          h('td', {}, caseRecord(item)),
+          h('td', {}, caseRecord(item, recordsToCorrect)),
           h('td', {}, item.owner_role),
         ),
       ),
@@ -144,19 +148,19 @@ async function renderInvoice(root, [invoiceId]) {
       : badge('Mismatch ignored · Document address discarded', 'warn');
 
   const addressNote = !invoice.invoice_payee_address
-    ? 'No address was printed on the invoice. Payout safely uses the verified ERP record.'
+    ? 'No address was printed on the invoice. A payment would go to the verified record on the left.'
     : addressesMatch
-      ? 'The invoice prints the correct address. Payout routes exclusively to the verified ERP record on the left.'
-      : 'The document prints a different address (potential invoice tampering). The agent safely pays the verified ERP record on the left.';
+      ? 'The invoice prints the same address as the verified record.'
+      : 'The invoice prints a different address, which can be a sign of tampering. It is never used. A payment would go to the verified record on the left.';
 
-  root.append(panel('Where this payment will go',
-    lede('Payouts route exclusively to the verified supplier record in your accounting system. The agent never sends funds to an address printed on an invoice document, preventing invoice tampering fraud.'),
+  root.append(panel('Where the money would go',
+    lede('A payment goes only to the verified supplier wallet in your accounting system, never to an address printed on the invoice. Whether this invoice is paid at all is decided by the checks.'),
     h('div', { class: 'destination-grid' },
       h('div', { class: 'destination trusted' },
         h('h3', {}, 'Verified payout destination (ERP master record)'),
         h('p', { class: 'mono' }, supplier?.wallet || 'No supplier wallet configured'),
         badge(supplier?.wallet_verified ? 'Active destination · Human verified' : 'Not verified · payment blocked', supplier?.wallet_verified ? 'good' : 'bad'),
-        h('p', { class: 'muted', style: 'font-size: var(--text-sm); margin-top: 8px; margin-bottom: 0;' }, 'This is the destination that receives funds on chain.'),
+        h('p', { class: 'muted', style: 'font-size: var(--text-sm); margin-top: 8px; margin-bottom: 0;' }, 'If this invoice is paid, the money goes here.'),
       ),
       h('div', { class: 'destination' },
         h('h3', {}, 'Address printed on invoice document'),
