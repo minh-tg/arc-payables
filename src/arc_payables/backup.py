@@ -35,6 +35,7 @@ import subprocess
 import sys
 import time
 from collections.abc import Callable
+from contextlib import closing
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -220,7 +221,7 @@ def create_backup(
 
     started = time.monotonic()
     try:
-        with _read_only(source) as read_connection, sqlite3.connect(temporary) as write_connection:
+        with closing(_read_only(source)) as read_connection, closing(sqlite3.connect(temporary)) as write_connection:
             read_connection.backup(write_connection)
             # The copy inherits the source's WAL journal mode, which would make the artefact
             # ambiguous: a stray -wal file beside it would change what the backup appears to

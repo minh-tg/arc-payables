@@ -9,6 +9,7 @@ network is refused with a pointer to a separate DATABASE_PATH.
 from __future__ import annotations
 
 import sqlite3
+from contextlib import closing
 
 import pytest
 from mainnet_settings import MAINNET
@@ -48,7 +49,7 @@ def test_a_database_from_before_the_binding_is_judged_by_its_payments(tmp_path, 
     runtime["workflow"].evaluate(invoice_id)
     runtime["workflow"].submit_payment(invoice_id)
     db = runtime["store"].path
-    with sqlite3.connect(db) as connection:
+    with closing(sqlite3.connect(db)) as connection, connection:
         connection.execute("DELETE FROM deployment_settings")
 
     with pytest.raises(NetworkMismatch, match="Arc Testnet"):
@@ -66,7 +67,7 @@ def test_an_unbound_database_with_any_records_is_a_testnet_database(tmp_path, ru
     invoice_id = runtime["legitimate_id"]
     runtime["workflow"].evaluate(invoice_id)  # a decision, no payment
     db = runtime["store"].path
-    with sqlite3.connect(db) as connection:
+    with closing(sqlite3.connect(db)) as connection, connection:
         connection.execute("DELETE FROM deployment_settings")
 
     with pytest.raises(NetworkMismatch, match="Arc Testnet"):
