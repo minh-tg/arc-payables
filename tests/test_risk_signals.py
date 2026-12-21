@@ -477,3 +477,26 @@ def test_every_advisory_code_is_recognised_by_the_console():
     assert match is not None, "the console must declare its advisory code set"
     console_codes = set(re.findall(r"'([a-z_]+)'", match.group(1)))
     assert console_codes == set(ADVISORY_CHECK_CODES)
+
+
+def test_every_check_a_reviewer_is_offered_is_one_the_server_accepts():
+    """The console offers the approval form from the check's flag; approve() goes by the set."""
+    import ast
+    from pathlib import Path
+
+    from arc_payables import policy
+
+    tree = ast.parse(Path(policy.__file__).read_text())
+    calls = [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call) and getattr(node.func, "id", "") == "PolicyCheck" and len(node.args) == 6
+    ]
+    offered = {
+        call.args[0].value
+        for call in calls
+        if isinstance(call.args[0], ast.Constant)
+        and not (isinstance(call.args[5], ast.Constant) and call.args[5].value is False)
+    }
+    assert "payee_mismatch" in offered
+    assert offered <= policy.OVERRIDABLE_CHECKS

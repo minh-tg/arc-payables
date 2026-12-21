@@ -732,7 +732,8 @@ class DeterministicPolicy:
 
         supplier = accounting.supplier
         if supplier is None:
-            checks.append(PolicyCheck("supplier_record", False, "Trusted supplier record is missing.", (), True, True))
+            # A reviewer cannot stand in for the record: the destination comes from it.
+            checks.append(PolicyCheck("supplier_record", False, "Trusted supplier record is missing.", (), True, False))
             missing.append("Trusted Supplier record.")
             recipient = None
         else:
