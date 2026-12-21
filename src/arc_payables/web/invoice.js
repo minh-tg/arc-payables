@@ -1,10 +1,12 @@
 // One decision workspace. UI affordances never replace the server's policy or authorization.
-import { actionButton, api, approvalToken, can, usesOIDC, badge, concept, confirmPayment, deploymentContext, deploymentLabel, errorPanel, explain, formatTimestamp, h, humanizeCode, lede, panel, plainWords, refresh, registerView, sectionHeading, stateTone, table, formatAmount, formatDate } from './app.js';
+import { actionButton, api, approvalToken, can, usesOIDC, badge, concept, confirmPayment, deploymentContext, deploymentLabel, errorPanel, explain, explainAction, formatTimestamp, h, humanizeCode, lede, panel, plainWords, refresh, registerView, sectionHeading, stateTone, table, formatAmount, formatDate } from './app.js';
 
 export function invoiceActions(detail) {
   const checks = detail.decision?.policy_checks || [];
   const failed = checks.filter((check) => !check.passed);
-  const blocking = failed.filter((check) => !check.overridable);
+  // The policy does not count an invoice that is not due yet as a blocker (policy.py
+  // non_overridable_blockers): it waits. The console follows the same rule.
+  const blocking = failed.filter((check) => !check.overridable && check.code !== 'payment_timing');
   const reviewable = failed.filter((check) => check.overridable && check.requires_human);
   // A failed payment is final: the server allows a new attempt once its permit has expired, so it
   // does not block evaluating, reviewing or paying again, and there is nothing left to reconcile.
@@ -26,9 +28,13 @@ function field(label, id, placeholder) {
 }
 
 // What to correct for one failing check. A record that a person can edit is named, a decision only a
-// reviewer can take says so, and a missing record says there is nothing to open yet.
-function caseRecord(item) {
-  if (item.fix === 'human_review') return 'A reviewer decides on this page';
+// reviewer can take says so, and a missing record says there is nothing to open yet. While a blocking
+// check fails, the approval control is not shown, so the reviewer's turn comes later. `blocked` comes
+// from invoiceActions, the same list that hides the control.
+function caseRecord(item, blocked) {
+  if (item.fix === 'human_review') {
+    return blocked ? 'A reviewer decides here, once the blocking checks are cleared' : 'A reviewer decides on this page';
+  }
   if (!item.source_id) {
     return item.source_type === 'Treasury balance' ? item.source_type : 'No record found. Create or link one.';
   }
@@ -37,7 +43,7 @@ function caseRecord(item) {
 
 // The case file: what failed, which record to correct and who usually handles it. Nothing here is a
 // control. A cleared case is deliberately neutral, because passing checks are not an approval.
-function caseCard(caseFile) {
+function caseCard(caseFile, blocked) {
   const open = caseFile.status === 'open';
   const status = open ? 'Open' : caseFile.status === 'cleared' ? 'Checks now pass' : humanizeCode(caseFile.status);
   const lead = open
@@ -54,7 +60,7 @@ function caseCard(caseFile) {
       'div',
       { class: 'finding-head' },
       badge(status, open ? 'warn' : 'neutral'),
-      h('span', { class: 'finding-code' }, caseFile.last_checked_at ? `Checked ${formatTimestamp(caseFile.last_checked_at)}` : 'Not checked yet'),
+      h('span', { class: 'finding-code' }, caseFile.last_checked_at ? `Rechecked ${formatTimestamp(caseFile.last_checked_at)}` : 'Not rechecked by the worker yet'),
     ),
     lead ? h('p', {}, lead) : null,
     table(
@@ -64,7 +70,7 @@ function caseCard(caseFile) {
           'tr',
           {},
           h('td', {}, h('div', { style: 'font-weight: 500;' }, humanizeCode(item.check_code)), h('p', { class: 'muted' }, item.detail)),
-          h('td', {}, caseRecord(item)),
+          h('td', {}, caseRecord(item, blocked)),
           h('td', {}, item.owner_role),
         ),
       ),
@@ -105,10 +111,10 @@ function draftCard(draft) {
 // A missing case is nothing to show. Any other failure is reported inside the case's own panel, so
 // the rest of the invoice page still renders whatever the case route did. The unsent draft is a
 // second card after the case card, only while the case is open.
-function casePanel(result) {
+function casePanel(result, blocked) {
   if (result && result.status === 404) return [];
   if (result instanceof Error) return [panel('Exception case', errorPanel(result))];
-  const nodes = [caseCard(result)];
+  const nodes = [caseCard(result, blocked)];
   if (result.status === 'open' && result.draft) nodes.push(draftCard(result.draft));
   return nodes;
 }
@@ -134,7 +140,7 @@ async function renderInvoice(root, [invoiceId]) {
   root.append(h('ol', { class: 'payment-stages', 'aria-label': 'Payment lifecycle' },
     [['Evidence', Boolean(decision)], ['Authorized', Boolean(detail.payment)], ['Settled', detail.payment?.confirmation_status === 'CONFIRMED'], ['Ledger recorded', detail.state === 'ERP_RECORDED']].map(([label, complete]) => h('li', { class: complete ? 'done' : '' }, `${complete ? '✓ ' : ''}${label}`)),
   ));
-  const caseNodes = casePanel(caseResult);
+  const caseNodes = casePanel(caseResult, actions.blocking.length > 0);
   root.append(...caseNodes);
   const addressesMatch = supplier?.wallet && invoice.invoice_payee_address && supplier.wallet.toLowerCase() === invoice.invoice_payee_address.toLowerCase();
   const addressBadge = !invoice.invoice_payee_address
@@ -143,20 +149,25 @@ async function renderInvoice(root, [invoiceId]) {
       ? badge('Matches ERP record · Verification passed', 'good')
       : badge('Mismatch ignored · Document address discarded', 'warn');
 
+  // Only the wallet on the supplier record can receive a payment, and the pay control below refuses an
+  // unverified one. The copy states that rather than promising a payment the console would refuse.
+  const hasWallet = Boolean(supplier?.wallet);
+  const destinationReady = hasWallet && Boolean(supplier?.wallet_verified);
+  const whereItGoes = hasWallet ? ' A payment would go to the supplier record on the left.' : '';
   const addressNote = !invoice.invoice_payee_address
-    ? 'No address was printed on the invoice. Payout safely uses the verified ERP record.'
+    ? `No address was printed on the invoice.${whereItGoes}`
     : addressesMatch
-      ? 'The invoice prints the correct address. Payout routes exclusively to the verified ERP record on the left.'
-      : 'The document prints a different address (potential invoice tampering). The agent safely pays the verified ERP record on the left.';
+      ? 'The invoice prints the same address as the supplier record.'
+      : `The invoice prints a different address, which can be a sign of tampering. It is never used.${whereItGoes}`;
 
-  root.append(panel('Where this payment will go',
-    lede('Payouts route exclusively to the verified supplier record in your accounting system. The agent never sends funds to an address printed on an invoice document, preventing invoice tampering fraud.'),
+  root.append(panel('Where the money would go',
+    lede('A payment goes only to the supplier wallet in your accounting system, never to an address printed on the invoice. Whether this invoice is paid at all is decided by the checks.'),
     h('div', { class: 'destination-grid' },
       h('div', { class: 'destination trusted' },
         h('h3', {}, 'Verified payout destination (ERP master record)'),
         h('p', { class: 'mono' }, supplier?.wallet || 'No supplier wallet configured'),
         badge(supplier?.wallet_verified ? 'Active destination · Human verified' : 'Not verified · payment blocked', supplier?.wallet_verified ? 'good' : 'bad'),
-        h('p', { class: 'muted', style: 'font-size: var(--text-sm); margin-top: 8px; margin-bottom: 0;' }, 'This is the destination that receives funds on chain.'),
+        h('p', { class: 'muted', style: 'font-size: var(--text-sm); margin-top: 8px; margin-bottom: 0;' }, destinationReady ? 'If this invoice is paid, the money goes here.' : hasWallet ? 'Not verified in the accounting system. Verify it there: this console pays only a verified wallet.' : 'The supplier record has no wallet, so nothing can be paid to this supplier.'),
       ),
       h('div', { class: 'destination' },
         h('h3', {}, 'Address printed on invoice document'),
@@ -222,8 +233,10 @@ async function renderInvoice(root, [invoiceId]) {
             h('div', { style: 'font-weight: 500;' }, humanizeCode(check.code)),
           ),
           h('td', {}, advisoryCheck ? badge('Noted', 'neutral') : badge(check.passed ? 'Passed' : 'Failed', check.passed ? 'good' : 'bad')),
-          h('td', {}, advisoryCheck ? 'Nothing required. Does not change the decision.' : check.passed ? 'Nothing needed' : check.overridable && check.requires_human ? 'Human review permitted' : 'Correct evidence · no override'),
-          h('td', {}, check.detail, !check.passed || advisoryCheck ? h('p', { class: 'muted' }, explain('checks', check.code)) : null),
+          h('td', {}, advisoryCheck ? 'Nothing required. Does not change the decision.' : check.passed ? 'Nothing needed' : check.code === 'payment_timing' ? 'Nothing to correct · not due yet' : check.overridable && check.requires_human ? 'Human review permitted' : 'Correct evidence · no override'),
+          h('td', {}, check.detail,
+            !check.passed || advisoryCheck ? h('p', { class: 'muted' }, explain('checks', check.code)) : null,
+            !check.passed && !advisoryCheck && explainAction('checks', check.code) ? h('p', { class: 'muted' }, explainAction('checks', check.code)) : null),
         );
       })),
     ));

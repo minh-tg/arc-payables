@@ -13,9 +13,19 @@ a release renames that section to the new version.
   supplier wallet is not verified in the accounting system is now held until it is verified there.
   Before, a reviewer could acknowledge `wallet_unverified` and the worker could then pay the
   unverified wallet unattended. An approval that acknowledged it no longer counts: verify those
-  suppliers' wallets in ERPNext, and the invoices are paid on the next pass. An approval that
+  suppliers' wallets in ERPNext, then evaluate their held invoices again. An approval that
   lists `wallet_unverified` in `acknowledged_checks` is refused with 422 `invalid_review_scope`, or
   409 `not_escalated` when the unverified wallet is the only reason the invoice is held.
+
+### Fixed
+
+- A failed check on the invoice page was explained with the words for a passing one: a failed
+  reserve check read "Paying leaves the configured treasury reserve untouched". Each check now says
+  what it checks, and a failed one also says what to do next.
+- The invoice page no longer says a held invoice will be paid. The destination panel says where the
+  money would go if the invoice is paid.
+- The overview's attention count now matches the list under it, including notes.
+- The console footer no longer says Arc Testnet is the only network for real payments.
 
 ## [0.2.0] - 2026-12-21
 

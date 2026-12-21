@@ -104,10 +104,16 @@ DEFAULT_RECORD = ("Accounting record", "Accounts payable")
 
 
 def case_items(checks: list[dict[str, Any]], invoice: InvoiceRecord) -> list[dict[str, Any]]:
-    """One item per failing check, in the order the policy evaluated them."""
+    """One item per failing check, in the order the policy evaluated them.
+
+    An invoice that is not due yet has no record to correct and no owner to chase, so payment_timing
+    never becomes an item. The policy does not count it as a blocker either.
+    """
     items: list[dict[str, Any]] = []
     for check in checks:
         code = str(check.get("code") or "")
+        if code == "payment_timing":
+            continue
         source_type, owner_role = RECORDS.get(code, DEFAULT_RECORD)
         items.append(
             {
