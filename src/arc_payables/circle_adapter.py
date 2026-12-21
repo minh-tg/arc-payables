@@ -153,7 +153,10 @@ def verify_notification_signature(body: bytes, signature: str, public_key: str) 
     try:
         signature_bytes = base64.b64decode(signature, validate=True)
         der = base64.b64decode(public_key, validate=True)
-        serialization.load_der_public_key(der).verify(signature_bytes, body, ec.ECDSA(hashes.SHA256()))
+        key = serialization.load_der_public_key(der)
+        if not isinstance(key, ec.EllipticCurvePublicKey):
+            return False
+        key.verify(signature_bytes, body, ec.ECDSA(hashes.SHA256()))
     except Exception:
         return False
     return True
@@ -468,7 +471,8 @@ class CircleDeveloperControlledWalletProvider(PaymentProvider):
     def _rpc(self, method: str, params: list) -> Any:
         try:
             response = self.rpc.post(
-                self.settings.circle_rpc_url, json={"jsonrpc": "2.0", "id": 1, "method": method, "params": params}
+                self.settings.circle_rpc_url or self.network.rpc_url,
+                json={"jsonrpc": "2.0", "id": 1, "method": method, "params": params},
             )
             response.raise_for_status()
             payload = response.json()
@@ -526,7 +530,8 @@ class CircleDeveloperControlledWalletProvider(PaymentProvider):
         if str(fee.get("currency") or "").upper() != "USDC":
             return None
         try:
-            decimals = int(fee.get("decimals"))
+            raw: Any = fee.get("decimals")
+            decimals = int(raw)
         except (TypeError, ValueError):
             return None
         amount = _decimal_or_none(fee.get("amount"))

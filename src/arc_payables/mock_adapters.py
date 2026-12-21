@@ -292,8 +292,8 @@ class MockAccountingConnector:
         }
         # A ledger that records a payment no longer owes the payable, exactly as ERPNext reports a
         # fully allocated Purchase Invoice as paid. Without this the payable stayed open for ever.
-        payable = self.payable(invoice.purchase_invoice_id)
-        if payable is not None:
+        payable = self.payable(invoice.purchase_invoice_id) if invoice.purchase_invoice_id else None
+        if payable is not None and invoice.purchase_invoice_id:
             self.store.seed_fixture("erp_payable", invoice.purchase_invoice_id, {**payable, "status": "PAID"})
         if self.unsure_next_write:
             self.unsure_next_write = False

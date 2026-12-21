@@ -231,7 +231,7 @@ def create_app(
 
     webhook_keys = webhook_key_resolver
     webhook_lookup_lock = asyncio.Lock()
-    webhook_lookup_state = {"window_start": time.monotonic(), "ids": set()}
+    webhook_lookup_state: dict[str, Any] = {"window_start": time.monotonic(), "ids": set()}
     if webhook_keys is None and settings.payment_provider == "circle":
         webhook_keys = CircleNotificationKeys(
             settings.circle_api_base_url,

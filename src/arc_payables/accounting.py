@@ -24,6 +24,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from decimal import ROUND_CEILING, Decimal
+from typing import Any
 
 from .domain import USDC_SCALE
 
@@ -296,7 +297,7 @@ def journal_entry_fields(
     reference so a retry finds the entry it already wrote instead of booking the fee twice.
     """
     amount = _number(amounts.booked_amount)
-    payload = {
+    payload: dict[str, Any] = {
         "doctype": "Journal Entry",
         "voucher_type": "Journal Entry",
         "company": company,

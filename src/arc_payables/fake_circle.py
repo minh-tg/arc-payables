@@ -199,7 +199,13 @@ class AnvilChain:
             time.sleep(0.1)
         raise FakeExecutorError(f"transaction {tx_hash} was not mined")
 
-    def deploy(self, artifact: dict, *args: str) -> str:
+    @staticmethod
+    def _deployed(address: str | None) -> str:
+        if address is None:
+            raise FakeExecutorError("deploy_suite has not run; there is no token or guard to call")
+        return address
+
+    def deploy(self, artifact: dict, *args: str | int) -> str:
         constructor = _encode_constructor(artifact, args)
         tx_hash = self.send(to=None, data=artifact["bytecode"]["object"] + constructor)
         receipt = self.wait_receipt(tx_hash)
@@ -274,16 +280,16 @@ class AnvilChain:
         return self.wait_receipt(self.send(to=token or self.token_address, data=data))["transactionHash"]
 
     def erc20_balance(self, owner: str, token: str | None = None) -> int:
-        token = token or self.token_address
+        token = token or self._deployed(self.token_address)
         result = self.call(token, "0x70a08231" + _word(owner))
         return int(result, 16)
 
     def erc20_allowance(self, owner: str, spender: str, token: str | None = None) -> int:
-        token = token or self.token_address
+        token = token or self._deployed(self.token_address)
         return int(self.call(token, "0xdd62ed3e" + _word(owner) + _word(spender)), 16)
 
     def guard_used(self, payment_id: str, guard: str | None = None) -> bool:
-        guard = guard or self.guard_address
+        guard = guard or self._deployed(self.guard_address)
         return int(self.call(guard, encode_used(payment_id)), 16) == 1
 
 
@@ -295,7 +301,7 @@ def _word(value: str) -> str:
     return hex(int(value)).removeprefix("0x").rjust(64, "0")
 
 
-def _encode_constructor(artifact: dict, args: tuple[str, ...]) -> str:
+def _encode_constructor(artifact: dict, args: tuple[str | int, ...]) -> str:
     from eth_abi import encode as abi_encode
 
     types = [item["type"] for item in artifact["abi"] if item.get("type") == "constructor" for item in item["inputs"]]

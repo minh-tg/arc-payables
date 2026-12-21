@@ -198,7 +198,7 @@ class FrappeClient:
         result = self._request("GET", self._path(doctype, name), missing_ok=True)
         if result is None:
             return None
-        doc = self._doc(result)
+        doc = self._doc(result or {})
         if doc["name"] != name:
             raise BootstrapError("ERPNext returned a different document identity")
         return doc
@@ -222,7 +222,7 @@ class FrappeClient:
                 "limit_page_length": 100,
             },
         )
-        rows = result.get("data")
+        rows = (result or {}).get("data")
         if not isinstance(rows, list) or any(not isinstance(row, dict) or not row.get("name") for row in rows):
             raise BootstrapError("ERPNext returned an invalid document list")
         return rows
@@ -245,7 +245,7 @@ class FrappeClient:
                 self._planned_seed_fields.add(payload["dt"])
             return deepcopy(doc)
         result = self._request("POST", self._path(doctype), json=payload)
-        doc = self._doc(result)
+        doc = self._doc(result or {})
         self.created.append(f"{doctype}: {doc['name']}")
         return doc
 
@@ -260,7 +260,7 @@ class FrappeClient:
             # Do not pretend server-side submission/GL effects occurred during preview.
             return deepcopy(doc)
         result = self._request("POST", "/api/method/frappe.client.submit", json={"doc": {**doc, "doctype": doctype}})
-        submitted = self._doc(result, "message")
+        submitted = self._doc(result or {}, "message")
         if submitted["name"] != doc["name"] or submitted.get("docstatus") != 1:
             raise BootstrapError("ERPNext did not confirm submission of the expected document")
         current = self.require(doctype, doc["name"])
@@ -277,7 +277,7 @@ class FrappeClient:
 
     def server_time_zone(self) -> str:
         """The site's configured time zone, used to resolve "today" correctly."""
-        result = self._request("GET", "/api/method/frappe.client.get_time_zone")
+        result = self._request("GET", "/api/method/frappe.client.get_time_zone") or {}
         message = result.get("message")
         zone = message.get("time_zone") if isinstance(message, dict) else message
         if not isinstance(zone, str) or not zone.strip():
@@ -340,7 +340,7 @@ def _root_account(client: FrappeClient, company: str, root: str) -> str:
 def _ensure_field(
     client: FrappeClient, doctype: str, fieldname: str, label: str, fieldtype: str, *, unique: bool = False
 ) -> None:
-    payload = {
+    payload: dict[str, Any] = {
         "dt": doctype,
         "fieldname": fieldname,
         "label": label,
@@ -348,7 +348,7 @@ def _ensure_field(
         "insert_after": "supplier_name" if doctype == "Supplier" else "company",
         "description": "Disposable Arc Payables sandbox setup; not agent-managed supplier verification.",
     }
-    expected = {"dt": doctype, "fieldname": fieldname, "fieldtype": fieldtype}
+    expected: dict[str, Any] = {"dt": doctype, "fieldname": fieldname, "fieldtype": fieldtype}
     if unique:
         payload.update(unique=1, no_copy=1, read_only=1)
         expected.update(unique=1, no_copy=1, read_only=1)

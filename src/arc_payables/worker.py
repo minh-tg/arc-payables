@@ -712,7 +712,7 @@ def _rescreen(workflow: APWorkflow) -> StepReport:
         outcomes = rescreen_suppliers(workflow, source="worker")
         step.examined = len(outcomes)
         for outcome in outcomes:
-            detail = outcome.to_dict() if hasattr(outcome, "to_dict") else dict(outcome)
+            detail = outcome.to_dict()
             if detail.get("rechecked"):
                 step.acted += 1
             else:

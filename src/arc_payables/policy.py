@@ -121,6 +121,7 @@ def accounting_source_consistency(
     """
     configured = (getattr(converter, "invoice_currency", "") or "").upper()
     target_currency = (accounting.source_invoice_currency or configured).upper()
+    expected_erp_units: int | None
     if invoice.currency.upper() == target_currency:
         expected_erp_units = invoice.amount_units
     else:
@@ -331,7 +332,8 @@ def _settled_date(payment: dict) -> date | None:
 
 def _settled_amount_units(payment: dict) -> int | None:
     try:
-        amount = int((payment.get("permit") or {}).get("amount_units"))
+        raw: Any = (payment.get("permit") or {}).get("amount_units")
+        amount = int(raw)
     except (TypeError, ValueError):
         return None
     return amount if amount > 0 else None
@@ -594,7 +596,7 @@ def _last_paid_wallets(history: InvoiceHistory, supplier_id: str) -> set[str]:
     if not paid:
         return set()
     latest = max(payment.settled_on for payment in paid)
-    return {payment.recipient.lower() for payment in paid if payment.settled_on == latest}
+    return {(payment.recipient or "").lower() for payment in paid if payment.settled_on == latest}
 
 
 def _supplier_wallet_changed_check(supplier, history: InvoiceHistory, approval, wallet_ref: str) -> PolicyCheck | None:
@@ -637,7 +639,7 @@ class DeterministicPolicy:
         treasury: TreasurySnapshot,
         screening: ScreeningResult,
         recommendation: AgentRecommendation,
-        approval: dict | None = None,
+        approval: dict | list | None = None,
         now: date | None = None,
         history: InvoiceHistory | None = None,
     ) -> Decision:
@@ -794,7 +796,7 @@ class DeterministicPolicy:
                     )
                 )
             else:
-                matches = bool(recipient) and invoice.invoice_payee_address.lower() == recipient.lower()
+                matches = bool(recipient) and invoice.invoice_payee_address.lower() == (recipient or "").lower()
                 acknowledged = _human_ack(current_approval, "payee_mismatch")
                 checks.append(
                     PolicyCheck(
@@ -963,9 +965,9 @@ class DeterministicPolicy:
                 ):
                     conflicts.append(f"Receipt {receipt.id} is not submitted or is for a different supplier.")
                     continue
-                for line in receipt.lines:
-                    key = line.purchase_order_line_id or f"item:{line.item_code}"
-                    received[key] = received.get(key, Decimal(0)) + Decimal(line.quantity)
+                for receipt_line in receipt.lines:
+                    key = receipt_line.purchase_order_line_id or f"item:{receipt_line.item_code}"
+                    received[key] = received.get(key, Decimal(0)) + Decimal(receipt_line.quantity)
             receipt_match = bool(invoice.lines) and all(
                 received.get(line.purchase_order_line_id or f"item:{line.item_code}", Decimal(0))
                 >= Decimal(line.quantity)

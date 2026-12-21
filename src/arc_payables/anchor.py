@@ -584,7 +584,7 @@ def main(argv: list[str] | None = None) -> None:
         print(f"FAIL  {exc}", file=sys.stderr)
         raise SystemExit(2) from exc
 
-    key = None
+    key = ""
     if args.command == "publish":
         key = os.environ.get("AUDIT_ANCHOR_PRIVATE_KEY") or ""
         if not key:
