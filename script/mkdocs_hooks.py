@@ -22,6 +22,8 @@ log = logging.getLogger("mkdocs.hooks.links")
 # outside docs/ as not found.
 _INLINE = re.compile(r"(!?)(\[[^\[\]]*\]\()([^)\s]+)((?:\s+\"[^\"]*\")?\))")
 _SCHEME = re.compile(r"^[a-zA-Z][a-zA-Z0-9+.-]*:")
+# A raw HTML link or image target, which the rewrite does not touch and MkDocs does not check.
+_HTML_ATTR = re.compile(r"""\b(?:href|src)\s*=\s*["']([^"']+)["']""")
 
 
 def repo_path(target: str, page_src: str) -> str | None:
@@ -89,8 +91,22 @@ def rewrite_links(
                 page_src,
                 target,
             )
+        if bang and joined is not None and joined.lower().endswith(".svg"):
+            # GitHub serves raw SVG as text/plain, which a browser will not show in <img>.
+            log.warning(
+                "Doc file '%s' shows '%s' from outside docs/; copy the SVG into docs/.",
+                page_src,
+                target,
+            )
         return bang + opening + url + closing
 
+    for target in _HTML_ATTR.findall(markdown):
+        if repo_path(target, page_src) is not None:
+            log.warning(
+                "Doc file '%s' has an HTML link to '%s' outside docs/; use a Markdown link.",
+                page_src,
+                target,
+            )
     return _INLINE.sub(replace, markdown)
 
 

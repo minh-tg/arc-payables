@@ -65,3 +65,20 @@ def test_missing_repository_file_logs_a_warning_that_strict_counts(caplog):
     assert len(warnings) == 1
     assert warnings[0].name.startswith("mkdocs.")
     assert "../src/PaymentGaurd.sol" in warnings[0].getMessage()
+
+
+def _warnings(caplog, markdown, page="index.md"):
+    with caplog.at_level("WARNING", logger="mkdocs"):
+        hooks.rewrite_links(markdown, page, REPO, exists=lambda p: True)
+    return [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
+
+
+def test_svg_image_outside_docs_warns(caplog):
+    md = "![a](../assets/arch.svg) ![b](images/ok.svg) ![c](../a.png)"
+    assert len(_warnings(caplog, md)) == 1
+
+
+def test_raw_html_link_outside_docs_warns(caplog):
+    md = '<img src="../assets/arch.png" width="600"> <a href="testnet.md">ok</a> <a href="https://x.io">ok</a>'
+    messages = _warnings(caplog, md)
+    assert len(messages) == 1 and "../assets/arch.png" in messages[0]
