@@ -160,6 +160,8 @@ async function renderInvoice(root, [invoiceId]) {
   // Only the wallet on the supplier record can receive a payment, and the pay control below refuses an
   // unverified one. The copy states that rather than promising a payment the console would refuse.
   const hasWallet = Boolean(supplier?.wallet);
+  // Where a payment actually went is in its permit, not in the supplier record, which can change later.
+  const paidTo = detail.payment?.recipient || null;
   const destinationReady = hasWallet && Boolean(supplier?.wallet_verified);
   const whereItGoes = hasWallet ? ' A payment would go to the supplier record on the left.' : '';
   const addressNote = !invoice.invoice_payee_address
@@ -175,7 +177,7 @@ async function renderInvoice(root, [invoiceId]) {
         h('h3', {}, 'Verified payout destination (ERP master record)'),
         h('p', { class: 'mono' }, supplier?.wallet || 'No supplier wallet configured'),
         badge(supplier?.wallet_verified ? 'Active destination · Human verified' : 'Not verified · payment blocked', supplier?.wallet_verified ? 'good' : 'bad'),
-        h('p', { class: 'muted', style: 'font-size: var(--text-sm); margin-top: 8px; margin-bottom: 0;' }, detail.payment?.confirmation_status === 'CONFIRMED' ? 'This invoice has been paid. The settlement below shows the wallet it went to.' : detail.payment && detail.payment.state !== 'FAILED' ? 'A payment for this invoice is in progress or not yet confirmed. The settlement below shows where it stands.' : destinationReady ? 'If this invoice is paid, the money goes here.' : hasWallet ? 'Not verified in the accounting system. Verify it there: this console pays only a verified wallet.' : 'The supplier record has no wallet, so nothing can be paid to this supplier.'),
+        h('p', { class: 'muted', style: 'font-size: var(--text-sm); margin-top: 8px; margin-bottom: 0;' }, detail.payment?.confirmation_status === 'CONFIRMED' ? (paidTo && supplier?.wallet && paidTo.toLowerCase() !== supplier.wallet.toLowerCase() ? 'This invoice was paid to a different wallet than the supplier record shows now. The settlement below names it.' : 'This invoice has been paid. The settlement below names the wallet it went to.') : detail.payment && detail.payment.state !== 'FAILED' ? 'A payment for this invoice is in progress or not yet confirmed. The settlement below shows where it stands.' : destinationReady ? 'If this invoice is paid, the money goes here.' : hasWallet ? 'Not verified in the accounting system. Verify it there: this console pays only a verified wallet.' : 'The supplier record has no wallet, so nothing can be paid to this supplier.'),
       ),
       h('div', { class: 'destination' },
         h('h3', {}, 'Address printed on invoice document'),
@@ -306,6 +308,7 @@ async function renderInvoice(root, [invoiceId]) {
       detail.payment.confirmation_status ? badge(detail.payment.confirmation_status, stateTone(detail.payment.confirmation_status)) : '—',
       setup?.deployment?.payment_provider === 'mock' ? badge('Simulated', 'warn') : null,
     ),
+      h('dt', {}, 'Paid to'), h('dd', { class: 'mono' }, detail.payment.recipient || '—'),
       h('dt', {}, 'Transaction'), h('dd', {}, detail.payment.transaction_hash || '—'), h('dt', {}, 'Payment Entry'), h('dd', {}, detail.payment.erp_entry_id || 'Not recorded yet'),
       h('dt', {}, 'Fee Entry'), h('dd', {}, detail.payment.erp_fee_entry_id || (detail.payment.erp_fee_status === 'NOT_APPLICABLE' ? 'No fee to record' : detail.payment.fee_units == null ? 'Not known yet' : 'Not recorded yet'))),
   ));
