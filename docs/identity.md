@@ -19,7 +19,7 @@ Configure the same settings on the API and worker. Example **placeholders**, not
 ENVIRONMENT=production
 AUTH_MODE=oidc
 OIDC_ISSUER=https://identity.example.invalid/realms/business
-OIDC_CLIENT_ID=tameion-business
+OIDC_CLIENT_ID=arc-payables
 OIDC_REDIRECT_URI=https://payables.example.invalid/auth/callback
 OIDC_SUBJECT_ROLES={"idp-subject-maker":["operator"],"idp-subject-checker":["approver"],"idp-subject-payer":["payer"],"idp-subject-admin":["admin"]}
 OIDC_MFA_CLAIM=amr

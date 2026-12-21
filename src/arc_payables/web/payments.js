@@ -332,7 +332,7 @@ async function renderPayments(root, [reference] = []) {
     const response = await fetch('/payments/export', { headers });
     if (!response.ok) throw new Error(`Export failed (HTTP ${response.status}). Check API access and try again.`);
     const url = URL.createObjectURL(await response.blob());
-    const link = h('a', { href: url, download: 'tameion-settlements.csv' });
+    const link = h('a', { href: url, download: 'arc-payables-settlements.csv' });
     document.body.append(link);
     link.click();
     link.remove();

@@ -7,6 +7,12 @@ a release renames that section to the new version.
 
 ## [Unreleased]
 
+### Changed
+
+- The console is named Arc Payables, like the package, the image and the docs. It was called
+  Tameion, after the hackathon it started in. The settlements export is now
+  `arc-payables-settlements.csv`.
+
 ### Upgrading
 
 - **A reviewer can no longer approve a payment to an unverified supplier wallet.** An invoice whose

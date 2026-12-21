@@ -20,7 +20,7 @@ except ImportError:
     raise SystemExit(0) from None
 
 BASE_URL = os.environ.get("BASE_URL", "http://127.0.0.1:8097")
-SHOTS = Path(os.environ.get("CONSOLE_DESIGN_SHOTS_DIR", Path(tempfile.gettempdir()) / "tameion-console-design-smoke"))
+SHOTS = Path(os.environ.get("CONSOLE_DESIGN_SHOTS_DIR", Path(tempfile.gettempdir()) / "arc-payables-console-design-smoke"))
 CHROMIUM_PATH = os.environ.get("CHROMIUM_PATH")
 ROUTES = {
     "overview": "Overview",
@@ -192,7 +192,7 @@ def assert_view(page: Page, route: str, title: str, width: int) -> None:
           renderError: document.querySelector('#view .error strong')?.textContent || null
         })"""
     )
-    assert result["title"] == f"{title} · Tameion", (route, result["title"])
+    assert result["title"] == f"{title} · Arc Payables", (route, result["title"])
     assert result["documentWidth"] <= width, (route, width, result["documentWidth"])
     assert result["bodyWidth"] <= width, (route, width, result["bodyWidth"])
     if width < 1024:
