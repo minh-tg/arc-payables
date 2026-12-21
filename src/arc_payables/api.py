@@ -594,20 +594,20 @@ def create_app(
             "alert_delivery": detail.get("alert_delivery", []),
         }
 
-    def encode_cursor(key: tuple[str, str]) -> str:
-        return base64.urlsafe_b64encode(json.dumps(list(key)).encode()).decode().rstrip("=")
+    def encode_cursor(position: int) -> str:
+        return base64.urlsafe_b64encode(json.dumps([position]).encode()).decode().rstrip("=")
 
-    def decode_cursor(raw: str) -> tuple[str, str]:
+    def decode_cursor(raw: str) -> int:
         try:
             key = json.loads(base64.urlsafe_b64decode(raw + "=" * (-len(raw) % 4)))
-            if not (isinstance(key, list) and len(key) == 2 and all(isinstance(part, str) for part in key)):
+            if not (isinstance(key, list) and len(key) == 1 and type(key[0]) is int and key[0] > 0):
                 raise ValueError(raw)
         except ValueError:
             raise HTTPException(
                 status_code=400,
                 detail={"code": "invalid_cursor", "message": "The cursor is not one this API returned."},
             ) from None
-        return key[0], key[1]
+        return key[0]
 
     @app.get("/invoices", tags=["invoices"], dependencies=[Depends(require_api_key)])
     def list_invoices(
@@ -615,9 +615,10 @@ def create_app(
         limit: Annotated[int | None, Query(ge=1, le=500)] = None,
         cursor: str | None = None,
     ) -> list[dict[str, Any]]:
-        """Invoices, newest change first.
+        """Invoices. Without limit or cursor, every invoice, newest change first, as before.
 
-        Without limit or cursor, every invoice, as before. With limit (1-500), one page: the
+        With limit (1-500), one page, newest first by creation, so an invoice that changes while
+        someone pages keeps its place: the
         X-Total-Count header counts all invoices, and while more remain, X-Next-Cursor and a Link
         header with rel="next" give the cursor for the next page. A cursor without a limit pages by 50.
         """
@@ -833,7 +834,11 @@ def create_app(
         guarded payment path.
         """
         prioritiser = PaymentPrioritiser(workflow, planner=build_order_planner(settings))
-        return prioritiser.plan().to_dict()
+        body = prioritiser.plan().to_dict()
+        # The plan previews every invoice, including ones nobody has evaluated. Their ids come with
+        # it, in one query, so a reader can mark those rows as previews. Not part of the plan digest.
+        body["unevaluated"] = workflow.store.invoice_ids_in_state(WorkflowState.RECEIVED.value)
+        return body
 
     @app.get("/plans", tags=["planning"], dependencies=[Depends(require_api_key)])
     def recorded_payment_plans() -> dict[str, Any]:

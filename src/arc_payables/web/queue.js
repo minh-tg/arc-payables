@@ -61,19 +61,20 @@ async function renderQueue(root) {
     if (id) supplierCells.push([cell, id]);
     return cell;
   };
-  const fillSupplierNames = () => api('/suppliers').then((suppliers) => {
-    const names = new Map((suppliers || []).map((item) => [item.supplier_id, item.name]));
-    for (const [cell, id] of supplierCells) {
-      if (names.get(id) && cell.isConnected) cell.replaceChildren(names.get(id), h('span', { class: 'muted mono', style: 'display: block; font-size: var(--text-xs); margin-top: 2px;' }, id));
-    }
-  }).catch(() => {});
+  // Read once per render and reused for every page, so Show more never asks the accounting system again.
+  let namesRequest = null;
+  const fillSupplierNames = () => {
+    namesRequest ??= api('/suppliers').then((suppliers) => new Map((suppliers || []).map((item) => [item.supplier_id, item.name]))).catch(() => new Map());
+    const pending = supplierCells.splice(0);
+    namesRequest.then((names) => {
+      for (const [cell, id] of pending) {
+        if (names.get(id) && cell.isConnected) cell.replaceChildren(names.get(id), h('span', { class: 'muted mono', style: 'display: block; font-size: var(--text-xs); margin-top: 2px;' }, id));
+      }
+    });
+  };
   // The plan runs a live, read-only decision for every invoice. One nobody has evaluated yet is a
-  // preview, and its row says so. The pay order can name invoices beyond the loaded page, so their
-  // state is looked up one by one after the page renders; the pay order is short.
-  const stateById = new Map(invoices.map(({ invoice, state }) => [invoice.id, state]));
-  const PREVIEW_NOTE = 'Not evaluated yet. This is a preview of its checks; evaluate it before paying.';
-  const previewNote = () => h('p', { class: 'muted' }, PREVIEW_NOTE);
-  const pendingPreview = [];
+  // preview, and its row says so; /plan lists those ids, whichever page they would sit on.
+  const unevaluated = new Set(plan.unevaluated || []);
   root.append(sectionHeading({ title: 'Payment queue', count: total }));
 
   const feedback = h('div', { role: 'status', 'aria-live': 'polite' });
@@ -108,7 +109,7 @@ async function renderQueue(root) {
     );
 
   const headers = ['Invoice', 'Supplier', 'Amount', 'Due', 'State', 'Action'];
-  let invoiceTable = table(headers, invoices.map(invoiceRow));
+  const invoiceTable = table(headers, invoices.map(invoiceRow));
   const more = h('div', { class: 'action-row' });
   const showMore = () => {
     if (!nextCursor) {
@@ -120,9 +121,10 @@ async function renderQueue(root) {
         const page = await apiPage(`/invoices?limit=${PAGE}&cursor=${encodeURIComponent(nextCursor)}`);
         invoices.push(...page.items);
         nextCursor = page.next;
-        const replacement = table(headers, invoices.map(invoiceRow));
-        invoiceTable.replaceWith(replacement);
-        invoiceTable = replacement;
+        // Only the new rows are built; table() labels their cells for the narrow layout, and they
+        // move into the existing body so the rows already shown keep their filled-in names.
+        const added = table(headers, page.items.map(invoiceRow));
+        if (page.items.length) invoiceTable.querySelector('tbody').append(...added.querySelectorAll('tbody tr'));
         showMore();
         fillSupplierNames();
       }, feedback),
@@ -151,11 +153,7 @@ async function renderQueue(root) {
       h('td', { class: 'num' }, money(entry.amount_usdc)),
       h('td', {}, (entry.reasons || []).map(humanizeCode).join(', ') || '—'),
       h('td', { class: 'num' }, money(entry.projected_balance_usdc)),
-      (() => {
-        const cell = h('td', {}, entry.reason, stateById.get(entry.invoice_id) === 'RECEIVED' ? previewNote() : null);
-        if (!stateById.has(entry.invoice_id)) pendingPreview.push([cell, entry.invoice_id]);
-        return cell;
-      })(),
+      h('td', {}, entry.reason, unevaluated.has(entry.invoice_id) ? h('p', { class: 'muted' }, 'Not evaluated yet. This is a preview of its checks; evaluate it before paying.') : null),
     ),
   );
   root.append(panel('Pay in this order', table(['#', 'Invoice', 'Supplier', 'Amount', 'Why', 'Balance after', 'Detail'], orderedRows)));
@@ -258,11 +256,6 @@ async function renderQueue(root) {
     historyRows.length ? table(['Recorded at', 'Outcome', 'Ordered by', 'Selected invoice', 'Settlement', 'Evidence'], historyRows)
       : h('p', { class: 'muted' }, 'No worker plans recorded yet. Manual payments do not create worker plans.'),
   ));
-  for (const [cell, id] of pendingPreview) {
-    api(`/invoices/${encodeURIComponent(id)}`).then((row) => {
-      if (row?.state === 'RECEIVED' && cell.isConnected) cell.append(previewNote());
-    }).catch(() => {});
-  }
   fillSupplierNames();
 }
 

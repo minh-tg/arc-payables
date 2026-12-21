@@ -349,31 +349,33 @@ class SQLiteEvidenceStore:
             ).fetchall()
         return [(invoice_from_dict(json.loads(row["data_json"])), row["state"]) for row in rows]
 
-    def invoice_page(
-        self, limit: int, after: tuple[str, str] | None = None
-    ) -> tuple[list[str], tuple[str, str] | None, int]:
-        """One page of invoice ids, newest change first, and the key the next page starts after.
+    def invoice_page(self, limit: int, after: int | None = None) -> tuple[list[str], int | None, int]:
+        """One page of invoice ids, newest first, and the position the next page starts after.
 
-        Keyset paging on (updated_at, id): a page never repeats a row of the page before it. An
-        invoice that changes while someone pages moves to the front, so it can be missed until the
-        list is read again from the start.
+        Keyset paging on the table's rowid, which grows with each insert and never changes on update.
+        updated_at would not do: every evaluation, approval or payment moves an invoice to the front,
+        so an invoice that changed while someone paged would be skipped.
         """
         with self._connect() as connection:
             total = int(connection.execute("SELECT COUNT(*) FROM invoices").fetchone()[0])
             if after is None:
                 rows = connection.execute(
-                    "SELECT id,updated_at FROM invoices ORDER BY updated_at DESC,id DESC LIMIT ?", (limit + 1,)
+                    "SELECT rowid AS position,id FROM invoices ORDER BY rowid DESC LIMIT ?", (limit + 1,)
                 ).fetchall()
             else:
                 rows = connection.execute(
-                    "SELECT id,updated_at FROM invoices WHERE (updated_at,id) < (?,?) "
-                    "ORDER BY updated_at DESC,id DESC LIMIT ?",
-                    (after[0], after[1], limit + 1),
+                    "SELECT rowid AS position,id FROM invoices WHERE rowid < ? ORDER BY rowid DESC LIMIT ?",
+                    (after, limit + 1),
                 ).fetchall()
         more = len(rows) > limit
         rows = rows[:limit]
-        next_key = (rows[-1]["updated_at"], rows[-1]["id"]) if more and rows else None
-        return [row["id"] for row in rows], next_key, total
+        next_after = int(rows[-1]["position"]) if more and rows else None
+        return [row["id"] for row in rows], next_after, total
+
+    def invoice_ids_in_state(self, state: str) -> list[str]:
+        with self._connect() as connection:
+            rows = connection.execute("SELECT id FROM invoices WHERE state=?", (state,)).fetchall()
+        return [row["id"] for row in rows]
 
     def list_supplier_invoices(self, supplier_id: str, invoice_number: str) -> list[InvoiceRecord]:
         with self._connect() as connection:

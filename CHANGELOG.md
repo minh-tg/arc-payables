@@ -9,8 +9,6 @@ a release renames that section to the new version.
 
 ### Upgrading
 
-- **One migration runs on start-up:** `014_invoices_page_index.sql` adds an index on the invoice
-  list's order, `(updated_at, id)`. It changes no data.
 - **A reviewer can no longer approve a payment to an unverified supplier wallet.** An invoice whose
   supplier wallet is not verified in the accounting system is now held until it is verified there.
   Before, a reviewer could acknowledge `wallet_unverified` and the worker could then pay the
@@ -21,10 +19,12 @@ a release renames that section to the new version.
 
 ### Added
 
-- `GET /invoices` pages when you pass `limit` (1 to 500), and `cursor` for the next page. The
+- `GET /invoices` pages when you pass `limit` (1 to 500), and `cursor` for the next page, newest
+  first by creation, so an invoice that changes while you page keeps its place. The
   `X-Total-Count`, `X-Next-Cursor` and `Link: rel="next"` headers describe the page. Without
-  `limit` the endpoint returns every invoice, as before. The payment queue now loads 50 invoices at
-  a time with a Show more button.
+  `limit` the endpoint returns every invoice, newest change first, as before. `GET /plan` also
+  lists the ids of invoices nobody has evaluated yet, under `unevaluated`. The payment queue now
+  loads 50 invoices at a time with a Show more button.
 
 ### Changed
 
