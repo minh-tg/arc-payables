@@ -8,6 +8,7 @@ that hides an unconfirmed settlement is worse than no list.
 from __future__ import annotations
 
 from decimal import Decimal
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -324,9 +325,29 @@ def test_attention_requires_the_key(runtime):
     assert client.get("/attention", headers={"X-API-Key": "setup-test-key"}).status_code == 200
 
 
+@pytest.mark.allow_blocked_connect
 def test_the_suite_refuses_connections_past_this_machine():
     import socket
 
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
         with pytest.raises(OSError, match="may not connect"):
             sock.connect(("192.0.2.1", 443))  # TEST-NET-1, never routed
+
+
+def test_a_swallowed_refusal_still_fails_the_test(pytester):
+    """Code that catches the refusal and reports the endpoint unreachable must not hide the attempt."""
+    pytester.makeconftest((Path(__file__).parent / "conftest.py").read_text())
+    pytester.makepyfile(
+        """
+        import socket
+
+        def test_swallows():
+            try:
+                socket.create_connection(("192.0.2.1", 443), timeout=1)
+            except OSError:
+                pass
+        """
+    )
+    result = pytester.runpytest_inprocess("-p", "no:cacheprovider")
+    result.assert_outcomes(passed=1, errors=1)
+    result.stdout.fnmatch_lines(["*tried to connect past this machine*192.0.2.1*"])

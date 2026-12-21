@@ -13,7 +13,12 @@ from arc_payables.seed import seed_demo
 from arc_payables.settings import Settings
 from arc_payables.store import SQLiteEvidenceStore
 
+pytest_plugins = ["pytester"]
+
 _real_connect = socket.socket.connect
+# Code under test often catches the refusal and reports the endpoint as unreachable, so each blocked
+# address is also recorded and the test fails at teardown.
+_blocked: list[object] = []
 
 
 def _loopback_only_connect(self, address):
@@ -25,8 +30,18 @@ def _loopback_only_connect(self, address):
         except ValueError:
             allowed = host == "localhost"
         if not allowed:
+            _blocked.append(address)
             raise OSError(f"tests may not connect to {address}; inject a fake client instead")
     return _real_connect(self, address)
+
+
+@pytest.fixture(autouse=True)
+def _no_network(request):
+    _blocked.clear()
+    yield
+    if _blocked and "allow_blocked_connect" not in request.keywords:
+        attempts = ", ".join(str(address) for address in _blocked)
+        pytest.fail(f"tried to connect past this machine: {attempts}; inject a fake client instead")
 
 
 def pytest_configure(config):

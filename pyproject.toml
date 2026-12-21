@@ -60,6 +60,9 @@ package = true
 [tool.pytest.ini_options]
 pythonpath = ["src"]
 testpaths = ["tests"]
+markers = [
+    "allow_blocked_connect: the test expects the conftest network guard to refuse a connection",
+]
 
 [dependency-groups]
 dev = [
