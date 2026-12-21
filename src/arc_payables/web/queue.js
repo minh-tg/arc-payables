@@ -98,9 +98,12 @@ async function renderQueue(root) {
   const evaluate = async (invoiceId) => {
     await api(`/invoices/${encodeURIComponent(invoiceId)}/evaluate`, { method: 'POST' });
     // The whole view re-renders so the pay order reflects the new decision; keep the reader's place.
+    // refresh() can take a while on a large ledger; if the reader has moved to another view by then,
+    // leave that view where it is.
     const y = window.scrollY;
+    const view = window.location.hash;
     await refresh();
-    window.scrollTo(0, y);
+    if (window.location.hash === view) window.scrollTo(0, y);
   };
 
   const invoiceRow = ({ invoice, state, payment }) =>
@@ -145,9 +148,13 @@ async function renderQueue(root) {
         // Only the new rows are built; table() labels their cells for the narrow layout, and they
         // move into the existing body so the rows already shown keep their filled-in names.
         const added = table(headers, page.items.map(invoiceRow));
-        if (page.items.length) invoiceTable.querySelector('tbody').append(...added.querySelectorAll('tbody tr'));
+        const newRows = page.items.length ? [...added.querySelectorAll('tbody tr')] : [];
+        invoiceTable.querySelector('tbody').append(...newRows);
         showMore();
         fillSupplierNames();
+        // The pressed button is gone, so move focus to the first new row and say how many are shown.
+        newRows[0]?.querySelector('a')?.focus();
+        feedback.replaceChildren(`${newRows.length} more invoices. ${invoices.length} of ${total} shown.`);
       }, feedback),
       h('span', { class: 'muted' }, ` ${invoices.length} of ${total} shown`),
     );
