@@ -1,4 +1,4 @@
-import { actionButton, api, badge, can, collapsible, concept, h, humanizeCode, nextStep, panel, refresh, registerView, sectionHeading, stateTone, table, formatDate, money } from './app.js';
+import { actionButton, api, badge, can, collapsible, concept, h, humanizeCode, lede, nextStep, panel, refresh, registerView, sectionHeading, stateTone, table, formatDate, money } from './app.js';
 
 // Two ways in. Importing adopts the accounting record, which is the normal route. Recording a document
 // holds it until a person links it to a payable, because a captured document is not a payable.
@@ -85,6 +85,7 @@ async function renderQueue(root) {
   root.append(
     panel(
       'Invoices in queue',
+      lede('Open an invoice to see its evidence and what it still needs.'),
       table(['Invoice', 'Supplier', 'Amount', 'Due', 'State', 'Action'], invoiceRows),
       feedback,
     ),

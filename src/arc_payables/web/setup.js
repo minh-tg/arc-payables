@@ -69,8 +69,11 @@ async function renderSetup(root) {
       ),
     );
     // A group with nothing missing and no demo value left starts closed, so the screen opens on what
-    // still needs doing.
-    const settled = group.complete && !group.requirements.some((item) => item.state === 'demo_default');
+    // still needs doing. Outside the demo, a group still on a stand-in provider (fixture screening, a
+    // mock connector) stays open even though its setting is present.
+    const live = data.deployment?.mode !== 'demo';
+    const standIn = group.requirements.some((item) => ['fixture', 'mock', 'unavailable'].includes(String(item.value)));
+    const settled = group.complete && !group.requirements.some((item) => item.state === 'demo_default') && !(live && standIn);
     root.append(
       (settled ? collapsible : panel)(
         h('span', {}, `${group.name} `, group.complete ? badge('complete', 'good') : badge('incomplete', 'warn')),
