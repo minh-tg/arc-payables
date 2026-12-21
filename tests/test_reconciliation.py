@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 from eth_abi import encode as abi_encode
 from eth_utils import keccak
+from mainnet_settings import MAINNET as _MAINNET
 
 from arc_payables import reconcile as reconcile_module
 from arc_payables.currency import USDCOnlyConverter
@@ -85,7 +86,7 @@ def _workflow(tmp_path: Path, *, guard: str = GUARD, payer: str = PAYER):
 
 def _settle(workflow, invoice_id: str) -> dict:
     workflow.evaluate(invoice_id)
-    result = workflow.submit_payment(invoice_id)
+    workflow.submit_payment(invoice_id)
     payment = workflow.store.get_payment(invoice_id)
     assert payment is not None
     assert payment["permit"], "the fixture must produce a real permit"
@@ -131,7 +132,11 @@ def _log(
         "data": "0x"
         + abi_encode(
             ["address", "address", "uint256"],
-            [recipient or permit["recipient"], token or ARC_TESTNET_USDC, amount_units if amount_units is not None else permit["amount_units"]],
+            [
+                recipient or permit["recipient"],
+                token or ARC_TESTNET_USDC,
+                amount_units if amount_units is not None else permit["amount_units"],
+            ],
         ).hex(),
         "transactionHash": tx_hash,
         "blockNumber": hex(block),
@@ -275,8 +280,12 @@ def test_absence_with_full_coverage_is_blocking_when_the_record_claims_settlemen
     workflow, store, invoice_id = _workflow(tmp_path)
     _settle(workflow, invoice_id)
     # Keeps a settled state, but loses the transaction reference.
-    store.update_payment(invoice_id, {"transaction_hash": None, "provider_transaction_id": None},
-                         "ERP_RECORDED", "TEST_FORGET_TRANSACTION")
+    store.update_payment(
+        invoice_id,
+        {"transaction_hash": None, "provider_transaction_id": None},
+        "ERP_RECORDED",
+        "TEST_FORGET_TRANSACTION",
+    )
 
     report = reconcile(store, _settings(tmp_path), rpc=StubRpc(logs=[], latest=500), from_block=0)
     assert SETTLEMENT_WITHOUT_EVIDENCE in _kinds(report)
@@ -311,9 +320,12 @@ def test_an_unsent_authorization_is_not_reported_at_all(tmp_path):
     """Authorized-but-never-sent is a normal state, not a reconciliation finding."""
     workflow, store, invoice_id = _workflow(tmp_path)
     _settle(workflow, invoice_id)
-    store.update_payment(invoice_id, {"confirmation_status": "NOT_SUBMITTED", "transaction_hash": None,
-                                      "provider_transaction_id": None},
-                         "AUTHORIZED", "TEST_REWIND")
+    store.update_payment(
+        invoice_id,
+        {"confirmation_status": "NOT_SUBMITTED", "transaction_hash": None, "provider_transaction_id": None},
+        "AUTHORIZED",
+        "TEST_REWIND",
+    )
 
     report = reconcile(store, _settings(tmp_path), rpc=StubRpc(logs=[], latest=500), from_block=0)
     assert report.findings == []
@@ -540,8 +552,12 @@ def test_chunking_actually_issues_multiple_queries(tmp_path, monkeypatch):
 def test_the_default_search_starts_at_genesis_so_absence_is_provable(tmp_path):
     workflow, store, invoice_id = _workflow(tmp_path)
     _settle(workflow, invoice_id)
-    store.update_payment(invoice_id, {"transaction_hash": None, "provider_transaction_id": None},
-                         "ERP_RECORDED", "TEST_FORGET_TRANSACTION")
+    store.update_payment(
+        invoice_id,
+        {"transaction_hash": None, "provider_transaction_id": None},
+        "ERP_RECORDED",
+        "TEST_FORGET_TRANSACTION",
+    )
 
     report = reconcile(store, _settings(tmp_path), rpc=StubRpc(logs=[], latest=50))
     assert report.coverage["from_block"] == 0
@@ -638,8 +654,12 @@ def test_the_cli_report_names_the_range_and_the_severity(tmp_path):
 
     workflow, store, invoice_id = _workflow(tmp_path)
     _settle(workflow, invoice_id)
-    store.update_payment(invoice_id, {"transaction_hash": None, "provider_transaction_id": None},
-                         "ERP_RECORDED", "TEST_FORGET_TRANSACTION")
+    store.update_payment(
+        invoice_id,
+        {"transaction_hash": None, "provider_transaction_id": None},
+        "ERP_RECORDED",
+        "TEST_FORGET_TRANSACTION",
+    )
     report = reconcile(store, _settings(tmp_path), rpc=StubRpc(logs=[], latest=40), from_block=0)
     rendered = _format(report)
     assert "searched blocks 0-40 on chain 5042002" in rendered
@@ -680,15 +700,15 @@ def test_a_replaced_attempt_that_settled_on_chain_is_reported_against_its_invoic
     assert [f.invoice_id for f in findings] == [invoice_id]
 
 
-from mainnet_settings import MAINNET as _MAINNET
-
 MAINNET = {**_MAINNET}
 
 
 def test_a_mainnet_deployment_reconciles_against_a_mainnet_node(tmp_path):
     workflow, store, invoice_id = _workflow(tmp_path)
     payment = _settle(workflow, invoice_id)
-    store.update_payment(invoice_id, {"permit": {**payment["permit"], "chain_id": 5_042}}, payment["state"], "TEST_SETUP")
+    store.update_payment(
+        invoice_id, {"permit": {**payment["permit"], "chain_id": 5_042}}, payment["state"], "TEST_SETUP"
+    )
     mainnet_payment = store.get_payment(invoice_id)
 
     report = reconcile(store, _settings(tmp_path, **MAINNET), rpc=StubRpc(chain_id=5_042, logs=[_log(mainnet_payment)]))

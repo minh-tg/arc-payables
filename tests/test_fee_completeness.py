@@ -28,8 +28,14 @@ GUARD_FEE = 3_130
 APPROVE_FEE = 1_995
 
 
-def _workflow(tmp_path: Path, *, fee_units: int = GUARD_FEE, approve_fee_units: int = APPROVE_FEE,
-              deferred_fee: bool = False, accounting: bool = False):
+def _workflow(
+    tmp_path: Path,
+    *,
+    fee_units: int = GUARD_FEE,
+    approve_fee_units: int = APPROVE_FEE,
+    deferred_fee: bool = False,
+    accounting: bool = False,
+):
     settings = Settings(
         _env_file=None,
         database_path=tmp_path / "fees.sqlite3",
@@ -134,9 +140,13 @@ def test_resuming_a_payment_keeps_the_allowance_fee_and_the_total(tmp_path):
     # is recorded, the settlement has no local confirmation yet.
     store.update_payment(
         invoice_id,
-        {"confirmation_status": "PENDING", "transaction_hash": None,
-         "provider_transaction_id": "0x" + "ab" * 32,
-         "fee_units": APPROVE_FEE, "fee_breakdown": {"approve": APPROVE_FEE}},
+        {
+            "confirmation_status": "PENDING",
+            "transaction_hash": None,
+            "provider_transaction_id": "0x" + "ab" * 32,
+            "fee_units": APPROVE_FEE,
+            "fee_breakdown": {"approve": APPROVE_FEE},
+        },
         "SUBMITTED",
         "TEST_REWIND_FOR_RESUME",
     )
@@ -168,10 +178,16 @@ def test_a_repeated_inspection_does_not_double_count_a_stage(tmp_path):
     workflow.submit_payment(invoice_id)
     payment = store.get_payment(invoice_id)
 
-    same = PaymentSubmission(PaymentStatus.CONFIRMED, transaction_hash=payment["transaction_hash"],
-                             fee_units=GUARD_FEE, fee_breakdown={"approve": APPROVE_FEE, "guard": GUARD_FEE})
-    assert _merged_fee(payment, same) == {"fee_units": GUARD_FEE + APPROVE_FEE,
-                                          "fee_breakdown": {"approve": APPROVE_FEE, "guard": GUARD_FEE}}
+    same = PaymentSubmission(
+        PaymentStatus.CONFIRMED,
+        transaction_hash=payment["transaction_hash"],
+        fee_units=GUARD_FEE,
+        fee_breakdown={"approve": APPROVE_FEE, "guard": GUARD_FEE},
+    )
+    assert _merged_fee(payment, same) == {
+        "fee_units": GUARD_FEE + APPROVE_FEE,
+        "fee_breakdown": {"approve": APPROVE_FEE, "guard": GUARD_FEE},
+    }
 
 
 def test_a_payment_with_no_measured_fee_records_none_rather_than_zero(tmp_path):
@@ -194,9 +210,7 @@ def test_a_legacy_single_figure_survives_a_provider_that_reports_nothing(tmp_pat
     from arc_payables.service import _merged_fee
 
     silent = PaymentSubmission(PaymentStatus.CONFIRMED, transaction_hash="0x" + "ab" * 32)
-    assert _merged_fee({"fee_units": 3130}, silent) == {
-        "fee_units": 3130, "fee_breakdown": {"guard": 3130}
-    }
+    assert _merged_fee({"fee_units": 3130}, silent) == {"fee_units": 3130, "fee_breakdown": {"guard": 3130}}
 
 
 def test_a_legacy_single_figure_is_updated_in_place_not_replaced(tmp_path):
@@ -205,9 +219,7 @@ def test_a_legacy_single_figure_is_updated_in_place_not_replaced(tmp_path):
     from arc_payables.service import _merged_fee
 
     later = PaymentSubmission(PaymentStatus.CONFIRMED, transaction_hash="0x" + "cd" * 32, fee_units=2500)
-    assert _merged_fee({"fee_units": 3130}, later) == {
-        "fee_units": 2500, "fee_breakdown": {"guard": 2500}
-    }
+    assert _merged_fee({"fee_units": 3130}, later) == {"fee_units": 2500, "fee_breakdown": {"guard": 2500}}
 
 
 def test_operation_fees_are_summed_per_stage_rather_than_overwritten():

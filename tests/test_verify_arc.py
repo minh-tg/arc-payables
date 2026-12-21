@@ -5,6 +5,7 @@ from pathlib import Path
 
 import httpx
 import pytest
+from mainnet_settings import MAINNET as _MAINNET
 
 from arc_payables.domain import ARC_TESTNET_CHAIN_ID, ARC_TESTNET_USDC
 from arc_payables.settings import Settings
@@ -250,7 +251,9 @@ def test_paymaster_check_is_inconclusive_when_no_receipt_is_returned():
 
 
 def test_paymaster_check_is_inconclusive_when_the_rpc_is_unreachable():
-    check = check_paymaster(_receipt_rpc(None, unreachable=True), DEFAULT_PAYMASTER_TRANSACTION_HASH, sleep=lambda _s: None)
+    check = check_paymaster(
+        _receipt_rpc(None, unreachable=True), DEFAULT_PAYMASTER_TRANSACTION_HASH, sleep=lambda _s: None
+    )
 
     assert check.verdict == "INCONCLUSIVE" and check.exit_code == 3
     assert "Event:              not read (RPC unreachable)" in check.lines()
@@ -272,7 +275,9 @@ def test_paymaster_output_stays_readable_and_never_claims_sponsorship():
         assert lines[0].split("  ", 1)[0] in {"VERIFIED", "FAIL", "INCONCLUSIVE"}
         for line in lines[1:]:
             assert line[20] != " ", line
-    text = "\n".join(check_paymaster(_receipt_rpc(RECEIPTS["nonzero_paymaster"]), DEFAULT_PAYMASTER_TRANSACTION_HASH).lines())
+    text = "\n".join(
+        check_paymaster(_receipt_rpc(RECEIPTS["nonzero_paymaster"]), DEFAULT_PAYMASTER_TRANSACTION_HASH).lines()
+    )
     for claim in ("sponsor", "circle paid", "free", "immutable"):
         assert claim not in text.lower()
 
@@ -318,8 +323,6 @@ def test_paymaster_check_stops_after_the_attempt_limit():
     assert len(calls) == 4
 
 
-from mainnet_settings import MAINNET as _MAINNET
-
 MAINNET = {**_MAINNET, "payment_provider": "circle"}
 
 
@@ -347,7 +350,10 @@ def test_check_paymaster_refuses_a_node_that_is_not_arc_testnet():
     with AnvilChain(chain_id=5_042) as chain:
         result = subprocess.run(
             [sys.executable, str(root / "script" / "check-paymaster.py"), "--rpc-url", chain.url],
-            capture_output=True, text=True, timeout=60, cwd=root,
+            capture_output=True,
+            text=True,
+            timeout=60,
+            cwd=root,
             env={"PATH": __import__("os").environ["PATH"], "PYTHONPATH": str(root / "src"), "HOME": str(root)},
         )
     assert result.returncode == 3, result.stdout + result.stderr

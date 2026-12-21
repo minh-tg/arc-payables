@@ -24,8 +24,9 @@ interface is 6 decimals; they are the same balance, so the measured cost is conv
 from __future__ import annotations
 
 import time
+from collections.abc import Callable
 from dataclasses import replace
-from typing import Any, Callable
+from typing import Any
 
 import httpx
 from eth_abi import encode as abi_encode
@@ -33,7 +34,6 @@ from eth_account import Account
 from eth_utils import keccak, to_checksum_address
 
 from .domain import (
-    USDC_SCALE,
     PaymentPermit,
     PaymentStatus,
     PaymentSubmission,
@@ -41,7 +41,16 @@ from .domain import (
     add_operation_fee,
     utcnow,
 )
-from .evm import decode_bool, decode_uint256, encode_allowance, encode_approve, encode_balance_of, encode_permit_call, encode_used, selector
+from .evm import (
+    decode_bool,
+    decode_uint256,
+    encode_allowance,
+    encode_approve,
+    encode_balance_of,
+    encode_permit_call,
+    encode_used,
+    selector,
+)
 
 #: Guard errors mapped to stable provider failure codes.
 GUARD_ERROR_CODES = {
@@ -138,7 +147,9 @@ class LocalKeyPaymentProvider:
             return
         chain_id = int(self._rpc("eth_chainId", []), 16)
         if chain_id != self.network.chain_id:
-            raise LocalPaymentError(f"refusing to transact: node chain id {chain_id} is not {self.network.label} ({self.network.chain_id})")
+            raise LocalPaymentError(
+                f"refusing to transact: node chain id {chain_id} is not {self.network.label} ({self.network.chain_id})"
+            )
         code = self._rpc("eth_getCode", [self.guard_address, "latest"])
         if not code or code == "0x":
             raise LocalPaymentError("no contract code at LOCAL_PAYMENT_GUARD_ADDRESS")
@@ -152,7 +163,9 @@ class LocalKeyPaymentProvider:
     def get_balance(self) -> TreasurySnapshot:
         self.assert_arc_network()
         units = decode_uint256(self._eth_call(self.token_address, encode_balance_of(self.payer_address)))
-        return TreasurySnapshot(units, utcnow(), f"treasury:arc-{self.network.name}:usdc-balance", f"arc_{self.network.name}_usdc_balanceOf")
+        return TreasurySnapshot(
+            units, utcnow(), f"treasury:arc-{self.network.name}:usdc-balance", f"arc_{self.network.name}_usdc_balanceOf"
+        )
 
     def native_gas_balance(self) -> int:
         return int(self._rpc("eth_getBalance", [self.payer_address, "latest"]), 16)
@@ -170,7 +183,11 @@ class LocalKeyPaymentProvider:
         the budget feature rather than guessing a number.
         """
         try:
-            data = "0x" + selector("remainingEpochBudget(address)").hex() + abi_encode(["address"], [to_checksum_address(recipient)]).hex()
+            data = (
+                "0x"
+                + selector("remainingEpochBudget(address)").hex()
+                + abi_encode(["address"], [to_checksum_address(recipient)]).hex()
+            )
             return decode_uint256(self._eth_call(self.guard_address, data))
         except (LocalPaymentError, ValueError):
             # No budget view on this guard: report nothing rather than guessing a number.
@@ -195,10 +212,14 @@ class LocalKeyPaymentProvider:
                 return PaymentSubmission(PaymentStatus.CONFIRMED, recovered)
             # The money moved but the transaction is not visible in the search window: this
             # must be reconciled by a human, never retried.
-            return PaymentSubmission(PaymentStatus.UNCERTAIN, failure_code="ONCHAIN_PAYMENT_USED_HASH_REQUIRES_RECONCILIATION")
+            return PaymentSubmission(
+                PaymentStatus.UNCERTAIN, failure_code="ONCHAIN_PAYMENT_USED_HASH_REQUIRES_RECONCILIATION"
+            )
         return PaymentSubmission(PaymentStatus.NOT_FOUND)
 
-    def submit_authorized(self, payment: dict, on_transaction: Callable[[str, str], None] | None = None) -> PaymentSubmission:
+    def submit_authorized(
+        self, payment: dict, on_transaction: Callable[[str, str], None] | None = None
+    ) -> PaymentSubmission:
         self.assert_arc_network()
         permit = PaymentPermit(**payment["permit"])
         self._validate_payment(payment, permit)
@@ -232,7 +253,10 @@ class LocalKeyPaymentProvider:
                 if reset.status != PaymentStatus.CONFIRMED:
                     return replace(reset, fee_units=sum(fees.values()), fee_breakdown=dict(fees))
             approval = self._send_and_wait(
-                self.token_address, encode_approve(self.guard_address, permit.amount_units), on_transaction, stage="approve"
+                self.token_address,
+                encode_approve(self.guard_address, permit.amount_units),
+                on_transaction,
+                stage="approve",
             )
             add_operation_fee(fees, "approve", approval.fee_units)
             if approval.status != PaymentStatus.CONFIRMED:
@@ -244,7 +268,12 @@ class LocalKeyPaymentProvider:
         revert_code = self._simulate(call_data)
         if revert_code:
             # The allowance operations above really were paid for, so they are still reported.
-            return PaymentSubmission(PaymentStatus.FAILED, failure_code=revert_code, fee_units=sum(fees.values()), fee_breakdown=dict(fees) or None)
+            return PaymentSubmission(
+                PaymentStatus.FAILED,
+                failure_code=revert_code,
+                fee_units=sum(fees.values()),
+                fee_breakdown=dict(fees) or None,
+            )
 
         settled = self._send_and_wait(self.guard_address, call_data, on_transaction, stage="guard")
         add_operation_fee(fees, "guard", settled.fee_units)
@@ -456,15 +485,18 @@ class LocalKeyPaymentProvider:
     def _find_payment_transaction(self, payment_id: str) -> str | None:
         latest = int(self._rpc("eth_blockNumber", []), 16)
         from_block = max(0, latest - self.lookback)
-        logs = self._rpc(
-            "eth_getLogs",
-            [
-                {
-                    "address": self.guard_address,
-                    "topics": [PAYMENT_EXECUTED_TOPIC, "0x" + payment_id.removeprefix("0x")],
-                    "fromBlock": hex(from_block),
-                    "toBlock": "latest",
-                }
-            ],
-        ) or []
+        logs = (
+            self._rpc(
+                "eth_getLogs",
+                [
+                    {
+                        "address": self.guard_address,
+                        "topics": [PAYMENT_EXECUTED_TOPIC, "0x" + payment_id.removeprefix("0x")],
+                        "fromBlock": hex(from_block),
+                        "toBlock": "latest",
+                    }
+                ],
+            )
+            or []
+        )
         return str(logs[0]["transactionHash"]) if logs else None

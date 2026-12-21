@@ -80,16 +80,21 @@ def test_a_mainnet_workflow_logs_a_warning(tmp_path, caplog):
     settings = _settings(**_mainnet(), payment_provider="local", database_path=tmp_path / "db.sqlite3")
     with caplog.at_level(logging.WARNING, logger="arc_payables"):
         build_workflow(settings)
-    assert any("Arc mainnet" in record.getMessage() and "not been audited" in record.getMessage() for record in caplog.records)
+    assert any(
+        "Arc mainnet" in record.getMessage() and "not been audited" in record.getMessage() for record in caplog.records
+    )
 
 
 SECRET_KEY = "0x" + "aaaabbbbccccddddeeeeffff" * 2 + "0123456789abcdef"
 
 
-@pytest.mark.parametrize("extra", [
-    {"PAYMENT_PROVIDER": "local", "LOCAL_PAYMENT_PRIVATE_KEY": SECRET_KEY},
-    {"PAYMENT_PROVIDER": "circle", "CIRCLE_ENTITY_SECRET": "ab" * 16, "PERMIT_SIGNING_PRIVATE_KEY": SECRET_KEY},
-])
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {"PAYMENT_PROVIDER": "local", "LOCAL_PAYMENT_PRIVATE_KEY": SECRET_KEY},
+        {"PAYMENT_PROVIDER": "circle", "CIRCLE_ENTITY_SECRET": "ab" * 16, "PERMIT_SIGNING_PRIVATE_KEY": SECRET_KEY},
+    ],
+)
 def test_a_refused_start_never_prints_a_settings_value(monkeypatch, extra):
     """Pydantic's error echoes the input mapping; a startup log must not carry a key."""
     for name in list(__import__("os").environ):
@@ -117,7 +122,9 @@ def test_mainnet_refuses_shared_or_demo_credentials(auth_mode):
     from mainnet_settings import MAINNET
 
     with pytest.raises(ValidationError) as refused:
-        _settings(**{**MAINNET, "auth_mode": auth_mode, "api_key": "k", "approval_token": "t"}, payment_provider="local")
+        _settings(
+            **{**MAINNET, "auth_mode": auth_mode, "api_key": "k", "approval_token": "t"}, payment_provider="local"
+        )
     assert "AUTH_MODE=oidc" in str(refused.value)
 
 

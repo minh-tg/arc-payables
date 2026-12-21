@@ -1,4 +1,5 @@
 """The hosted mock profile: it must refuse a live path, and it must label itself."""
+
 from __future__ import annotations
 
 import os
@@ -12,7 +13,13 @@ from fastapi.testclient import TestClient
 
 from arc_payables.api import create_app
 from arc_payables.seed import seed_demo
-from arc_payables.settings import HOSTED_ALLOWED_SECRETS, Settings, get_settings, hosted_forbidden_fields, looks_like_a_secret_field
+from arc_payables.settings import (
+    HOSTED_ALLOWED_SECRETS,
+    Settings,
+    get_settings,
+    hosted_forbidden_fields,
+    looks_like_a_secret_field,
+)
 from arc_payables.store import SQLiteEvidenceStore
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -43,7 +50,14 @@ def test_every_credential_field_is_refused_or_allowed_with_a_reason():
 
 def test_the_named_application_and_identity_secrets_are_refused():
     refused = set(hosted_forbidden_fields())
-    for name in ("api_key", "approval_token", "metrics_api_key", "oidc_client_secret", "circle_api_key", "circle_entity_secret"):
+    for name in (
+        "api_key",
+        "approval_token",
+        "metrics_api_key",
+        "oidc_client_secret",
+        "circle_api_key",
+        "circle_entity_secret",
+    ):
         assert name in refused, f"{name} is a secret the hosted profile must refuse"
 
 
@@ -111,12 +125,27 @@ def test_startup_refuses_a_live_credential_and_never_prints_its_value(hosted_env
 
 
 def test_the_startup_failure_exits_nonzero_without_echoing_the_credential():
-    env = {key: value for key, value in os.environ.items() if key not in {name.upper() for name in hosted_forbidden_fields()}}
-    env.update({"PYTHONPATH": str(ROOT / "src"), "HOSTED_DEMO": "1", "CIRCLE_API_KEY": SECRET,
-                "PAYMENT_PROVIDER": "mock", "ACCOUNTING_PROVIDER": "mock", "SCREENING_PROVIDER": "fixture"})
+    env = {
+        key: value
+        for key, value in os.environ.items()
+        if key not in {name.upper() for name in hosted_forbidden_fields()}
+    }
+    env.update(
+        {
+            "PYTHONPATH": str(ROOT / "src"),
+            "HOSTED_DEMO": "1",
+            "CIRCLE_API_KEY": SECRET,
+            "PAYMENT_PROVIDER": "mock",
+            "ACCOUNTING_PROVIDER": "mock",
+            "SCREENING_PROVIDER": "fixture",
+        }
+    )
     result = subprocess.run(
         [sys.executable, "-c", "from arc_payables.settings import get_settings; get_settings()"],
-        capture_output=True, text=True, env=env, cwd=ROOT,
+        capture_output=True,
+        text=True,
+        env=env,
+        cwd=ROOT,
     )
 
     assert result.returncode != 0

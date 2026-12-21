@@ -5,7 +5,7 @@ import threading
 import time
 import uuid
 from dataclasses import replace
-from datetime import date, datetime
+from datetime import date
 from decimal import Decimal
 from typing import Any
 
@@ -13,11 +13,12 @@ from eth_account import Account
 
 from .accounting import CENT, bookable_fee_amount
 from .domain import (
+    PAYABLE_INVOICE_STATUSES,
+    USDC_SCALE,
     AccountingEvidence,
     ERPWriteResult,
     InvoiceLine,
     InvoiceRecord,
-    PAYABLE_INVOICE_STATUSES,
     PaymentPermit,
     PaymentStatus,
     PaymentSubmission,
@@ -28,7 +29,6 @@ from .domain import (
     ScreeningStatus,
     SupplierRecord,
     TreasurySnapshot,
-    USDC_SCALE,
     add_operation_fee,
     is_evm_address,
     utcnow,
@@ -38,13 +38,7 @@ from .security import EIP712PermitSigner
 from .store import SQLiteEvidenceStore
 
 
-class MockAccountingConnector:
-    def __init__(self, store: SQLiteEvidenceStore):
-        self.store = store
-        self.entries: dict[str, dict[str, Any]] = {}
-        self.fail_next_write = False
-
-def create_accounting_connector(settings, store) -> "MockAccountingConnector":
+def create_accounting_connector(settings, store) -> MockAccountingConnector:
     """Entry-point factory for ACCOUNTING_PROVIDER=mock."""
     return MockAccountingConnector(
         store,
@@ -177,9 +171,12 @@ class MockAccountingConnector:
         # than silently validating itself.
         payable = self.payable(invoice.purchase_invoice_id)
         source_lines = (
-            tuple(InvoiceLine(**{**line, "receipt_line_ids": tuple(line.get("receipt_line_ids", ()))})
-                  for line in payable.get("lines", []))
-            if payable else ()
+            tuple(
+                InvoiceLine(**{**line, "receipt_line_ids": tuple(line.get("receipt_line_ids", ()))})
+                for line in payable.get("lines", [])
+            )
+            if payable
+            else ()
         )
         return AccountingEvidence(
             supplier=supplier,
@@ -187,7 +184,8 @@ class MockAccountingConnector:
             receipts=receipts,
             duplicate_invoice_id=duplicate.get("invoice_id") if duplicate else None,
             invoice_status=(str(payable.get("status", "SUBMITTED")) if payable else "UNVERIFIED")
-            if not status else str(status.get("status", "SUBMITTED")),
+            if not status
+            else str(status.get("status", "SUBMITTED")),
             screening=supplier.screening if supplier else ScreeningStatus.UNAVAILABLE,
             invoice_linked=payable is not None,
             source_invoice_amount_units=int(payable["amount_units"]) if payable else None,
@@ -265,8 +263,9 @@ class MockAccountingConnector:
         return self.create_payment_entry(invoice, settlement.transaction_hash, self.mapping(), settlement.settled_on)
 
     def record_fee(self, invoice: InvoiceRecord, settlement) -> ERPWriteResult | None:
-        return self.create_fee_expense(invoice, settlement.transaction_hash, settlement.fee_units, self.mapping(),
-                                       settlement.settled_on)
+        return self.create_fee_expense(
+            invoice, settlement.transaction_hash, settlement.fee_units, self.mapping(), settlement.settled_on
+        )
 
     def create_payment_entry(
         self,
@@ -334,7 +333,9 @@ class MockAccountingConnector:
         }
         if self.unsure_next_fee_write:
             self.unsure_next_fee_write = False
-            raise MockErpError("mock ERPNext lost the response after its idempotent fee write committed", uncertain=True)
+            raise MockErpError(
+                "mock ERPNext lost the response after its idempotent fee write committed", uncertain=True
+            )
         return ERPWriteResult(entry_id, 1, already_existed=False)
 
     @staticmethod
@@ -397,7 +398,9 @@ class MockPaymentProvider:
         return "0x" + hashlib.sha256(f"mock-pause:{paused}".encode()).hexdigest()
 
     def get_balance(self) -> TreasurySnapshot:
-        return TreasurySnapshot(self._balance_units, utcnow(), "treasury:mock:wallet-balance", "mock_arc_wallet_balance")
+        return TreasurySnapshot(
+            self._balance_units, utcnow(), "treasury:mock:wallet-balance", "mock_arc_wallet_balance"
+        )
 
     def screen_address(self, address: str | None) -> ScreeningStatus:
         if not address:

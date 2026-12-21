@@ -1,4 +1,5 @@
 """Release/publication and disposable-container configuration regressions."""
+
 from __future__ import annotations
 
 import importlib.util
@@ -13,10 +14,17 @@ package_check = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(package_check)
 
 
-@pytest.mark.parametrize("names", [
-    ["app.js", "app.js"], ["local-docs/private.md"], [".secret"],
-    ["data/live.sqlite3"], ["../private"], ["/private"],
-])
+@pytest.mark.parametrize(
+    "names",
+    [
+        ["app.js", "app.js"],
+        ["local-docs/private.md"],
+        [".secret"],
+        ["data/live.sqlite3"],
+        ["../private"],
+        ["/private"],
+    ],
+)
 def test_release_archive_rejects_duplicate_private_and_unsafe_paths(names):
     with pytest.raises(ValueError):
         package_check.validate_members(names)
@@ -28,8 +36,7 @@ def test_release_archive_requires_runtime_assets():
 
 
 def test_release_archive_accepts_public_runtime_assets():
-    package_check.validate_members(["arc_payables/api.py", "arc_payables/web/app.js"],
-                                   ["arc_payables/web/app.js"])
+    package_check.validate_members(["arc_payables/api.py", "arc_payables/web/app.js"], ["arc_payables/web/app.js"])
 
 
 def test_disposable_compose_cannot_load_live_credentials_or_host_data():
@@ -47,6 +54,15 @@ def test_disposable_compose_cannot_load_live_credentials_or_host_data():
     assert env["SIGNER_BACKEND"] == "env" and env["WORKER_AUTOPAY"] == "false"
     assert env["API_KEY"] == env["APPROVAL_TOKEN"] == ""
     assert env["DATABASE_PATH"].startswith("/app/data/")
-    assert not {"CIRCLE_API_KEY", "FRAPPE_API_KEY", "FRAPPE_API_SECRET",
-                "LOCAL_PAYMENT_PRIVATE_KEY", "PKCS11_PIN", "OIDC_CLIENT_SECRET"} & env.keys()
+    assert (
+        not {
+            "CIRCLE_API_KEY",
+            "FRAPPE_API_KEY",
+            "FRAPPE_API_SECRET",
+            "LOCAL_PAYMENT_PRIVATE_KEY",
+            "PKCS11_PIN",
+            "OIDC_CLIENT_SECRET",
+        }
+        & env.keys()
+    )
     assert any(mount.startswith("/app/data:") and "mode=1777" in mount for mount in api["tmpfs"])

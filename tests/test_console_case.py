@@ -80,7 +80,9 @@ def test_humanize_code_preserves_sentences_and_humanizes_codes(tmp_path):
 
 @pytest.mark.skipif(NODE is None, reason="node is required for console behavior checks")
 def test_the_case_card_renders_api_text_as_text_and_stays_read_only(tmp_path):
-    _run(tmp_path, _case_card_harness(f"""
+    _run(
+        tmp_path,
+        _case_card_harness(f"""
 const card = caseCard({{
   invoice_id: 'inv-1', status: 'open', last_checked_at: null,
   items: [{{check_code: 'receipt_match', detail: '{HOSTILE}', fix: 'source_record',
@@ -94,36 +96,47 @@ assert.ok(texts.includes('{HOSTILE}'), 'case detail stays a text child');
 assert.ok(tags.includes('details') && tags.includes('summary'), 'the history is a native disclosure');
 assert.ok(!tags.includes('button') && !tags.includes('a') && !tags.includes('input'), 'nothing on the card is an action');
 assert.ok(texts.some((text) => String(text).includes('never approves or waives')), 'the card states its limit');
-"""))
+"""),
+    )
 
 
 @pytest.mark.skipif(NODE is None, reason="node is required for console behavior tests")
 def test_a_cleared_case_is_neutral_and_says_it_is_not_an_approval(tmp_path):
-    _run(tmp_path, _case_card_harness("""
+    _run(
+        tmp_path,
+        _case_card_harness("""
 const card = caseCard({invoice_id: 'inv-1', status: 'cleared', last_checked_at: '2026-10-15T09:30:00+00:00', items: [], events: []});
 const { texts } = collect(card);
 assert.equal(card.attrs.class, 'card finding');
 assert.ok(texts.includes('Checks now pass'));
 assert.ok(texts.some((text) => String(text).includes('This is not an approval')));
 assert.ok(texts.some((text) => String(text).startsWith('Checked ')));
-"""))
+"""),
+    )
 
 
 @pytest.mark.skipif(NODE is None, reason="node is required for console behavior checks")
 def test_an_unknown_status_is_humanized_without_a_claim(tmp_path):
-    _run(tmp_path, _case_card_harness("""
+    _run(
+        tmp_path,
+        _case_card_harness("""
 const card = caseCard({invoice_id: 'inv-1', status: 'reopened', last_checked_at: null, items: [], events: []});
 const { texts } = collect(card);
 assert.ok(texts.includes('Reopened'));
 assert.equal(card.attrs.class, 'card finding');
 assert.ok(!texts.some((text) => String(text).includes('not an approval')), 'an unknown status adds no claim');
-"""))
+"""),
+    )
 
 
 @pytest.mark.skipif(NODE is None, reason="node is required for console behavior checks")
 def test_the_to_fix_cell_counts_records_and_reviews(tmp_path):
     source = (WEB / "attention.js").read_text()
-    _run(tmp_path, PRELUDE + _function(source, "caseCell") + """
+    _run(
+        tmp_path,
+        PRELUDE
+        + _function(source, "caseCell")
+        + """
 assert.equal(caseCell({case: {status: 'open', source_fixes: 2, reviews: 1}}).children[0], '2 records, 1 review');
 assert.equal(caseCell({case: {status: 'open', source_fixes: 1, reviews: 0}}).children[0], '1 record');
 assert.equal(caseCell({case: {status: 'open', source_fixes: 0, reviews: 1}}).children[0], '1 review');
@@ -132,12 +145,15 @@ const cleared = caseCell({case: {status: 'cleared', source_fixes: 0, reviews: 0}
 assert.equal(cleared.children[0], '—');
 assert.equal(cleared.children[1], ' ');
 assert.equal(cleared.children[2].children[0], 'Checks now pass');
-""")
+""",
+    )
 
 
 @pytest.mark.skipif(NODE is None, reason="node is required for console behavior checks")
 def test_the_draft_card_labels_an_unsent_model_note_and_renders_text_as_text(tmp_path):
-    _run(tmp_path, _case_card_harness(f"""
+    _run(
+        tmp_path,
+        _case_card_harness(f"""
 const card = draftCard({{text: '{HOSTILE}', source: 'model', check_code: 'receipt_match', owner_role: 'Receiving', created_at: '2026-10-15T09:00:00+00:00'}});
 const {{ tags, texts }} = collect(card);
 assert.equal(card.tag, 'section');
@@ -146,17 +162,21 @@ assert.ok(texts.includes('Draft, not sent'), 'the badge states the draft is unse
 assert.ok(texts.some((text) => String(text).includes('planner model')), 'a model draft says so');
 assert.ok(texts.some((text) => String(text).includes('It changes no check, approval or payment')), 'the notice states its limit');
 assert.ok(!tags.includes('button') && !tags.includes('a') && !tags.includes('input'), 'nothing on the card is an action');
-"""))
+"""),
+    )
 
 
 @pytest.mark.skipif(NODE is None, reason="node is required for console behavior checks")
 def test_the_draft_card_never_names_a_model_for_the_template(tmp_path):
-    _run(tmp_path, _case_card_harness("""
+    _run(
+        tmp_path,
+        _case_card_harness("""
 const card = draftCard({text: 'To Receiving: a check on Purchase Receipt PR-9 is failing.', source: 'template', check_code: 'receipt_match', owner_role: 'Receiving', created_at: '2026-10-15T09:00:00+00:00'});
 const { texts } = collect(card);
 assert.ok(texts.some((text) => String(text).includes('no model used')), 'the template says no model was used');
 assert.ok(!texts.some((text) => String(text).includes('planner model')), 'the template never names a model');
-"""))
+"""),
+    )
 
 
 @pytest.mark.skipif(NODE is None, reason="node is required for console behavior checks")

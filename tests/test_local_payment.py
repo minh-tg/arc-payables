@@ -18,8 +18,8 @@ from arc_payables.fake_circle import DEFAULT_POLICY_KEY, AnvilChain
 from arc_payables.local_payment import LocalKeyPaymentProvider, LocalPaymentError
 from arc_payables.mock_adapters import MockAccountingConnector
 from arc_payables.policy import DeterministicPolicy
-from arc_payables.seed import APPROVED_WALLET, seed_demo
 from arc_payables.security import EIP712PermitSigner
+from arc_payables.seed import APPROVED_WALLET, seed_demo
 from arc_payables.service import APWorkflow
 from arc_payables.settings import Settings
 from arc_payables.store import SQLiteEvidenceStore
@@ -152,7 +152,10 @@ def test_a_replayed_permit_is_refused_by_the_guard(tmp_path, chain):
         before = chain.erc20_balance(SUPPLIER)
         replay = provider.submit_authorized(stored)
         assert replay.status.value in {"UNCERTAIN", "FAILED"}
-        assert replay.failure_code in {"ONCHAIN_PAYMENT_ALREADY_USED", "ONCHAIN_PAYMENT_USED_HASH_REQUIRES_RECONCILIATION"}
+        assert replay.failure_code in {
+            "ONCHAIN_PAYMENT_ALREADY_USED",
+            "ONCHAIN_PAYMENT_USED_HASH_REQUIRES_RECONCILIATION",
+        }
         assert chain.erc20_balance(SUPPLIER) == before
     finally:
         provider.close()
@@ -193,7 +196,6 @@ def test_an_expired_permit_is_refused_without_spending_gas(tmp_path, chain):
 
 def test_guard_budget_and_spend_are_read_back_off_the_chain(tmp_path, chain):
     """The treasury screen's guard bar shows the chain's own numbers, not the demo defaults."""
-    from datetime import datetime, timezone
 
     provider = _provider(chain)
     try:
@@ -303,8 +305,7 @@ def test_insufficient_balance_fails_before_broadcasting(tmp_path, chain):
         drained = chain.erc20_balance(chain.wallet.address)
         chain.transfer("0x00000000000000000000000000000000000000ff", drained)
         try:
-            from arc_payables.domain import PaymentPermit
-            from arc_payables.domain import ARC_TESTNET_USDC, ARC_TESTNET_CHAIN_ID
+            from arc_payables.domain import ARC_TESTNET_CHAIN_ID, ARC_TESTNET_USDC, PaymentPermit
 
             permit = PaymentPermit(
                 payer=chain.wallet.address,
@@ -362,7 +363,8 @@ def test_reported_budget_shrinks_after_a_payment(tmp_path, chain):
 def test_incomplete_local_configuration_fails_closed(tmp_path):
     from fastapi.testclient import TestClient
 
-    from arc_payables.api import DisabledPaymentProvider, create_app
+    from arc_payables.api import create_app
+    from arc_payables.runtime import DisabledPaymentProvider
 
     settings = Settings(
         _env_file=None,
@@ -385,8 +387,8 @@ def test_native_gas_is_converted_to_six_decimal_units():
     """
     convert = LocalKeyPaymentProvider._fee_units
     # A real Arc Testnet receipt: 166,096 gas at 21 gwei.
-    assert convert(3_488_016_000_000_000) == 3489   # 0.003488016 USDC, rounded up
-    assert convert(10**12) == 1                     # the smallest representable unit
-    assert convert(10**12 - 1) == 1                 # rounded up, never down to zero
+    assert convert(3_488_016_000_000_000) == 3489  # 0.003488016 USDC, rounded up
+    assert convert(10**12) == 1  # the smallest representable unit
+    assert convert(10**12 - 1) == 1  # rounded up, never down to zero
     assert convert(1) == 1
     assert convert(0) == 0

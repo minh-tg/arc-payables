@@ -1,8 +1,8 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timezone
-from decimal import Decimal, ROUND_HALF_UP
+from datetime import UTC, datetime
+from decimal import ROUND_HALF_UP, Decimal
 
 from .domain import USDC_DECIMALS
 
@@ -148,9 +148,7 @@ class MultiCurrencyConverter:
         rounded = int(usdc_units.quantize(Decimal("1"), rounding=ROUND_HALF_UP))
         return rounded if rounded > 0 else None
 
-    def invoice_units_from_settlement(
-        self, settlement_units: int, invoice_currency: str | None = None
-    ) -> int | None:
+    def invoice_units_from_settlement(self, settlement_units: int, invoice_currency: str | None = None) -> int | None:
         """Expected accounting amount, in invoice-currency units, for settled USDC amount."""
         if settlement_units <= 0:
             return None
@@ -181,15 +179,13 @@ class OracleCurrencyConverter(MultiCurrencyConverter):
         super().__init__(invoice_currency=invoice_currency, rates=base_rates)
         self.max_age_seconds = max_age_seconds
         self.allowed_slippage_bps = allowed_slippage_bps
-        self._reference_rates: dict[str, Decimal] = {
-            curr: rate.rate_to_usdc for curr, rate in self._rates.items()
-        }
+        self._reference_rates: dict[str, Decimal] = {curr: rate.rate_to_usdc for curr, rate in self._rates.items()}
 
     def update_quote(self, quote: OracleRateQuote, now: datetime | None = None) -> None:
         """Ingest a fresh oracle quote after freshness and slippage validation."""
         curr = quote.currency.upper()
-        current_time = now or datetime.now(timezone.utc)
-        quote_time = quote.timestamp if quote.timestamp.tzinfo else quote.timestamp.replace(tzinfo=timezone.utc)
+        current_time = now or datetime.now(UTC)
+        quote_time = quote.timestamp if quote.timestamp.tzinfo else quote.timestamp.replace(tzinfo=UTC)
 
         age = (current_time - quote_time).total_seconds()
         if age > self.max_age_seconds:
@@ -226,13 +222,11 @@ class OracleCurrencyConverter(MultiCurrencyConverter):
         if rate.updated_at is None:
             # Baseline configured rate without explicit oracle quote
             return True
-        current_time = now or datetime.now(timezone.utc)
+        current_time = now or datetime.now(UTC)
         age = (current_time - rate.updated_at).total_seconds()
         return 0 <= age <= self.max_age_seconds
 
-    def settlement_amount_usdc(
-        self, amount_units: int, currency: str, as_of: datetime | None = None
-    ) -> int | None:
+    def settlement_amount_usdc(self, amount_units: int, currency: str, as_of: datetime | None = None) -> int | None:
         """Compute USDC settlement units, failing closed if the oracle rate is stale."""
         if not self.is_fresh(currency, now=as_of):
             return None

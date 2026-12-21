@@ -24,9 +24,10 @@ import signal
 import sys
 import threading
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Any, Callable
+from typing import Any
 
 from .domain import DecisionAction, utcnow
 from .service import APWorkflow, WorkflowError
@@ -47,13 +48,20 @@ hash stops there too.
 its permit is past the expiry margin and still unused, which is what that release could not do.
 """
 
-UNFINISHED_SUBMISSIONS = {"NOT_SUBMITTED", "SUBMITTING", "APPROVE_RESET_SUBMITTED", "APPROVE_SUBMITTED", "GUARD_SUBMITTED"}
+UNFINISHED_SUBMISSIONS = {
+    "NOT_SUBMITTED",
+    "SUBMITTING",
+    "APPROVE_RESET_SUBMITTED",
+    "APPROVE_SUBMITTED",
+    "GUARD_SUBMITTED",
+}
 """Statuses written while a submission is in progress. A process that dies there leaves them behind.
 
 They are resumed only once the record has been still for `payment_resume_after_seconds`, because a
 live request may be waiting on the provider. Resuming inspects first, and a resend reuses the same
 permit and provider idempotency keys, so the guard's replay check refuses a second settlement.
 """
+
 
 @dataclass
 class StepReport:
@@ -210,10 +218,12 @@ def run_pass(
     if autopay:
         if workflow.settings.network.name == "mainnet" and not workflow.settings.worker_mainnet_autopay:
             # Refused as a failed step, not skipped, so the pass reports degraded and alerts fire.
-            report.steps.append(StepReport(
-                name="autopay",
-                error="autopay on Arc mainnet needs WORKER_MAINNET_AUTOPAY=true as well as WORKER_AUTOPAY; nothing was paid",
-            ))
+            report.steps.append(
+                StepReport(
+                    name="autopay",
+                    error="autopay on Arc mainnet needs WORKER_MAINNET_AUTOPAY=true as well as WORKER_AUTOPAY; nothing was paid",
+                )
+            )
         else:
             report.steps.append(_autopay(workflow, invoices, remaining))
 
@@ -580,18 +590,22 @@ def _autopay(workflow: APWorkflow, invoices, remaining: int) -> StepReport:
 
     step = StepReport(name="autopay")
     omitted: set[str] = set()
-    prioritiser = PaymentPrioritiser(workflow, planner=build_order_planner(workflow.settings),
-                                    worker_only=True, omitted=omitted)
+    prioritiser = PaymentPrioritiser(
+        workflow, planner=build_order_planner(workflow.settings), worker_only=True, omitted=omitted
+    )
     # A continually changing ERP or treasury must not spin a worker forever. Successful actions
     # can each require a new plan; allow only three additional invalidations in the same pass.
     for _ in range(max(0, remaining) + 3):
         plan_id = None
         active_invoice_id = None
         try:
-            unresolved = [invoice.id for invoice, _state in workflow.store.list_invoices()
-                          if (payment := workflow.store.get_payment(invoice.id)) is not None
-                          and payment.get("state") != "FAILED"
-                          and payment.get("confirmation_status") not in {"CONFIRMED", "FAILED"}]
+            unresolved = [
+                invoice.id
+                for invoice, _state in workflow.store.list_invoices()
+                if (payment := workflow.store.get_payment(invoice.id)) is not None
+                and payment.get("state") != "FAILED"
+                and payment.get("confirmation_status") not in {"CONFIRMED", "FAILED"}
+            ]
             if unresolved:
                 step.detail["stopped_reason"] = "pending_settlement"
                 step.detail["pending_invoices"] = unresolved
@@ -601,14 +615,16 @@ def _autopay(workflow: APWorkflow, invoices, remaining: int) -> StepReport:
             summary = {"id": plan_id, "ordered_by": plan.ordered_by, "input_digest": plan.input_digest}
             step.detail.setdefault("plans", []).append(summary)
 
+            # Called only within this iteration, so the loop variables are the current plan's.
             def finish(status: str, **outcome) -> None:
-                workflow.store.finish_payment_plan(plan_id, status, outcome)
-                summary.update(status=status, **outcome)
+                workflow.store.finish_payment_plan(plan_id, status, outcome)  # noqa: B023
+                summary.update(status=status, **outcome)  # noqa: B023
 
             # Persist a changed blocking decision as well as the advice. Reserve allocation
             # exclusions are not review decisions; those remain eligible for a funded later pass.
-            blocked = next((entry for entry in plan.excluded
-                            if entry.decision_action != DecisionAction.PAY_NOW.value), None)
+            blocked = next(
+                (entry for entry in plan.excluded if entry.decision_action != DecisionAction.PAY_NOW.value), None
+            )
             if blocked and remaining > 0:
                 remaining -= 1
                 active_invoice_id = blocked.invoice_id
@@ -636,18 +652,25 @@ def _autopay(workflow: APWorkflow, invoices, remaining: int) -> StepReport:
             # particular the previous invoice's settlement changed the next invoice's evidence.
             workflow.evaluate(selected.invoice_id)
             fresh = workflow.store.get_decision(selected.invoice_id) or {}
-            if (fresh.get("action") != DecisionAction.PAY_NOW.value
-                    or fresh.get("evidence_hash") != selected.evidence_hash
-                    or plan.input_digest != prioritiser.current_input_digest()):
+            if (
+                fresh.get("action") != DecisionAction.PAY_NOW.value
+                or fresh.get("evidence_hash") != selected.evidence_hash
+                or plan.input_digest != prioritiser.current_input_digest()
+            ):
                 finish("invalidated", reason="prepayment_evidence_changed", invoice_id=selected.invoice_id)
                 continue
             remaining -= 1  # A refused/failed authorization attempt also consumes the action cap.
             workflow.submit_payment(selected.invoice_id, authorized_by={"kind": "worker_autopay"})
             step.acted += 1
             payment = workflow.store.get_payment(selected.invoice_id) or {}
-            finish("executed", invoice_id=selected.invoice_id, payment_id=payment.get("payment_id"),
-                   confirmation_status=payment.get("confirmation_status"), erp_status=payment.get("erp_status"),
-                   reason="replan_before_next_payment")
+            finish(
+                "executed",
+                invoice_id=selected.invoice_id,
+                payment_id=payment.get("payment_id"),
+                confirmation_status=payment.get("confirmation_status"),
+                erp_status=payment.get("erp_status"),
+                reason="replan_before_next_payment",
+            )
         except WorkflowError as exc:
             step.failed += 1
             step.detail.setdefault("refusals", {})[exc.code] = step.detail.get("refusals", {}).get(exc.code, 0) + 1
@@ -755,14 +778,15 @@ def run_forever(
     `sleep` and `on_pass` are injectable so the loop can be tested without waiting and without
     capturing stdout.
     """
-    from .alerting import WebhookSink
 
     stop = stop_event or threading.Event()
     waiter = sleep or (lambda seconds: stop.wait(seconds))
     sink = _build_sink(workflow)
     while not stop.is_set():
         try:
-            report = run_pass(workflow, autopay=autopay, intake=intake, rescreen=rescreen, max_actions=max_actions, alerts_sink=sink)
+            report = run_pass(
+                workflow, autopay=autopay, intake=intake, rescreen=rescreen, max_actions=max_actions, alerts_sink=sink
+            )
         except Exception as exc:  # pragma: no cover - a pass catches its own step failures
             print(f"worker: pass aborted: {_bounded(exc)}", file=sys.stderr)
         else:
@@ -792,8 +816,12 @@ def _build_parser():
     import argparse
 
     parser = argparse.ArgumentParser(description="Run the arc-payables background worker.")
-    parser.add_argument("--once", action="store_true", help="Run a single pass and exit; exit 1 if it did not finish cleanly")
-    parser.add_argument("--interval", type=float, default=None, help="Seconds between passes (default: WORKER_INTERVAL_SECONDS)")
+    parser.add_argument(
+        "--once", action="store_true", help="Run a single pass and exit; exit 1 if it did not finish cleanly"
+    )
+    parser.add_argument(
+        "--interval", type=float, default=None, help="Seconds between passes (default: WORKER_INTERVAL_SECONDS)"
+    )
     parser.add_argument(
         "--autopay",
         action=argparse.BooleanOptionalAction,
@@ -807,7 +835,9 @@ def _build_parser():
         help="Import and evaluate payables the ledger still owes (overrides WORKER_INTAKE)",
     )
     parser.add_argument("--no-rescreen", action="store_true", help="Skip re-screening in this process")
-    parser.add_argument("--max-actions", type=int, default=None, help="Cap actions per pass (default: WORKER_MAX_ACTIONS_PER_PASS)")
+    parser.add_argument(
+        "--max-actions", type=int, default=None, help="Cap actions per pass (default: WORKER_MAX_ACTIONS_PER_PASS)"
+    )
     return parser
 
 
@@ -845,10 +875,16 @@ def main() -> None:
             signal.signal(getattr(signal, name), handle_signal)
 
     if autopay and settings.network.name == "mainnet" and not settings.worker_mainnet_autopay:
-        print("worker: autopay is on but Arc mainnet also needs WORKER_MAINNET_AUTOPAY=true; no payment will be made",
-              file=sys.stderr, flush=True)
+        print(
+            "worker: autopay is on but Arc mainnet also needs WORKER_MAINNET_AUTOPAY=true; no payment will be made",
+            file=sys.stderr,
+            flush=True,
+        )
     interval = args.interval or settings.worker_interval_seconds
-    print(f"worker: every {interval:g}s, autopay={'on' if autopay else 'off'}, intake={'on' if intake else 'off'}", flush=True)
+    print(
+        f"worker: every {interval:g}s, autopay={'on' if autopay else 'off'}, intake={'on' if intake else 'off'}",
+        flush=True,
+    )
     run_forever(
         workflow,
         interval_seconds=interval,

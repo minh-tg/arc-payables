@@ -13,7 +13,6 @@ from decimal import Decimal
 from pathlib import Path
 
 import pytest
-
 from fastapi.testclient import TestClient
 
 from arc_payables.api import create_app
@@ -74,8 +73,9 @@ NODE = shutil.which("node")
 def test_link_buttons_do_not_hide_their_bottom_outline():
     html = (WEB_DIR / "index.html").read_text()
     css = re.search(r"<style>([\s\S]*?)</style>", html).group(1)
-    button_rules = [(selector, body) for selector, body in re.findall(r"([^{}]+)\{([^{}]*)\}", css)
-                    if ".btn" in selector]
+    button_rules = [
+        (selector, body) for selector, body in re.findall(r"([^{}]+)\{([^{}]*)\}", css) if ".btn" in selector
+    ]
     assert button_rules
     # Button links use the shared four-sided border, not the underline override of text links.
     for selector, body in button_rules:
@@ -279,7 +279,10 @@ def test_phone_layout_gives_inline_controls_tap_height():
     html = (WEB_DIR / "index.html").read_text()
     mobile = re.search(r"@media \(max-width: 1023px\) \{([\s\S]*?)\n      \}", html)
     assert mobile
-    assert "td a, .term, .card > a, .health-summary > a { display: inline-flex; align-items: center; min-height: 44px; }" in mobile.group(1)
+    assert (
+        "td a, .term, .card > a, .health-summary > a { display: inline-flex; align-items: center; min-height: 44px; }"
+        in mobile.group(1)
+    )
     assert "input:not([type='checkbox']) { min-height: 44px; }" in mobile.group(1)
 
 
@@ -287,7 +290,7 @@ def test_design_smoke_uses_portable_browser_and_screenshot_paths():
     smoke = (WEB_DIR.parents[2] / "script" / "console-design-smoke.py").read_text()
     assert "CONSOLE_DESIGN_SHOTS_DIR" in smoke
     assert "tempfile.gettempdir()" in smoke
-    assert "CHROMIUM_PATH = os.environ.get(\"CHROMIUM_PATH\")" in smoke
+    assert 'CHROMIUM_PATH = os.environ.get("CHROMIUM_PATH")' in smoke
     assert "playwright.chromium.launch(**launch_options)" in smoke
     assert "Playwright is not installed" in smoke
     assert "Chromium is unavailable" in smoke
@@ -306,7 +309,7 @@ def _oklch_luminance(lightness: float, chroma: float, hue: float) -> float:
 
     a = chroma * math.cos(math.radians(hue))
     b = chroma * math.sin(math.radians(hue))
-    l = (lightness + 0.3963377774 * a + 0.2158037573 * b) ** 3
+    l = (lightness + 0.3963377774 * a + 0.2158037573 * b) ** 3  # noqa: E741 - OKLab's l, m, s
     m = (lightness - 0.1055613458 * a - 0.0638541728 * b) ** 3
     s = (lightness - 0.0894841775 * a - 1.2914855480 * b) ** 3
     red = 4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s
@@ -391,7 +394,9 @@ def test_the_explanations_off_view_never_hands_null_to_append():
 def test_every_module_and_both_interface_fonts_are_preloaded():
     html = (WEB_DIR / "index.html").read_text()
     preloaded = set(re.findall(r'<link rel="modulepreload" href="([a-z]+\.js)"', html))
-    assert preloaded == {path.name for path in WEB_DIR.glob("*.js")}, "a module is missing from, or extra in, the preload list"
+    assert preloaded == {path.name for path in WEB_DIR.glob("*.js")}, (
+        "a module is missing from, or extra in, the preload list"
+    )
     fonts = set(re.findall(r'<link rel="preload" href="(fonts/[\w.-]+\.woff2)" as="font"', html))
     declared = set(re.findall(r"url\('(fonts/[\w.-]+\.woff2)'\)", html))
     assert fonts and fonts <= declared, "a preloaded font is not one the stylesheet declares"

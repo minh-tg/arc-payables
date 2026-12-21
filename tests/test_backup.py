@@ -14,7 +14,7 @@ import os
 import sqlite3
 import threading
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -210,7 +210,7 @@ def test_retention_keeps_the_newest_and_never_deletes_an_unpaired_file(tmp_path)
         create_backup(
             store.path,
             destination,
-            now=lambda stamp=stamp: datetime.strptime(stamp, "%Y%m%dT%H%M%SZ").replace(tzinfo=timezone.utc),
+            now=lambda stamp=stamp: datetime.strptime(stamp, "%Y%m%dT%H%M%SZ").replace(tzinfo=UTC),
         )
     # A stray copy with no manifest is somebody else's problem, not this tool's to delete.
     stray = destination / "arc-payables-20250101T000000Z.sqlite3"
@@ -233,7 +233,7 @@ def test_retention_keeps_the_newest_and_never_deletes_an_unpaired_file(tmp_path)
 def test_creating_a_backup_twice_in_the_same_second_is_refused(tmp_path):
     """Overwriting a backup would destroy the only copy of a recovery point."""
     store, _ = _live_database(tmp_path)
-    fixed = lambda: datetime(2026, 1, 1, tzinfo=timezone.utc)  # noqa: E731
+    fixed = lambda: datetime(2026, 1, 1, tzinfo=UTC)  # noqa: E731
     create_backup(store.path, tmp_path / "backups", now=fixed)
     with pytest.raises(BackupError, match="already exists"):
         create_backup(store.path, tmp_path / "backups", now=fixed)
@@ -257,7 +257,7 @@ def test_a_table_that_does_not_exist_is_absent_not_empty(tmp_path):
     dropped = create_backup(
         store.path,
         tmp_path / "backups2",
-        now=lambda: datetime(2026, 2, 1, tzinfo=timezone.utc),
+        now=lambda: datetime(2026, 2, 1, tzinfo=UTC),
     )
     assert dropped.manifest["database"]["counts"]["payment_plans"] is None
 
@@ -266,12 +266,17 @@ def test_a_failing_hook_leaves_the_previous_backup_alone(tmp_path):
     """Pruning before shipping can delete the last good copy while the new one never leaves."""
     store, _ = _live_database(tmp_path)
     destination = tmp_path / "backups"
-    keep_me = create_backup(store.path, destination, label="older",
-                            now=lambda: datetime(2026, 1, 1, tzinfo=timezone.utc))
+    keep_me = create_backup(store.path, destination, label="older", now=lambda: datetime(2026, 1, 1, tzinfo=UTC))
 
     with pytest.raises(BackupError, match="NOT shipped"):
-        create_backup(store.path, destination, keep=1, label="newer",
-                      now=lambda: datetime(2026, 1, 2, tzinfo=timezone.utc), hook="false")
+        create_backup(
+            store.path,
+            destination,
+            keep=1,
+            label="newer",
+            now=lambda: datetime(2026, 1, 2, tzinfo=UTC),
+            hook="false",
+        )
 
     assert keep_me.path.exists(), "the previous backup was pruned even though nothing shipped"
     assert (destination / f"{keep_me.path.stem}.manifest.json").exists()
@@ -345,10 +350,15 @@ def test_a_successful_hook_still_prunes(tmp_path):
     """The ordering fix must not disable retention."""
     store, _ = _live_database(tmp_path)
     destination = tmp_path / "backups"
-    create_backup(store.path, destination, label="older",
-                  now=lambda: datetime(2026, 1, 1, tzinfo=timezone.utc))
-    newest = create_backup(store.path, destination, keep=1, label="newer", hook="true",
-                           now=lambda: datetime(2026, 1, 2, tzinfo=timezone.utc))
+    create_backup(store.path, destination, label="older", now=lambda: datetime(2026, 1, 1, tzinfo=UTC))
+    newest = create_backup(
+        store.path,
+        destination,
+        keep=1,
+        label="newer",
+        hook="true",
+        now=lambda: datetime(2026, 1, 2, tzinfo=UTC),
+    )
     remaining = sorted(path.stem for path in destination.glob("*.sqlite3"))
     assert remaining == [newest.path.stem]
 
@@ -382,14 +392,12 @@ def test_retention_follows_the_recorded_time_not_the_file_name(tmp_path):
 
     store, _ = _live_database(tmp_path)
     destination = tmp_path / "backups"
-    first = create_backup(store.path, destination,
-                          now=lambda: datetime(2026, 1, 2, tzinfo=timezone.utc))
-    second = create_backup(store.path, destination,
-                           now=lambda: datetime(2026, 1, 3, tzinfo=timezone.utc))
+    first = create_backup(store.path, destination, now=lambda: datetime(2026, 1, 2, tzinfo=UTC))
+    second = create_backup(store.path, destination, now=lambda: datetime(2026, 1, 3, tzinfo=UTC))
     # Make the recorded times disagree with the file names: "first" now claims to be newer.
     manifest_path = destination / f"{first.path.stem}.manifest.json"
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    manifest["created_at"] = datetime(2026, 1, 4, tzinfo=timezone.utc).isoformat()
+    manifest["created_at"] = datetime(2026, 1, 4, tzinfo=UTC).isoformat()
     manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
 
     removed = prune_backups(destination, 1)

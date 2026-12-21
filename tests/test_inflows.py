@@ -18,15 +18,17 @@ from arc_payables.forecast import build_forecast
 
 
 def _receivable(store, *, external_id: str, amount_units: int, expected_in_days: int, customer: str = "ACME-BUYER"):
-    return store.record_receivable({
-        "external_id": external_id,
-        "customer": customer,
-        "reference": f"SO-{external_id}",
-        "amount_units": amount_units,
-        "currency": "USDC",
-        "expected_date": (date.today() + timedelta(days=expected_in_days)).isoformat(),
-        "source": "test",
-    })
+    return store.record_receivable(
+        {
+            "external_id": external_id,
+            "customer": customer,
+            "reference": f"SO-{external_id}",
+            "amount_units": amount_units,
+            "currency": "USDC",
+            "expected_date": (date.today() + timedelta(days=expected_in_days)).isoformat(),
+            "source": "test",
+        }
+    )
 
 
 def test_an_inflow_before_the_due_date_covers_an_otherwise_uncovered_obligation(tmp_path):
@@ -118,15 +120,17 @@ def test_the_forecast_endpoint_reports_inflows(tmp_path):
     )
     app = create_app(settings=settings)
     client = TestClient(app)
-    app.state.store.record_receivable({
-        "external_id": "SINV-API",
-        "customer": "API-BUYER",
-        "reference": "SO-API",
-        "amount_units": 50 * USDC_SCALE,
-        "currency": "USDC",
-        "expected_date": date.today().isoformat(),
-        "source": "test",
-    })
+    app.state.store.record_receivable(
+        {
+            "external_id": "SINV-API",
+            "customer": "API-BUYER",
+            "reference": "SO-API",
+            "amount_units": 50 * USDC_SCALE,
+            "currency": "USDC",
+            "expected_date": date.today().isoformat(),
+            "source": "test",
+        }
+    )
     body = client.get("/forecast", headers={"X-API-Key": "k"}).json()
     assert body["inflow_within_horizon_usdc"] == "50"
     assert [item["external_id"] for item in body["inflows"]] == ["SINV-API"]

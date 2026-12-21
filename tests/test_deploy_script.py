@@ -26,15 +26,30 @@ PAUSER = Account.from_key("0x" + "52" * 32)
 
 def _deploy(chain: AnvilChain, **env) -> subprocess.CompletedProcess:
     values = {
-        "PATH": os.environ["PATH"], "HOME": os.environ.get("HOME", "/tmp"),
+        "PATH": os.environ["PATH"],
+        "HOME": os.environ.get("HOME", "/tmp"),
         "DEPLOYER_PRIVATE_KEY": "0x" + bytes(chain.deployer.key).hex(),
-        "PAYMENT_GUARD_PER_PAYMENT_CAP": "50000000", "PAYMENT_GUARD_EPOCH_CAP": "200000000",
-        "PAYMENT_GUARD_RECIPIENT_EPOCH_CAP": "100000000", "PAYMENT_GUARD_EPOCH_LENGTH_SECONDS": "86400",
-        "PAYMENT_GUARD_PAUSER": PAUSER.address, **env,
+        "PAYMENT_GUARD_PER_PAYMENT_CAP": "50000000",
+        "PAYMENT_GUARD_EPOCH_CAP": "200000000",
+        "PAYMENT_GUARD_RECIPIENT_EPOCH_CAP": "100000000",
+        "PAYMENT_GUARD_EPOCH_LENGTH_SECONDS": "86400",
+        "PAYMENT_GUARD_PAUSER": PAUSER.address,
+        **env,
     }
     return subprocess.run(
-        ["forge", "script", "script/DeployPaymentGuard.s.sol:DeployPaymentGuard", "--rpc-url", chain.url, "--broadcast"],
-        cwd=ROOT, env=values, capture_output=True, text=True, timeout=180,
+        [
+            "forge",
+            "script",
+            "script/DeployPaymentGuard.s.sol:DeployPaymentGuard",
+            "--rpc-url",
+            chain.url,
+            "--broadcast",
+        ],
+        cwd=ROOT,
+        env=values,
+        capture_output=True,
+        text=True,
+        timeout=180,
     )
 
 

@@ -1,4 +1,5 @@
 """Action controls keep keyboard focus without stealing it after async work."""
+
 from __future__ import annotations
 
 import json
@@ -14,9 +15,17 @@ WEB = Path(__file__).resolve().parents[1] / "src/arc_payables/web"
 
 
 @pytest.mark.skipif(NODE is None, reason="node is required for console behavior checks")
-@pytest.mark.parametrize("scenario", [
-    "cancel", "error", "other-focus", "removed-control", "unfocused-control", "existing-focus",
-])
+@pytest.mark.parametrize(
+    "scenario",
+    [
+        "cancel",
+        "error",
+        "other-focus",
+        "removed-control",
+        "unfocused-control",
+        "existing-focus",
+    ],
+)
 def test_async_action_restores_only_owned_available_focus(tmp_path, scenario):
     source = (WEB / "app.js").read_text()
     match = re.search(r"export function actionButton\(.*?\n\}\n", source, re.S)

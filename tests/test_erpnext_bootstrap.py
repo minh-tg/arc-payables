@@ -4,19 +4,26 @@ The fake models REST collection vs document routes, naming, server-calculated to
 unique Custom Fields, full-document frappe.client.submit, and lost committed responses.
 See ERPNext/Frappe v15 schemas and frappe/client.py for the independent contract sources.
 """
+
 from __future__ import annotations
 
+import json
 from copy import deepcopy
 from decimal import Decimal
-import json
 from urllib.parse import unquote
 
 import httpx
 import pytest
 
 from arc_payables.erpnext_bootstrap import (
-    BootstrapError, FEE_ACCOUNT_NAME, FrappeClient, SEED_FIELD, SETTLEMENT_ACCOUNT_NAME,
-    SUPPLIER_WALLET_FIELD, SUPPLIER_WALLET_VERIFIED_FIELD, TRANSACTION_TYPES, bootstrap, main,
+    SEED_FIELD,
+    SUPPLIER_WALLET_FIELD,
+    SUPPLIER_WALLET_VERIFIED_FIELD,
+    TRANSACTION_TYPES,
+    BootstrapError,
+    FrappeClient,
+    bootstrap,
+    main,
 )
 
 COMPANY = "Arc Demo Inc"
@@ -37,16 +44,44 @@ class FakeFrappe:
         self.time_zone = time_zone
         self.error_payload: dict | None = None
         if with_company:
-            self.add("Company", COMPANY, default_currency=company_currency, abbr=ABBR,
-                     default_payable_account=f"Creditors - {ABBR}",
-                     default_expense_account=f"Cost of Goods Sold - {ABBR}", cost_center=f"Main - {ABBR}")
+            self.add(
+                "Company",
+                COMPANY,
+                default_currency=company_currency,
+                abbr=ABBR,
+                default_payable_account=f"Creditors - {ABBR}",
+                default_expense_account=f"Cost of Goods Sold - {ABBR}",
+                cost_center=f"Main - {ABBR}",
+            )
             for name, root in (("Assets", "Asset"), ("Expenses", "Expense")):
-                self.add("Account", f"{name} - {ABBR}", company=COMPANY, root_type=root,
-                         is_group=1, parent_account="", disabled=0)
-            self.add("Account", f"Creditors - {ABBR}", company=COMPANY, root_type="Liability",
-                     is_group=0, account_type="Payable", account_currency=company_currency, disabled=0)
-            self.add("Account", f"Cost of Goods Sold - {ABBR}", company=COMPANY, root_type="Expense",
-                     is_group=0, account_currency=company_currency, disabled=0)
+                self.add(
+                    "Account",
+                    f"{name} - {ABBR}",
+                    company=COMPANY,
+                    root_type=root,
+                    is_group=1,
+                    parent_account="",
+                    disabled=0,
+                )
+            self.add(
+                "Account",
+                f"Creditors - {ABBR}",
+                company=COMPANY,
+                root_type="Liability",
+                is_group=0,
+                account_type="Payable",
+                account_currency=company_currency,
+                disabled=0,
+            )
+            self.add(
+                "Account",
+                f"Cost of Goods Sold - {ABBR}",
+                company=COMPANY,
+                root_type="Expense",
+                is_group=0,
+                account_currency=company_currency,
+                disabled=0,
+            )
             self.add("Cost Center", f"Main - {ABBR}", company=COMPANY, is_group=0)
             self.add("Warehouse", f"Stores - {ABBR}", company=COMPANY, is_group=0, disabled=0)
             self.add("Supplier Group", "All Supplier Groups", is_group=1)
@@ -87,7 +122,7 @@ class FakeFrappe:
             return httpx.Response(200, json={"message": deepcopy(doc)})
         if not path.startswith("/api/resource/"):
             return httpx.Response(404)
-        parts = [unquote(part) for part in path[len("/api/resource/"):].split("/")]
+        parts = [unquote(part) for part in path[len("/api/resource/") :].split("/")]
         doctype = parts[0]
         if request.method == "GET" and len(parts) == 2:
             doc = self.docs.get(doctype, {}).get(parts[1])
@@ -105,14 +140,17 @@ class FakeFrappe:
                 assert all(row[1] == "=" for row in filters)
                 if all(str(doc.get(field)) == str(value) for field, _, value in filters):
                     rows.append({field: doc.get(field) for field in fields})
-            return httpx.Response(200, json={"data": rows[:int(request.url.params.get("limit_page_length", "20"))]})
+            return httpx.Response(200, json={"data": rows[: int(request.url.params.get("limit_page_length", "20"))]})
         if request.method == "POST" and len(parts) == 1:
             payload = json.loads(request.content)
             if doctype in TRANSACTION_TYPES:
-                unique = any(field.get("dt") == doctype and field.get("fieldname") == SEED_FIELD and field.get("unique") == 1
-                             for field in self.docs.get("Custom Field", {}).values())
-                if unique and any(doc.get(SEED_FIELD) == payload.get(SEED_FIELD)
-                                  for doc in self.docs.get(doctype, {}).values()):
+                unique = any(
+                    field.get("dt") == doctype and field.get("fieldname") == SEED_FIELD and field.get("unique") == 1
+                    for field in self.docs.get("Custom Field", {}).values()
+                )
+                if unique and any(
+                    doc.get(SEED_FIELD) == payload.get(SEED_FIELD) for doc in self.docs.get(doctype, {}).values()
+                ):
                     return httpx.Response(409, json={"error": "duplicate seed key"})
                 # Real Frappe assigns transaction/child names; bill_no is NOT the document name.
                 name = f"{doctype.replace(' ', '-')}-{len(self.docs.get(doctype, {})) + 1:04d}"
@@ -122,17 +160,28 @@ class FakeFrappe:
             elif doctype == "Custom Field":
                 name = f"{payload['dt']}-{payload['fieldname']}"
             else:
-                field = {"Currency": "currency_name", "Mode of Payment": "mode_of_payment",
-                         "Supplier": "supplier_name", "Item": "item_code"}[doctype]
+                field = {
+                    "Currency": "currency_name",
+                    "Mode of Payment": "mode_of_payment",
+                    "Supplier": "supplier_name",
+                    "Item": "item_code",
+                }[doctype]
                 name = payload[field]
             if name in self.docs.get(doctype, {}):
                 return httpx.Response(409)
             doc = self.add(doctype, name, **payload)
             if doctype in TRANSACTION_TYPES:
-                doc["items"] = [{**line, "name": f"{name}-row-{index + 1}"} for index, line in enumerate(payload["items"])]
+                doc["items"] = [
+                    {**line, "name": f"{name}-row-{index + 1}"} for index, line in enumerate(payload["items"])
+                ]
                 total = sum(Decimal(str(line["qty"])) * Decimal(str(line["rate"])) for line in doc["items"])
-                doc.update(grand_total=str(total), base_grand_total=str(total), net_total=str(total),
-                           outstanding_amount="0", modified="2026-09-29 12:00:00.000001")
+                doc.update(
+                    grand_total=str(total),
+                    base_grand_total=str(total),
+                    net_total=str(total),
+                    outstanding_amount="0",
+                    modified="2026-09-29 12:00:00.000001",
+                )
             if self.corrupt_insert:
                 self.corrupt_insert(doctype, doc)
             self._maybe_lose("insert", doctype, request)
@@ -141,13 +190,24 @@ class FakeFrappe:
 
 
 def client_for(fake, *, dry_run=False):
-    return FrappeClient("https://erp.example.test", "fake-key", "fake-secret", dry_run=dry_run,
-                        client=httpx.Client(transport=httpx.MockTransport(fake.handler)))
+    return FrappeClient(
+        "https://erp.example.test",
+        "fake-key",
+        "fake-secret",
+        dry_run=dry_run,
+        client=httpx.Client(transport=httpx.MockTransport(fake.handler)),
+    )
 
 
 def run(fake, *, dry_run=False, **overrides):
-    args = dict(company=COMPANY, supplier_wallet=WALLET, invoice_reference=REFERENCE,
-                quantity="10", rate="25.00", posting_date=POSTING_DATE)
+    args = dict(
+        company=COMPANY,
+        supplier_wallet=WALLET,
+        invoice_reference=REFERENCE,
+        quantity="10",
+        rate="25.00",
+        posting_date=POSTING_DATE,
+    )
     args.update(overrides)
     return bootstrap(client_for(fake, dry_run=dry_run), **args)
 
@@ -180,7 +240,8 @@ def test_creates_explicit_usd_mapping_and_real_child_links_but_does_not_verify_a
     assert result["env"]["FRAPPE_SOURCE_EXCHANGE_RATE"] == "1"
     assert result["env"]["FRAPPE_FEE_CURRENCY"] == "USD"
     assert fake.docs["Mode of Payment"][result["env"]["FRAPPE_MODE_OF_PAYMENT"]]["accounts"] == [
-        {"company": COMPANY, "default_account": result["settlement_account"]}]
+        {"company": COMPANY, "default_account": result["settlement_account"]}
+    ]
     assert fake.docs["Currency"]["USDC"]["fraction_units"] == 1_000_000
 
 
@@ -233,8 +294,16 @@ def test_missing_company_mapping_does_not_guess(field):
     assert writes(fake) == []
 
 
-@pytest.mark.parametrize("field,value", [("company", "CAD Company"), ("account_currency", "CAD"),
-                                        ("disabled", 1), ("is_group", 1), ("freeze_account", "Yes")])
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("company", "CAD Company"),
+        ("account_currency", "CAD"),
+        ("disabled", 1),
+        ("is_group", 1),
+        ("freeze_account", "Yes"),
+    ],
+)
 def test_invalid_payable_account_stops_before_writes(field, value):
     fake = FakeFrappe()
     fake.docs["Account"][f"Creditors - {ABBR}"][field] = value
@@ -272,8 +341,14 @@ def test_lost_committed_response_reconciles_without_duplicate_documents_or_submi
 
 def test_seed_fields_are_unique_and_unrelated_orders_are_not_reused():
     fake = FakeFrappe()
-    unrelated = fake.add("Purchase Order", "REAL-ORDER", supplier=f"Arc Payables Demo Supplier - {ABBR}",
-                         company=COMPANY, docstatus=0, items=[{"item_code": "DIFFERENT"}])
+    unrelated = fake.add(
+        "Purchase Order",
+        "REAL-ORDER",
+        supplier=f"Arc Payables Demo Supplier - {ABBR}",
+        company=COMPANY,
+        docstatus=0,
+        items=[{"item_code": "DIFFERENT"}],
+    )
     snapshot = deepcopy(unrelated)
     result = run(fake)
     assert result["purchase_order"] != "REAL-ORDER" and unrelated == snapshot
@@ -284,8 +359,14 @@ def test_seed_fields_are_unique_and_unrelated_orders_are_not_reused():
 
 def test_legacy_duplicate_invoice_reference_is_rejected_not_adopted():
     fake = FakeFrappe()
-    fake.add("Purchase Invoice", "LEGACY", company=COMPANY, supplier=f"Arc Payables Demo Supplier - {ABBR}",
-             bill_no=REFERENCE, docstatus=1)
+    fake.add(
+        "Purchase Invoice",
+        "LEGACY",
+        company=COMPANY,
+        supplier=f"Arc Payables Demo Supplier - {ABBR}",
+        bill_no=REFERENCE,
+        docstatus=1,
+    )
     with pytest.raises(BootstrapError, match="unrelated payable"):
         run(fake)
     assert fake.submitted == []
@@ -318,9 +399,11 @@ def test_conflicting_existing_transaction_stops_without_writes(doctype, mutation
 
 def test_server_added_tax_is_detected_before_submission_and_draft_is_left_for_review():
     fake = FakeFrappe()
+
     def add_tax(doctype, doc):
         if doctype == "Purchase Order":
             doc["grand_total"] = "262.50"
+
     fake.corrupt_insert = add_tax
     with pytest.raises(BootstrapError, match="grand_total"):
         run(fake)
@@ -347,6 +430,7 @@ def test_submission_must_be_confirmed_by_readback_before_next_document():
                 body = json.loads(request.content)["doc"]
                 self.docs[body["doctype"]][body["name"]]["docstatus"] = 0
             return response
+
     fake = InconsistentReadback()
     with pytest.raises(BootstrapError, match="readback disagrees"):
         run(fake)
@@ -395,8 +479,15 @@ def test_dry_run_is_read_only_and_does_not_query_synthetic_ids_or_missing_column
     fake = FakeFrappe()
     snapshot = deepcopy(fake.docs)
     client = client_for(fake, dry_run=True)
-    result = bootstrap(client, company=COMPANY, supplier_wallet=WALLET, invoice_reference=REFERENCE,
-                       quantity="10", rate="25.00", posting_date=POSTING_DATE)
+    result = bootstrap(
+        client,
+        company=COMPANY,
+        supplier_wallet=WALLET,
+        invoice_reference=REFERENCE,
+        quantity="10",
+        rate="25.00",
+        posting_date=POSTING_DATE,
+    )
     assert fake.docs == snapshot and writes(fake) == []
     assert client.created == [] and client.plan
     assert sum(op.startswith("SUBMIT") for op in client.plan) == 3
@@ -415,12 +506,23 @@ def test_preview_existing_draft_plans_submission_but_does_not_submit():
     assert snapshot == fake.docs and len(writes(fake)) == count
 
 
-@pytest.mark.parametrize("overrides", [
-    {"quantity": "0"}, {"quantity": "1.5"}, {"quantity": "NaN"}, {"quantity": "Infinity"},
-    {"rate": "0.001"}, {"rate": "-1"}, {"rate": "NaN"}, {"rate": "Infinity"},
-    {"supplier_wallet": "0x" + "0" * 40}, {"supplier_wallet": "not-an-address"},
-    {"invoice_reference": "../bad"}, {"posting_date": "2026-02-30"},
-])
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"quantity": "0"},
+        {"quantity": "1.5"},
+        {"quantity": "NaN"},
+        {"quantity": "Infinity"},
+        {"rate": "0.001"},
+        {"rate": "-1"},
+        {"rate": "NaN"},
+        {"rate": "Infinity"},
+        {"supplier_wallet": "0x" + "0" * 40},
+        {"supplier_wallet": "not-an-address"},
+        {"invoice_reference": "../bad"},
+        {"posting_date": "2026-02-30"},
+    ],
+)
 def test_bad_inputs_fail_before_any_http_request(overrides):
     fake = FakeFrappe()
     with pytest.raises(BootstrapError):
@@ -435,22 +537,36 @@ def test_one_cent_invoice_is_exact_not_rounded_or_float_truncated():
     assert Decimal(invoice["grand_total"]) == Decimal("0.01")
 
 
-@pytest.mark.parametrize("url", ["http://erp.example.test", "https://key:secret@erp.example.test",
-                                "https://erp.example.test?token=secret", "file:///etc/passwd"])
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://erp.example.test",
+        "https://key:secret@erp.example.test",
+        "https://erp.example.test?token=secret",
+        "file:///etc/passwd",
+    ],
+)
 def test_insecure_or_credential_bearing_urls_are_rejected(url):
     with pytest.raises(BootstrapError):
         FrappeClient(url, "key", "secret")
 
 
-@pytest.mark.parametrize("status,body", [(403, {"exc": "sensitive-response-secret"}),
-                                       (500, {"headers": "fake-key:fake-secret"}), (302, {})])
+@pytest.mark.parametrize(
+    "status,body", [(403, {"exc": "sensitive-response-secret"}), (500, {"headers": "fake-key:fake-secret"}), (302, {})]
+)
 def test_errors_are_sanitized_and_redirects_are_not_followed(status, body):
     requests = []
+
     def handler(request):
         requests.append(request)
         return httpx.Response(status, json=body, headers={"Location": "https://untrusted.test"})
-    client = FrappeClient("https://erp.example.test", "fake-key", "fake-secret",
-                         client=httpx.Client(transport=httpx.MockTransport(handler)))
+
+    client = FrappeClient(
+        "https://erp.example.test",
+        "fake-key",
+        "fake-secret",
+        client=httpx.Client(transport=httpx.MockTransport(handler)),
+    )
     with pytest.raises(BootstrapError) as exc:
         client.require("Company", COMPANY)
     assert "fake-secret" not in str(exc.value) and "sensitive-response" not in str(exc.value)
@@ -461,8 +577,13 @@ def test_errors_are_sanitized_and_redirects_are_not_followed(status, body):
 def test_error_message_names_the_request_but_never_the_credentials(status, hint):
     def handler(request):
         return httpx.Response(status, json={"exc": "secret-response-body"})
-    client = FrappeClient("https://erp.example.test", "fake-key", "fake-secret",
-                         client=httpx.Client(transport=httpx.MockTransport(handler)))
+
+    client = FrappeClient(
+        "https://erp.example.test",
+        "fake-key",
+        "fake-secret",
+        client=httpx.Client(transport=httpx.MockTransport(handler)),
+    )
     with pytest.raises(BootstrapError) as exc:
         client.require("Company", COMPANY)
     message = str(exc.value)
@@ -475,7 +596,7 @@ def test_server_validation_message_is_surfaced_without_the_raw_body_or_traceback
     fake.error_payload = {
         "exc_type": "ValidationError",
         "exception": "frappe.exceptions.ValidationError: Posting Date is in the future",
-        "exc": "Traceback (most recent call last):\n  File \"/home/frappe/private-secret-path.py\", line 1\nfake-key:fake-secret",
+        "exc": 'Traceback (most recent call last):\n  File "/home/frappe/private-secret-path.py", line 1\nfake-key:fake-secret',
         "_server_messages": json.dumps([json.dumps({"message": "Row 1: <strong>Warehouse is mandatory</strong>"})]),
     }
     with pytest.raises(BootstrapError) as exc:
@@ -490,12 +611,17 @@ def test_server_validation_message_is_surfaced_without_the_raw_body_or_traceback
 def test_server_derived_invoice_expense_account_is_accepted():
     """Perpetual inventory makes ERPNext choose the interim stock account, not the company expense account."""
     fake = FakeFrappe()
+
     def derive(doctype, doc):
         if doctype == "Purchase Invoice":
             doc["items"][0]["expense_account"] = f"Stock Received But Not Billed - {ABBR}"
+
     fake.corrupt_insert = derive
     result = run(fake)
-    assert fake.docs["Purchase Invoice"][result["purchase_invoice"]]["items"][0]["expense_account"] == f"Stock Received But Not Billed - {ABBR}"
+    assert (
+        fake.docs["Purchase Invoice"][result["purchase_invoice"]]["items"][0]["expense_account"]
+        == f"Stock Received But Not Billed - {ABBR}"
+    )
     assert fake.docs["Purchase Invoice"][result["purchase_invoice"]]["docstatus"] == 1
 
 
@@ -545,10 +671,16 @@ def test_document_names_are_encoded_as_path_segments():
 @pytest.mark.parametrize("apply", [False, True])
 def test_cli_requires_explicit_apply_and_never_prints_credentials(monkeypatch, capsys, apply):
     import arc_payables.erpnext_bootstrap as module
+
     fake = FakeFrappe()
     factory = FrappeClient
-    monkeypatch.setattr(module, "FrappeClient", lambda url, key, secret, **kw: factory(
-        url, key, secret, **kw, client=httpx.Client(transport=httpx.MockTransport(fake.handler))))
+    monkeypatch.setattr(
+        module,
+        "FrappeClient",
+        lambda url, key, secret, **kw: factory(
+            url, key, secret, **kw, client=httpx.Client(transport=httpx.MockTransport(fake.handler))
+        ),
+    )
     monkeypatch.setenv("FRAPPE_URL", "https://erp.example.test")
     monkeypatch.setenv("FRAPPE_API_KEY", "test-private-key")
     monkeypatch.setenv("FRAPPE_API_SECRET", "test-private-secret")

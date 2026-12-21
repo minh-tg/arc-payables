@@ -7,11 +7,9 @@ from fastapi.testclient import TestClient
 
 from arc_payables.api import create_app
 from arc_payables.mock_adapters import MockAccountingConnector, MockPaymentProvider
-from arc_payables.policy import DeterministicPolicy
 from arc_payables.seed import seed_demo
 from arc_payables.settings import Settings
 from arc_payables.store import SQLiteEvidenceStore
-from arc_payables.currency import USDCOnlyConverter
 
 
 @pytest.fixture

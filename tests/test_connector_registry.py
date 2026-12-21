@@ -24,6 +24,7 @@ def plugins(monkeypatch):
     def install(**names):
         points = [EntryPoint(name=name, value=value, group=GROUP) for name, value in names.items()]
         monkeypatch.setattr(connectors, "_installed_entry_points", lambda: points)
+
     return install
 
 
@@ -50,7 +51,9 @@ def test_an_installed_connector_is_selected_by_name(tmp_path, plugins):
 def test_a_plugin_cannot_replace_a_built_in_connector(tmp_path, plugins):
     plugins(frappe="sample_connector:hijack_frappe")
 
-    workflow = build_workflow(Settings(_env_file=None, database_path=tmp_path / "db.sqlite3", accounting_provider="frappe"))
+    workflow = build_workflow(
+        Settings(_env_file=None, database_path=tmp_path / "db.sqlite3", accounting_provider="frappe")
+    )
 
     assert isinstance(workflow.accounting, FrappeAccountingConnector)
 
@@ -85,7 +88,11 @@ def test_the_live_check_asks_a_connector_that_can_probe(tmp_path, plugins):
     settings = Settings(_env_file=None, database_path=tmp_path / "db.sqlite3", accounting_provider="sampleledger")
     workflow = build_workflow(settings)
 
-    assert _accounting_check(workflow, settings) == {"name": "accounting", "ok": True, "detail": "the sample ledger answered"}
+    assert _accounting_check(workflow, settings) == {
+        "name": "accounting",
+        "ok": True,
+        "detail": "the sample ledger answered",
+    }
 
 
 def _start_with_dotenv(tmp_path, monkeypatch, line: str):
@@ -141,7 +148,9 @@ def test_ready_reports_an_unconfigured_or_blocked_plugin_connector(tmp_path, plu
 def test_an_entry_point_naming_a_dotted_attribute_loads(tmp_path, plugins):
     plugins(sampleledger="sample_connector:SampleFactory.create")
 
-    workflow = build_workflow(Settings(_env_file=None, database_path=tmp_path / "db.sqlite3", accounting_provider="sampleledger"))
+    workflow = build_workflow(
+        Settings(_env_file=None, database_path=tmp_path / "db.sqlite3", accounting_provider="sampleledger")
+    )
 
     assert workflow.accounting.name == "sampleledger"
 
@@ -157,8 +166,12 @@ def test_a_connector_name_is_matched_without_regard_to_case(tmp_path, monkeypatc
 def _mainnet_settings(tmp_path, connector):
     from mainnet_settings import MAINNET
 
-    return Settings(_env_file=None, database_path=tmp_path / "db.sqlite3", payment_provider="local",
-                    **{**MAINNET, "accounting_provider": connector})
+    return Settings(
+        _env_file=None,
+        database_path=tmp_path / "db.sqlite3",
+        payment_provider="local",
+        **{**MAINNET, "accounting_provider": connector},
+    )
 
 
 def test_mainnet_refuses_a_connector_that_does_not_declare_it(tmp_path, plugins):

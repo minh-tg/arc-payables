@@ -24,8 +24,9 @@ import argparse
 import os
 import sys
 import time
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from typing import Any, Callable, Mapping
+from typing import Any
 
 from eth_abi import decode, encode
 from eth_account import Account
@@ -109,8 +110,9 @@ def _is_address(value: str) -> bool:
     return True
 
 
-def config_from_environment(environment: Mapping[str, str] | None = None, *,
-                            default_rpc_url: str = DEFAULT_ANCHOR_RPC_URL) -> AnchorConfig:
+def config_from_environment(
+    environment: Mapping[str, str] | None = None, *, default_rpc_url: str = DEFAULT_ANCHOR_RPC_URL
+) -> AnchorConfig:
     """Read the anchor endpoint from the environment. Never reads or reports a key."""
     values = os.environ if environment is None else environment
     address = (values.get("AUDIT_ANCHOR_ADDRESS") or "").strip()
@@ -275,7 +277,11 @@ def verify(
         )
 
     if chain_id != expected_chain_id:
-        return _unreadable(network, _local_summary(report), f"unavailable (RPC is {network}, not {_network_label(expected_chain_id).split(' (')[0]})")
+        return _unreadable(
+            network,
+            _local_summary(report),
+            f"unavailable (RPC is {network}, not {_network_label(expected_chain_id).split(' (')[0]})",
+        )
 
     try:
         event = read_latest_anchor(rpc, address)
@@ -458,7 +464,11 @@ def publish(
         return _unreadable(_network_label(expected_chain_id), _local_summary(report), "unavailable (RPC unreachable)")
     network = _network_label(chain_id)
     if chain_id != expected_chain_id:
-        return _unreadable(network, _local_summary(report), f"unavailable (RPC is {network}, not {_network_label(expected_chain_id).split(' (')[0]})")
+        return _unreadable(
+            network,
+            _local_summary(report),
+            f"unavailable (RPC is {network}, not {_network_label(expected_chain_id).split(' (')[0]})",
+        )
 
     try:
         account = Account.from_key(private_key)
@@ -531,7 +541,9 @@ def _send_publish(rpc: RpcClient, account: Any, address: str, head: str, entries
     nonce = int(rpc.call("eth_getTransactionCount", [account.address, "pending"]), 16)
     gas_price = int(rpc.call("eth_gasPrice", []), 16)
     try:
-        estimated = int(rpc.call("eth_estimateGas", [{"from": account.address, "to": address, "value": 0, "data": data}]), 16)
+        estimated = int(
+            rpc.call("eth_estimateGas", [{"from": account.address, "to": address, "value": 0, "data": data}]), 16
+        )
     except Exception:
         estimated = 0
     transaction = {
@@ -555,7 +567,9 @@ def _build_parser() -> argparse.ArgumentParser:
     verify_parser = commands.add_parser("verify", help="Read-only: compare the local chain with the published anchor")
     verify_parser.add_argument("--full-hashes", action="store_true", help="Print hashes whole")
     publish_parser = commands.add_parser("publish", help="Verify the local chain, then publish its head")
-    publish_parser.add_argument("--send", action="store_true", help="Sign and send one transaction; without it, a dry run")
+    publish_parser.add_argument(
+        "--send", action="store_true", help="Sign and send one transaction; without it, a dry run"
+    )
     publish_parser.add_argument("--full-hashes", action="store_true", help="Print hashes whole")
     return parser
 
@@ -604,8 +618,14 @@ def main(argv: list[str] | None = None) -> None:
             expected_chain_id=chain_id,
         )
     else:
-        outcome = verify(rpc, store, config.address, full_hashes=args.full_hashes, expected_signer=config.signer,
-                         expected_chain_id=chain_id)
+        outcome = verify(
+            rpc,
+            store,
+            config.address,
+            full_hashes=args.full_hashes,
+            expected_signer=config.signer,
+            expected_chain_id=chain_id,
+        )
     for line in outcome.lines:
         print(line)
     raise SystemExit(outcome.exit_code)

@@ -37,7 +37,9 @@ def _system_path(scratch: Path) -> str:
 def run(args, path, include_system_path=True, **env):
     search = f"{path}:{_system_path(Path(path).parent)}" if include_system_path else str(path)
     return subprocess.run(
-        [BASH, str(SCRIPT), *args], capture_output=True, text=True,
+        [BASH, str(SCRIPT), *args],
+        capture_output=True,
+        text=True,
         env={"PATH": search, "HOME": env.pop("HOME", "/nonexistent-home"), **env},
     )
 
@@ -106,10 +108,7 @@ def test_an_unknown_argument_is_refused(stub_tools):
 
 
 def test_no_echo_or_printf_line_prints_a_password_or_key():
-    printed = [
-        line for line in SCRIPT.read_text().splitlines()
-        if line.lstrip().startswith(("echo", "printf"))
-    ]
+    printed = [line for line in SCRIPT.read_text().splitlines() if line.lstrip().startswith(("echo", "printf"))]
     assert printed
     for line in printed:
         for name in re.findall(r"\$\{?([A-Za-z_][A-Za-z0-9_]*)", line):
@@ -145,19 +144,13 @@ def test_the_pass_is_idempotent_and_never_forces_or_drops_anything():
 
 
 def test_the_credentials_file_lives_in_a_git_ignored_directory():
-    ignored = subprocess.run(
-        ["git", "check-ignore", "-q", ".secret/erpnext-sandbox.env"], cwd=ROOT
-    ).returncode
+    ignored = subprocess.run(["git", "check-ignore", "-q", ".secret/erpnext-sandbox.env"], cwd=ROOT).returncode
     assert ignored == 0
 
 
 def test_the_dry_run_leaves_the_repository_untouched(stub_tools):
     bindir, _ = stub_tools
-    before = subprocess.run(
-        ["git", "status", "--porcelain"], cwd=ROOT, capture_output=True, text=True
-    ).stdout
+    before = subprocess.run(["git", "status", "--porcelain"], cwd=ROOT, capture_output=True, text=True).stdout
     assert run(["--dry-run"], bindir).returncode == 0
-    after = subprocess.run(
-        ["git", "status", "--porcelain"], cwd=ROOT, capture_output=True, text=True
-    ).stdout
+    after = subprocess.run(["git", "status", "--porcelain"], cwd=ROOT, capture_output=True, text=True).stdout
     assert before == after

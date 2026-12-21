@@ -1,4 +1,5 @@
 """The hosted demo must say so, on the header label and on the Overview banner."""
+
 from __future__ import annotations
 
 import json
@@ -19,7 +20,7 @@ def test_the_hosted_flag_toggles_the_label_and_the_banner(tmp_path):
         shutil.copy(module, tmp_path / module.name)
     (tmp_path / "package.json").write_text(json.dumps({"type": "module"}))
     runner = tmp_path / "check.mjs"
-    runner.write_text(r'''
+    runner.write_text(r"""
 import assert from 'node:assert/strict';
 class El {
   constructor(tag) { this.tag = tag; this.children = []; this.attributes = {}; this.className = ''; }
@@ -58,6 +59,6 @@ assert.match(banner.children[1].children[0].text, /no funds move/);
 assert.equal(banner.children[2].children[0].text, 'The data is disposable and may reset when the host restarts. ');
 assert.equal(banner.children[2].children[1].tag, 'a');
 assert.equal(banner.children[2].children[1].attributes.href, '#/setup');
-''')
+""")
     result = subprocess.run([NODE, str(runner)], capture_output=True, text=True, timeout=30)
     assert result.returncode == 0, result.stderr

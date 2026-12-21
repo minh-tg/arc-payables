@@ -19,6 +19,8 @@
 ```bash
 uv sync                     # dependencies, pinned by uv.lock
 uv run pytest -q            # Python suite
+uv run ruff check .         # lint; CI fails on any finding
+uv run ruff format .        # format; CI checks it with ruff format --check
 forge test                  # Solidity suite
 forge build && forge lint   # contracts must build and lint clean
 uv run arc-payables-verify-arc   # read-only Arc Testnet facts; needs no credentials

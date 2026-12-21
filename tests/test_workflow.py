@@ -5,20 +5,17 @@ import uuid
 from dataclasses import asdict, replace
 from datetime import date, timedelta
 from decimal import Decimal
-from pathlib import Path
 
-from fastapi.testclient import TestClient
 import pytest
 
 from arc_payables.currency import USDCOnlyConverter
-from arc_payables.domain import DecisionAction, InvoiceRecord, ScreeningStatus, USDC_SCALE, WorkflowState
+from arc_payables.domain import USDC_SCALE, DecisionAction, InvoiceRecord, WorkflowState
 from arc_payables.mock_adapters import MockAccountingConnector, MockPaymentProvider
 from arc_payables.policy import DeterministicPolicy, payment_window
 from arc_payables.seed import APPROVED_WALLET, ATTACKER_WALLET, SUPPLIER_ID, seed_demo
 from arc_payables.service import APWorkflow, WorkflowError
 from arc_payables.settings import Settings
 from arc_payables.store import SQLiteEvidenceStore
-
 
 ERP_INVOICE_CURRENCY = "USD"
 # The demo ERP is denominated in USD while invoices settle in USDC at the configured rate.
@@ -75,8 +72,8 @@ def test_legitimate_invoice_is_eligible_and_mock_payment_records_erp(runtime):
     assert evaluated["decision"]["confidence"]["level"] == "HIGH"
     refs = {item["id"] for item in evaluated["decision"]["evidence"]}
     assert f"supplier:{SUPPLIER_ID}:wallet" in refs
-    assert f"po:PO-ACME-2026-001" in refs
-    assert f"receipt:PR-ACME-2026-001" in refs
+    assert "po:PO-ACME-2026-001" in refs
+    assert "receipt:PR-ACME-2026-001" in refs
 
     result = runtime["workflow"].submit_payment(runtime["legitimate_id"])
     assert result["state"] == WorkflowState.ERP_RECORDED.value
@@ -114,20 +111,40 @@ def test_legitimate_invoice_is_eligible_and_mock_payment_records_erp(runtime):
 )
 def test_erpnext_business_status_vocabulary_is_enforced(runtime, po_status, receipt_status, eligible):
     store = runtime["store"]
-    store.seed_fixture("purchase_order", "PO-ACME-2026-001", {
-        "id": "PO-ACME-2026-001",
-        "supplier_id": SUPPLIER_ID,
-        "status": po_status,
-        "lines": [{"id": "POL-ACME-2026-001-1", "item_code": "INDUSTRIAL-FILTER",
-                   "quantity": "10", "amount_units": 250 * USDC_SCALE}],
-    })
-    store.seed_fixture("receipt", "PR-ACME-2026-001", {
-        "id": "PR-ACME-2026-001",
-        "supplier_id": SUPPLIER_ID,
-        "status": receipt_status,
-        "lines": [{"id": "PRL-ACME-2026-001-1", "item_code": "INDUSTRIAL-FILTER",
-                   "quantity": "10", "purchase_order_line_id": "POL-ACME-2026-001-1"}],
-    })
+    store.seed_fixture(
+        "purchase_order",
+        "PO-ACME-2026-001",
+        {
+            "id": "PO-ACME-2026-001",
+            "supplier_id": SUPPLIER_ID,
+            "status": po_status,
+            "lines": [
+                {
+                    "id": "POL-ACME-2026-001-1",
+                    "item_code": "INDUSTRIAL-FILTER",
+                    "quantity": "10",
+                    "amount_units": 250 * USDC_SCALE,
+                }
+            ],
+        },
+    )
+    store.seed_fixture(
+        "receipt",
+        "PR-ACME-2026-001",
+        {
+            "id": "PR-ACME-2026-001",
+            "supplier_id": SUPPLIER_ID,
+            "status": receipt_status,
+            "lines": [
+                {
+                    "id": "PRL-ACME-2026-001-1",
+                    "item_code": "INDUSTRIAL-FILTER",
+                    "quantity": "10",
+                    "purchase_order_line_id": "POL-ACME-2026-001-1",
+                }
+            ],
+        },
+    )
     evaluated = runtime["workflow"].evaluate(runtime["legitimate_id"])
     if eligible:
         assert evaluated["state"] == WorkflowState.ELIGIBLE.value
@@ -145,7 +162,9 @@ def test_suspicious_invoice_is_stopped_and_explains_untrusted_payee_and_mismatch
     assert not checks["amount_limit"]["passed"]
     assert not checks["purchase_order_match"]["passed"]
     assert not checks["receipt_match"]["passed"]
-    assert ATTACKER_WALLET in [ref["value"] for ref in result["decision"]["evidence"] if ref["field"] == "payee_address"]
+    assert ATTACKER_WALLET in [
+        ref["value"] for ref in result["decision"]["evidence"] if ref["field"] == "payee_address"
+    ]
     try:
         runtime["workflow"].submit_payment(runtime["suspicious_id"])
     except WorkflowError as exc:
@@ -169,10 +188,15 @@ def test_invoice_prompt_injection_is_untrusted_hashed_not_persisted(runtime):
         "purchase_invoice_id": "PINV-INJECTION-001",
         "purchase_order_ids": ["PO-ACME-2026-001"],
         "receipt_ids": ["PR-ACME-2026-001"],
-        "lines": [{
-            "item_code": "INDUSTRIAL-FILTER", "quantity": "10", "amount": "250.00",
-            "purchase_order_line_id": "POL-ACME-2026-001-1", "receipt_line_ids": ["PRL-ACME-2026-001-1"]
-        }],
+        "lines": [
+            {
+                "item_code": "INDUSTRIAL-FILTER",
+                "quantity": "10",
+                "amount": "250.00",
+                "purchase_order_line_id": "POL-ACME-2026-001-1",
+                "receipt_line_ids": ["PRL-ACME-2026-001-1"],
+            }
+        ],
         "untrusted_text": raw_attack,
     }
     response = runtime["client"].post("/invoices", headers={"Idempotency-Key": key}, json=payload)
@@ -201,7 +225,14 @@ def test_invoice_create_idempotency_and_duplicate_number_conflict(runtime):
         "invoice_payee_address": APPROVED_WALLET,
         "purchase_order_ids": ["PO-ACME-2026-001"],
         "receipt_ids": ["PR-ACME-2026-001"],
-        "lines": [{"item_code": "INDUSTRIAL-FILTER", "quantity": "10", "amount": "250.00", "purchase_order_line_id": "POL-ACME-2026-001-1"}],
+        "lines": [
+            {
+                "item_code": "INDUSTRIAL-FILTER",
+                "quantity": "10",
+                "amount": "250.00",
+                "purchase_order_line_id": "POL-ACME-2026-001-1",
+            }
+        ],
     }
     first = runtime["client"].post("/invoices", headers={"Idempotency-Key": key}, json=payload)
     again = runtime["client"].post("/invoices", headers={"Idempotency-Key": key}, json=payload)
@@ -248,7 +279,9 @@ def test_erp_purchase_invoice_amount_mismatch_cannot_be_overridden(runtime):
     # The ERP payable says less than the capture claims.
     _seed_erp_payable(runtime, invoice, amount_units=invoice.amount_units - USDC_SCALE)
     result = runtime["workflow"].evaluate(invoice.id)
-    source_check = next(check for check in result["decision"]["policy_checks"] if check["code"] == "accounting_invoice_match")
+    source_check = next(
+        check for check in result["decision"]["policy_checks"] if check["code"] == "accounting_invoice_match"
+    )
     assert not source_check["passed"] and not source_check["overridable"]
     try:
         runtime["workflow"].submit_payment(invoice.id)
@@ -268,7 +301,9 @@ def test_duplicate_accounting_invoice_is_held(runtime):
     )
     result = runtime["workflow"].evaluate(invoice.id)
     assert result["decision"]["action"] == DecisionAction.HOLD.value
-    assert "duplicate_invoice" in {check["code"] for check in result["decision"]["policy_checks"] if not check["passed"]}
+    assert "duplicate_invoice" in {
+        check["code"] for check in result["decision"]["policy_checks"] if not check["passed"]
+    }
 
 
 def test_the_reconsideration_window_is_the_window_the_policy_waits_on(runtime):
@@ -320,7 +355,9 @@ def test_discount_can_justify_early_pay_but_reserve_still_blocks(runtime):
 
 
 def test_future_invoice_waits_without_discount(runtime):
-    invoice = _new_invoice(runtime, due_date=date.today() + timedelta(days=20), discount_percent=None, discount_deadline=None)
+    invoice = _new_invoice(
+        runtime, due_date=date.today() + timedelta(days=20), discount_percent=None, discount_deadline=None
+    )
     result = runtime["workflow"].evaluate(invoice.id)
     assert result["decision"]["action"] == DecisionAction.WAIT.value
     assert result["state"] == WorkflowState.WAITING.value
@@ -330,7 +367,11 @@ def test_usd_invoice_is_not_silently_treated_as_usdc(runtime):
     invoice = _new_invoice(runtime, currency="USD")
     result = runtime["workflow"].evaluate(invoice.id)
     assert result["decision"]["action"] == DecisionAction.ESCALATE.value
-    assert any("no explicitly configured USDC settlement rate" in check["detail"] for check in result["decision"]["policy_checks"] if check["code"] == "settlement_currency")
+    assert any(
+        "no explicitly configured USDC settlement rate" in check["detail"]
+        for check in result["decision"]["policy_checks"]
+        if check["code"] == "settlement_currency"
+    )
 
 
 def test_human_review_can_approve_mismatch_but_cannot_change_destination(runtime):
@@ -341,7 +382,12 @@ def test_human_review_can_approve_mismatch_but_cannot_change_destination(runtime
     response = runtime["client"].post(
         f"/invoices/{invoice.id}/approval",
         headers={"X-Approval-Token": "review-token-for-test"},
-        json={"reviewer": "ap-reviewer", "approved": True, "note": "Verified supplier out-of-band; keep trusted payee.", "acknowledged_checks": ["payee_mismatch"]},
+        json={
+            "reviewer": "ap-reviewer",
+            "approved": True,
+            "note": "Verified supplier out-of-band; keep trusted payee.",
+            "acknowledged_checks": ["payee_mismatch"],
+        },
     )
     assert response.status_code == 200
     assert response.json()["decision"]["action"] == DecisionAction.PAY_NOW.value
@@ -357,9 +403,15 @@ def test_human_approval_is_invalidated_when_trusted_supplier_evidence_changes(ru
     runtime["settings"].approval_token = "review-token-for-test"
     invoice = _new_invoice(runtime, invoice_payee_address=ATTACKER_WALLET)
     runtime["workflow"].evaluate(invoice.id)
-    approved = runtime["workflow"].approve(invoice.id, {
-        "reviewer": "ap-reviewer", "approved": True, "note": "Reviewed mismatch.", "acknowledged_checks": ["payee_mismatch"]
-    })
+    approved = runtime["workflow"].approve(
+        invoice.id,
+        {
+            "reviewer": "ap-reviewer",
+            "approved": True,
+            "note": "Reviewed mismatch.",
+            "acknowledged_checks": ["payee_mismatch"],
+        },
+    )
     assert approved["decision"]["action"] == DecisionAction.PAY_NOW.value
 
     supplier = runtime["store"].get_supplier_fixture(SUPPLIER_ID)
@@ -468,12 +520,15 @@ def test_payment_repeated_request_is_idempotent(runtime):
     assert len(runtime["accounting"].entries) == 1
 
 
-@pytest.mark.parametrize("mode,expected_state", [
-    ("insufficient_balance", WorkflowState.FAILED),
-    ("reverted", WorkflowState.FAILED),
-    ("rpc_timeout", WorkflowState.NEEDS_RECONCILIATION),
-    ("uncertain", WorkflowState.NEEDS_RECONCILIATION),
-])
+@pytest.mark.parametrize(
+    "mode,expected_state",
+    [
+        ("insufficient_balance", WorkflowState.FAILED),
+        ("reverted", WorkflowState.FAILED),
+        ("rpc_timeout", WorkflowState.NEEDS_RECONCILIATION),
+        ("uncertain", WorkflowState.NEEDS_RECONCILIATION),
+    ],
+)
 def test_provider_insufficient_balance_revert_timeout_and_uncertain_are_safe(runtime, mode, expected_state):
     # Independent treasuries: an unresolved timeout must block new obligations, not leak into
     # the next case while pretending that case began with a known balance.
@@ -491,6 +546,7 @@ def test_provider_insufficient_balance_revert_timeout_and_uncertain_are_safe(run
 
 def test_concurrent_payment_requests_create_one_settlement_and_erp_entry(runtime):
     from concurrent.futures import ThreadPoolExecutor
+
     runtime["workflow"].evaluate(runtime["legitimate_id"])
     with ThreadPoolExecutor(max_workers=2) as pool:
         results = list(pool.map(lambda _: runtime["workflow"].submit_payment(runtime["legitimate_id"]), range(2)))
@@ -531,7 +587,9 @@ def test_invoice_claiming_an_erp_link_that_does_not_exist_cannot_be_paid(runtime
     invoice = runtime["store"].get_invoice(runtime["legitimate_id"])
     # Remove the ERP's own record: the local invoice claims a link the connector cannot produce.
     with store._connect() as connection:
-        connection.execute("DELETE FROM fixtures WHERE kind='erp_payable' AND fixture_key=?", (invoice.purchase_invoice_id,))
+        connection.execute(
+            "DELETE FROM fixtures WHERE kind='erp_payable' AND fixture_key=?", (invoice.purchase_invoice_id,)
+        )
     result = runtime["workflow"].evaluate(invoice.id)
     check = next(item for item in result["decision"]["policy_checks"] if item["code"] == "erp_link_required")
     assert not check["passed"] and not check["overridable"]
@@ -618,7 +676,9 @@ def test_concurrent_duplicate_returns_the_settlement_instead_of_a_conflict(tmp_p
     legitimate_id, _ = seed_demo(store)
     accounting = MockAccountingConnector(store)
     payment = _RacyBalanceProvider(store)
-    workflow = APWorkflow(store, accounting, payment, payment.signer, DeterministicPolicy(settings, USDCOnlyConverter()), settings)
+    workflow = APWorkflow(
+        store, accounting, payment, payment.signer, DeterministicPolicy(settings, USDCOnlyConverter()), settings
+    )
 
     workflow.evaluate(legitimate_id)
     winner: dict = {}
@@ -655,7 +715,13 @@ def test_event_history_includes_decision_permit_settlement_and_erp(runtime):
     runtime["workflow"].evaluate(runtime["legitimate_id"])
     result = runtime["workflow"].submit_payment(runtime["legitimate_id"])
     event_types = {event["type"] for event in runtime["workflow"].events(runtime["legitimate_id"])}
-    assert {"DECISION_RECORDED", "PAYMENT_AUTHORIZED", "PAYMENT_SUBMITTED", "PAYMENT_CONFIRMED", "ERP_WRITEBACK_RECORDED"}.issubset(event_types)
+    assert {
+        "DECISION_RECORDED",
+        "PAYMENT_AUTHORIZED",
+        "PAYMENT_SUBMITTED",
+        "PAYMENT_CONFIRMED",
+        "ERP_WRITEBACK_RECORDED",
+    }.issubset(event_types)
     assert result["payment"]["permit_id"].startswith("0x")
     # One writeback, two documents: the supplier's payment, and a fee expense when there is a fee.
     assert result["payment"]["erp_status"] == "RECORDED"

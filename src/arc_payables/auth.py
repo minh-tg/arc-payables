@@ -1,4 +1,5 @@
 """OIDC code+PKCE browser sessions. No IdP tokens or client-chosen roles enter the ledger."""
+
 from __future__ import annotations
 
 import base64
@@ -34,16 +35,27 @@ ROLE_PERMISSIONS = {
     "admin": {"read", "admin"},
 }
 MUTATIONS = {
-    "create_invoice": "operate", "import_invoice": "operate", "evaluate": "operate",
-    "link_invoice": "operate", "approve": "approve", "submit_payment": "pay",
+    "create_invoice": "operate",
+    "import_invoice": "operate",
+    "evaluate": "operate",
+    "link_invoice": "operate",
+    "approve": "approve",
+    "submit_payment": "pay",
     # Reconcile never signs a new permit, but resuming can resend an existing one, so it needs a payer.
-    "reconcile_payment": "pay", "retry_erp_writeback": "operate", "rescreen": "operate",
+    "reconcile_payment": "pay",
+    "retry_erp_writeback": "operate",
+    "rescreen": "operate",
     "start_demo": "operate",
     # Each of these reaches a system outside the database (the chain, the accounting system, a
     # webhook) or writes operational files, so it needs the operations role like the live probes.
-    "run_reconciliation": "operate", "create_backup_now": "operate", "run_restore_drill": "operate",
-    "sync_receivables": "operate", "collect_receivable": "operate", "send_test_alert": "operate",
-    "pause_guard": "operate", "unpause_guard": "operate",
+    "run_reconciliation": "operate",
+    "create_backup_now": "operate",
+    "run_restore_drill": "operate",
+    "sync_receivables": "operate",
+    "collect_receivable": "operate",
+    "send_test_alert": "operate",
+    "pause_guard": "operate",
+    "unpause_guard": "operate",
     # Live probes reach the chain, Circle and the accounting system. They change nothing, but they
     # do make this service call outward, so they need the role that owns operations rather than any
     # reader.
@@ -57,15 +69,21 @@ def digest(value: str) -> str:
 
 
 def fail(status: int, code: str) -> HTTPException:
-    return HTTPException(status_code=status, detail={"code": code, "message": {
-        "identity_required": "Sign in with the configured identity provider.",
-        "forbidden": "Your verified identity does not have permission for this action.",
-        "csrf_invalid": "Refresh your signed-in session before retrying this action.",
-        "oidc_unavailable": "Identity verification is unavailable; access remains blocked.",
-        "oidc_invalid": "The identity provider response could not be verified.",
-        "login_state_invalid": "This sign-in request expired or was already used.",
-        "session_capacity": "This deployment has reached its session limit; sign in again shortly.",
-    }.get(code, "Identity access remains blocked.")})
+    return HTTPException(
+        status_code=status,
+        detail={
+            "code": code,
+            "message": {
+                "identity_required": "Sign in with the configured identity provider.",
+                "forbidden": "Your verified identity does not have permission for this action.",
+                "csrf_invalid": "Refresh your signed-in session before retrying this action.",
+                "oidc_unavailable": "Identity verification is unavailable; access remains blocked.",
+                "oidc_invalid": "The identity provider response could not be verified.",
+                "login_state_invalid": "This sign-in request expired or was already used.",
+                "session_capacity": "This deployment has reached its session limit; sign in again shortly.",
+            }.get(code, "Identity access remains blocked."),
+        },
+    )
 
 
 @dataclass(frozen=True)
@@ -83,8 +101,13 @@ class Identity:
         return set().union(*(ROLE_PERMISSIONS[role] for role in self.roles))
 
     def record(self) -> dict:
-        return {"id": self.id, "issuer": self.issuer, "subject": self.subject,
-                "roles": list(self.roles), "mfa_verified": True}
+        return {
+            "id": self.id,
+            "issuer": self.issuer,
+            "subject": self.subject,
+            "roles": list(self.roles),
+            "mfa_verified": True,
+        }
 
 
 class RevokeInput(BaseModel):
@@ -127,8 +150,7 @@ class OIDCAuth:
     def _endpoint(self, value: str) -> str:
         # Discovery cannot send the client secret/code to an unrelated host.
         url, issuer = urlsplit(value), urlsplit(self.settings.oidc_issuer)
-        if (url.scheme != issuer.scheme or url.netloc != issuer.netloc
-                or url.username or url.password or url.fragment):
+        if url.scheme != issuer.scheme or url.netloc != issuer.netloc or url.username or url.password or url.fragment:
             raise fail(503, "oidc_unavailable")
         return value
 
@@ -161,16 +183,24 @@ class OIDCAuth:
         state, nonce, verifier, browser = (secrets.token_urlsafe(32) for _ in range(4))
         self.store.auth_save_login(digest(state), digest(nonce), verifier, digest(browser), int(time.time()))
         challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
-        params = {"response_type": "code", "client_id": self.settings.oidc_client_id,
-                  "redirect_uri": self.settings.oidc_redirect_uri, "scope": "openid",
-                  "state": state, "nonce": nonce, "code_challenge": challenge,
-                  "code_challenge_method": "S256", "max_age": self.settings.oidc_max_auth_age_seconds}
+        params = {
+            "response_type": "code",
+            "client_id": self.settings.oidc_client_id,
+            "redirect_uri": self.settings.oidc_redirect_uri,
+            "scope": "openid",
+            "state": state,
+            "nonce": nonce,
+            "code_challenge": challenge,
+            "code_challenge_method": "S256",
+            "max_age": self.settings.oidc_max_auth_age_seconds,
+        }
         if self.settings.oidc_mfa_claim == "acr":
             params["acr_values"] = " ".join(self.settings.oidc_mfa_values)
         url = metadata["authorization_endpoint"]
         response = RedirectResponse(url + ("&" if "?" in url else "?") + urlencode(params), status_code=302)
-        response.set_cookie(self.login_cookie, browser, max_age=300, httponly=True,
-                            secure=self.secure_cookie, samesite="lax", path="/")
+        response.set_cookie(
+            self.login_cookie, browser, max_age=300, httponly=True, secure=self.secure_cookie, samesite="lax", path="/"
+        )
         response.headers["Cache-Control"] = "no-store"
         response.headers["Referrer-Policy"] = "no-referrer"
         return response
@@ -193,20 +223,29 @@ class OIDCAuth:
             public_key = jwt.PyJWK.from_dict(key).key
             if public_key.key_size < 2048:
                 raise ValueError("Weak signing key")
-            claims = jwt.decode(token, public_key, algorithms=["RS256"],
-                                issuer=self.settings.oidc_issuer, audience=self.settings.oidc_client_id,
-                                leeway=self.settings.oidc_clock_skew_seconds,
-                                options={"require": ["iss", "aud", "sub", "exp", "iat", "nonce", "auth_time"]})
+            claims = jwt.decode(
+                token,
+                public_key,
+                algorithms=["RS256"],
+                issuer=self.settings.oidc_issuer,
+                audience=self.settings.oidc_client_id,
+                leeway=self.settings.oidc_clock_skew_seconds,
+                options={"require": ["iss", "aud", "sub", "exp", "iat", "nonce", "auth_time"]},
+            )
             now = int(time.time())
             for name in ("iat", "exp", "auth_time"):
                 if type(claims[name]) is not int:
                     raise ValueError("Non-integer date")
-            if (not isinstance(claims["sub"], str) or not 1 <= len(claims["sub"]) <= 255
-                    or not isinstance(claims["nonce"], str)
-                    or not hmac.compare_digest(digest(claims["nonce"]), login["nonce_hash"])
-                    or claims["exp"] <= now or claims["exp"] <= claims["iat"]
-                    or claims["auth_time"] > now + self.settings.oidc_clock_skew_seconds
-                    or now - claims["auth_time"] >= self.settings.oidc_max_auth_age_seconds):
+            if (
+                not isinstance(claims["sub"], str)
+                or not 1 <= len(claims["sub"]) <= 255
+                or not isinstance(claims["nonce"], str)
+                or not hmac.compare_digest(digest(claims["nonce"]), login["nonce_hash"])
+                or claims["exp"] <= now
+                or claims["exp"] <= claims["iat"]
+                or claims["auth_time"] > now + self.settings.oidc_clock_skew_seconds
+                or now - claims["auth_time"] >= self.settings.oidc_max_auth_age_seconds
+            ):
                 raise ValueError("Invalid identity claims")
             audience = claims["aud"]
             if isinstance(audience, list) and len(audience) > 1 and claims.get("azp") != self.settings.oidc_client_id:
@@ -223,7 +262,9 @@ class OIDCAuth:
             if "at_hash" in claims:
                 if not isinstance(access_token, str):
                     raise ValueError("Missing access token")
-                expected = base64.urlsafe_b64encode(hashlib.sha256(access_token.encode()).digest()[:16]).rstrip(b"=").decode()
+                expected = (
+                    base64.urlsafe_b64encode(hashlib.sha256(access_token.encode()).digest()[:16]).rstrip(b"=").decode()
+                )
                 if not hmac.compare_digest(expected, claims["at_hash"]):
                     raise ValueError("Wrong access-token hash")
             return self.identity(claims["sub"]), claims
@@ -240,15 +281,23 @@ class OIDCAuth:
         if login is None:
             raise fail(401, "login_state_invalid")
         metadata, _ = self.configuration()
-        data = {"grant_type": "authorization_code", "code": code, "client_id": self.settings.oidc_client_id,
-                "redirect_uri": self.settings.oidc_redirect_uri, "code_verifier": login["verifier"]}
+        data = {
+            "grant_type": "authorization_code",
+            "code": code,
+            "client_id": self.settings.oidc_client_id,
+            "redirect_uri": self.settings.oidc_redirect_uri,
+            "code_verifier": login["verifier"],
+        }
         secret = self.settings.oidc_client_secret
         method = "client_secret_basic" if secret else "none"
         if method not in metadata.get("token_endpoint_auth_methods_supported", ["client_secret_basic"]):
             raise fail(503, "oidc_unavailable")
         try:
-            response = self.client.post(metadata["token_endpoint"], data=data,
-                                        auth=httpx.BasicAuth(quote_plus(self.settings.oidc_client_id), quote_plus(secret)) if secret else None)
+            response = self.client.post(
+                metadata["token_endpoint"],
+                data=data,
+                auth=httpx.BasicAuth(quote_plus(self.settings.oidc_client_id), quote_plus(secret)) if secret else None,
+            )
             response.raise_for_status()
             tokens = response.json()
             token = tokens["id_token"]
@@ -259,11 +308,15 @@ class OIDCAuth:
         identity, claims = self._decode_identity(token, login, tokens.get("access_token"))
         now = int(time.time())
         session = secrets.token_urlsafe(32)
-        expires = min(claims["exp"], now + self.settings.oidc_session_seconds,
-                      claims["auth_time"] + self.settings.oidc_max_auth_age_seconds)
+        expires = min(
+            claims["exp"],
+            now + self.settings.oidc_session_seconds,
+            claims["auth_time"] + self.settings.oidc_max_auth_age_seconds,
+        )
         try:
-            self.store.auth_create_session(digest(session), identity.issuer, identity.subject,
-                                           claims["auth_time"], expires, now)
+            self.store.auth_create_session(
+                digest(session), identity.issuer, identity.subject, claims["auth_time"], expires, now
+            )
         except ValueError as exc:
             raise fail(403, "forbidden") from exc
         except RuntimeError as exc:
@@ -271,8 +324,15 @@ class OIDCAuth:
             # returning a bare 500 for something an operator can act on.
             raise fail(503, "session_capacity") from exc
         response = RedirectResponse("/console/", status_code=303)
-        response.set_cookie(self.session_cookie, session, max_age=expires - now, httponly=True,
-                            secure=self.secure_cookie, samesite="lax", path="/")
+        response.set_cookie(
+            self.session_cookie,
+            session,
+            max_age=expires - now,
+            httponly=True,
+            secure=self.secure_cookie,
+            samesite="lax",
+            path="/",
+        )
         response.delete_cookie(self.login_cookie, path="/", secure=self.secure_cookie, httponly=True, samesite="lax")
         response.headers["Cache-Control"] = "no-store"
         response.headers["Referrer-Policy"] = "no-referrer"
@@ -290,8 +350,9 @@ class OIDCAuth:
         identity = self.identity(record["subject"])
         if request.method not in {"GET", "HEAD", "OPTIONS"}:
             presented = request.headers.get("X-CSRF-Token", "")
-            if (request.headers.get("Origin") != self.origin
-                    or not hmac.compare_digest(presented.encode(), self.csrf(session).encode())):
+            if request.headers.get("Origin") != self.origin or not hmac.compare_digest(
+                presented.encode(), self.csrf(session).encode()
+            ):
                 raise fail(403, "csrf_invalid")
         request.state.identity = identity
         request.state.session_hash = digest(session)
@@ -307,8 +368,9 @@ class OIDCAuth:
 def mount_auth(app, auth: OIDCAuth | None, mode: str):
     @app.get("/auth/config", tags=["identity"])
     def auth_config():
-        return JSONResponse({"mode": mode, "login_url": "/auth/login" if auth else None},
-                            headers={"Cache-Control": "no-store"})
+        return JSONResponse(
+            {"mode": mode, "login_url": "/auth/login" if auth else None}, headers={"Cache-Control": "no-store"}
+        )
 
     @app.get("/auth/login", tags=["identity"])
     def auth_login():
@@ -327,9 +389,14 @@ def mount_auth(app, auth: OIDCAuth | None, mode: str):
         if auth is None:
             raise fail(401, "identity_required")
         identity = auth.authenticate(request)
-        return JSONResponse({"identity": identity.record(), "permissions": sorted(identity.permissions),
-                             "csrf_token": auth.csrf(request.cookies[auth.session_cookie])},
-                            headers={"Cache-Control": "no-store"})
+        return JSONResponse(
+            {
+                "identity": identity.record(),
+                "permissions": sorted(identity.permissions),
+                "csrf_token": auth.csrf(request.cookies[auth.session_cookie]),
+            },
+            headers={"Cache-Control": "no-store"},
+        )
 
     @app.post("/auth/logout", tags=["identity"])
     def auth_logout(request: Request):

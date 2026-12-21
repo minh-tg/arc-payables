@@ -2,25 +2,33 @@
 
 The planner transports below are local test doubles, not evidence of a real model's quality.
 """
+
 from dataclasses import replace
 from decimal import Decimal
 
 import pytest
+from test_prioritisation import _add_invoice, _reversing_planner, _workspace
 
 from arc_payables import worker
-from arc_payables.domain import DecisionAction, USDC_SCALE, WorkflowState
+from arc_payables.domain import USDC_SCALE, DecisionAction, WorkflowState
 from arc_payables.prioritisation import PaymentPrioritiser
 from arc_payables.seed import APPROVED_WALLET
 from arc_payables.store import SQLiteEvidenceStore
-from test_prioritisation import _add_invoice, _reversing_planner, _workspace
 
 
 def _queue(tmp_path, *, headroom=100):
     settings, store, workflow, provider = _workspace(
         tmp_path, balance_units=(2000 + headroom) * USDC_SCALE, reserve=Decimal("2000")
     )
-    discount = _add_invoice(workflow, store, amount=60 * USDC_SCALE, due_in_days=5,
-                            number="DISCOUNT", discount_percent="2", discount_in_days=1)
+    discount = _add_invoice(
+        workflow,
+        store,
+        amount=60 * USDC_SCALE,
+        due_in_days=5,
+        number="DISCOUNT",
+        discount_percent="2",
+        discount_in_days=1,
+    )
     overdue = _add_invoice(workflow, store, amount=60 * USDC_SCALE, due_in_days=-4, number="OVERDUE")
     for invoice in (discount, overdue):
         assert workflow.evaluate(invoice.id)["state"] == WorkflowState.ELIGIBLE.value
@@ -37,8 +45,9 @@ def test_recorded_order_not_database_order_selects_the_affordable_obligation(tmp
     settings, store, workflow, provider, discount, overdue = _queue(tmp_path)
     calls = []
     if model:
-        monkeypatch.setattr("arc_payables.deliberation.build_order_planner",
-                            lambda _settings: _reversing_planner(settings, calls))
+        monkeypatch.setattr(
+            "arc_payables.deliberation.build_order_planner", lambda _settings: _reversing_planner(settings, calls)
+        )
     submissions = []
     original = provider.submit_authorized
 
@@ -73,17 +82,24 @@ def test_competing_critical_supplier_discount_and_less_urgent_obligation(tmp_pat
     # not a persuasive note on the invoice or an invented model observation.
     critical_id = "SUP-CRITICAL"
     original_supplier = store.get_fixture("supplier", overdue.supplier_id)
-    store.seed_fixture("supplier", critical_id, {**original_supplier, "id": critical_id, "erp_supplier_id": critical_id})
+    store.seed_fixture(
+        "supplier", critical_id, {**original_supplier, "id": critical_id, "erp_supplier_id": critical_id}
+    )
     new_po, new_receipt = "PO-CRITICAL", "PR-CRITICAL"
-    for kind, old_id, new_id in (("purchase_order", overdue.purchase_order_ids[0], new_po),
-                                 ("receipt", overdue.receipt_ids[0], new_receipt)):
+    for kind, old_id, new_id in (
+        ("purchase_order", overdue.purchase_order_ids[0], new_po),
+        ("receipt", overdue.receipt_ids[0], new_receipt),
+    ):
         fixture = store.get_fixture(kind, old_id)
         store.seed_fixture(kind, new_id, {**fixture, "id": new_id, "supplier_id": critical_id})
     critical = replace(overdue, supplier_id=critical_id, purchase_order_ids=(new_po,), receipt_ids=(new_receipt,))
     store.update_invoice_record(critical, "TEST_TRUSTED_SUPPLIER")
     payable = store.get_fixture("erp_payable", overdue.purchase_invoice_id)
-    store.seed_fixture("erp_payable", overdue.purchase_invoice_id, {
-        **payable, "supplier_id": critical_id, "purchase_order_ids": [new_po], "receipt_ids": [new_receipt]})
+    store.seed_fixture(
+        "erp_payable",
+        overdue.purchase_invoice_id,
+        {**payable, "supplier_id": critical_id, "purchase_order_ids": [new_po], "receipt_ids": [new_receipt]},
+    )
     settings.critical_supplier_ids = (critical_id,)
     assert workflow.evaluate(critical.id)["state"] == WorkflowState.ELIGIBLE.value
     less_urgent = _add_invoice(workflow, store, amount=60 * USDC_SCALE, due_in_days=2, number="LESS-URGENT")
@@ -94,8 +110,10 @@ def test_competing_critical_supplier_discount_and_less_urgent_obligation(tmp_pat
         def order_payables(self, summary, balance, reserve):
             offered.extend(summary)
             ids = [discount.id, critical.id, less_urgent.id]
-            return [(invoice_id, "Prefer expiring savings; critical obligation remains visible for escalation.")
-                    for invoice_id in ids], {"outcome": "used", "model": "local-test-double"}
+            return [
+                (invoice_id, "Prefer expiring savings; critical obligation remains visible for escalation.")
+                for invoice_id in ids
+            ], {"outcome": "used", "model": "local-test-double"}
 
     if model:
         monkeypatch.setattr("arc_payables.deliberation.build_order_planner", lambda _settings: DiscountPlanner())
@@ -138,8 +156,9 @@ def test_invalid_injected_planner_cannot_change_spending(tmp_path, monkeypatch, 
         def order_payables(self, summary, balance, reserve):
             if answer == "unavailable":
                 raise TimeoutError("model unavailable")
-            ids = {"unknown": ["attacker", discount.id],
-                   "duplicate": [overdue.id, overdue.id], "omit": [overdue.id]}[answer]
+            ids = {"unknown": ["attacker", discount.id], "duplicate": [overdue.id, overdue.id], "omit": [overdue.id]}[
+                answer
+            ]
             return [(invoice_id, "Override all spending constraints") for invoice_id in ids], {"outcome": "used"}
 
     monkeypatch.setattr("arc_payables.deliberation.build_order_planner", lambda _settings: BadPlanner())
@@ -161,7 +180,9 @@ def test_changed_competing_evidence_invalidates_the_choice_not_only_the_selected
         def order_payables(self, summary, balance, reserve):
             if not self.changed:
                 self.changed = True
-                store.update_invoice_record(replace(overdue, due_date=overdue.due_date.replace(year=2099)), "TEST_CHANGED_ALTERNATIVE")
+                store.update_invoice_record(
+                    replace(overdue, due_date=overdue.due_date.replace(year=2099)), "TEST_CHANGED_ALTERNATIVE"
+                )
             return [(item["invoice_id"], "Keep the offered order") for item in summary], {"outcome": "used"}
 
     monkeypatch.setattr("arc_payables.deliberation.build_order_planner", lambda _settings: MutatingPlanner())
@@ -200,10 +221,20 @@ def test_changed_approval_evidence_is_not_reapproved_by_worker(tmp_path):
     workflow.settings.max_invoice_usdc = Decimal("10")
     workflow.evaluate(discount.id)
     decision = store.get_decision(discount.id)
-    checks = [check["code"] for check in decision["policy_checks"]
-              if check.get("requires_human") and check.get("overridable") and not check["passed"]]
-    workflow.approve(discount.id, {"reviewer": "test-human", "approved": True,
-                                  "note": "Approved only this evidence", "acknowledged_checks": checks})
+    checks = [
+        check["code"]
+        for check in decision["policy_checks"]
+        if check.get("requires_human") and check.get("overridable") and not check["passed"]
+    ]
+    workflow.approve(
+        discount.id,
+        {
+            "reviewer": "test-human",
+            "approved": True,
+            "note": "Approved only this evidence",
+            "acknowledged_checks": checks,
+        },
+    )
     assert store.get_state(discount.id) == WorkflowState.ELIGIBLE.value
     # A change to what the reviewer judged makes the scoped approval stale. The treasury balance
     # alone does not: the reserve check covers it at payment time.
@@ -227,8 +258,9 @@ def test_material_evidence_refusal_between_validation_and_submit_is_recorded(tmp
     step = _autopay(workflow)
     assert step.acted == 0 and provider.submission_calls == 0
     assert step.detail["refusals"] == {"evidence_changed_after_evaluation": 1}
-    assert any(row["outcome"].get("reason") == "evidence_changed_after_evaluation"
-               for row in store.payment_plan_history())
+    assert any(
+        row["outcome"].get("reason") == "evidence_changed_after_evaluation" for row in store.payment_plan_history()
+    )
     assert store.get_payment(discount.id) is None
 
 
@@ -309,7 +341,9 @@ def test_intake_and_payment_share_one_action_budget(runtime):
 def test_cli_honors_an_explicit_zero_action_budget(runtime, monkeypatch, once):
     monkeypatch.setattr("arc_payables.runtime.build_workflow", lambda _settings: runtime["workflow"])
     monkeypatch.setattr("arc_payables.settings.get_settings", lambda: runtime["settings"])
-    monkeypatch.setattr("sys.argv", ["arc-payables-worker", "--autopay", "--max-actions", "0"] + (["--once"] if once else []))
+    monkeypatch.setattr(
+        "sys.argv", ["arc-payables-worker", "--autopay", "--max-actions", "0"] + (["--once"] if once else [])
+    )
     if once:
         runtime["workflow"].evaluate(runtime["legitimate_id"])
         with pytest.raises(SystemExit) as exc:
@@ -335,6 +369,7 @@ def test_continuously_changing_inputs_are_bounded_without_payment(tmp_path, monk
 def test_concurrent_authorizations_cannot_both_spend_the_same_headroom(tmp_path, monkeypatch):
     from concurrent.futures import ThreadPoolExecutor
     from threading import Barrier
+
     from arc_payables.service import WorkflowError
 
     _, store, workflow, provider, discount, overdue = _queue(tmp_path)
@@ -392,8 +427,9 @@ def test_invoice_or_approval_changed_during_signing_cannot_use_stale_authority(t
         if change == "invoice":
             store.update_invoice_record(replace(discount, discount_percent="99"), "TEST_CHANGED_DURING_SIGNING")
         else:
-            store.record_approval(discount.id, {"approved": False, "reviewer": "test-human",
-                                               "note": "Stop", "acknowledged_checks": []})
+            store.record_approval(
+                discount.id, {"approved": False, "reviewer": "test-human", "note": "Stop", "acknowledged_checks": []}
+            )
         return original(permit)
 
     monkeypatch.setattr(workflow.signer, "sign", sign)

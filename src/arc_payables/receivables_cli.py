@@ -15,7 +15,9 @@ from .settings import get_settings
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Sync expected inflows from open Sales Invoices")
-    parser.add_argument("--collect", metavar="EXTERNAL_ID", help="Mark one receivable collected so it leaves the forecast")
+    parser.add_argument(
+        "--collect", metavar="EXTERNAL_ID", help="Mark one receivable collected so it leaves the forecast"
+    )
     args = parser.parse_args()
     app = create_app(settings=get_settings())
     workflow = app.state.workflow
@@ -32,21 +34,25 @@ def main() -> None:
         receivables = workflow.accounting.list_receivables()
     except Exception as exc:
         print(f"Could not read receivables: {type(exc).__name__}: {exc}")
-        raise SystemExit(1)
+        raise SystemExit(1) from None
     if not receivables:
         print("No open receivables. The forecast counts outflows only.")
         return
     for receivable in receivables:
-        store.record_receivable({
-            "external_id": receivable.external_id,
-            "customer": receivable.customer,
-            "reference": receivable.reference,
-            "amount_units": receivable.amount_units,
-            "currency": receivable.currency,
-            "expected_date": receivable.expected_date.isoformat(),
-            "source": receivable.source,
-        })
-        print(f"  {receivable.external_id}  {receivable.customer}  {receivable.amount_units / 10**6} USDC expected {receivable.expected_date}")
+        store.record_receivable(
+            {
+                "external_id": receivable.external_id,
+                "customer": receivable.customer,
+                "reference": receivable.reference,
+                "amount_units": receivable.amount_units,
+                "currency": receivable.currency,
+                "expected_date": receivable.expected_date.isoformat(),
+                "source": receivable.source,
+            }
+        )
+        print(
+            f"  {receivable.external_id}  {receivable.customer}  {receivable.amount_units / 10**6} USDC expected {receivable.expected_date}"
+        )
     print(f"Result: {len(receivables)} expected inflow(s) recorded for the forecast")
     raise SystemExit(0)
 

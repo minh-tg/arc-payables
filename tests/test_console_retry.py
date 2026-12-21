@@ -37,7 +37,9 @@ ESCALATED = "{action: 'ESCALATE', policy_checks: [{code: 'amount_limit', passed:
 
 @pytest.mark.skipif(NODE is None, reason="node is required for console behavior checks")
 def test_a_failed_payment_offers_evaluate_approve_and_pay_again(tmp_path):
-    _run(tmp_path, _actions_harness(f"""
+    _run(
+        tmp_path,
+        _actions_harness(f"""
 const failed = {{state: 'FAILED', confirmation_status: 'FAILED'}};
 let a = invoiceActions({{state: 'ELIGIBLE', decision: {PAY_NOW}, payment: failed}});
 assert.equal(a.evaluate, true); assert.equal(a.pay, true); assert.equal(a.reconcile, false);
@@ -45,14 +47,18 @@ a = invoiceActions({{state: 'ESCALATED', decision: {ESCALATED}, payment: failed}
 assert.equal(a.approve, true);
 a = invoiceActions({{state: 'NEEDS_RECONCILIATION', decision: {PAY_NOW}, payment: failed}});
 assert.equal(a.reconcile, false); assert.equal(a.evaluate, true);
-"""))
+"""),
+    )
 
 
 @pytest.mark.skipif(NODE is None, reason="node is required for console behavior checks")
 def test_a_live_payment_still_hides_them(tmp_path):
-    _run(tmp_path, _actions_harness(f"""
+    _run(
+        tmp_path,
+        _actions_harness(f"""
 const live = {{state: 'NEEDS_RECONCILIATION', confirmation_status: 'UNCERTAIN'}};
 const a = invoiceActions({{state: 'NEEDS_RECONCILIATION', decision: {PAY_NOW}, payment: live}});
 assert.equal(a.evaluate, false); assert.equal(a.pay, false); assert.equal(a.approve, false);
 assert.equal(a.reconcile, true);
-"""))
+"""),
+    )

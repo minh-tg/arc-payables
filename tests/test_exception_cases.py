@@ -71,9 +71,16 @@ def _checks(*specs) -> list[dict]:
 
 def test_opening_a_case_twice_creates_it_once(runtime):
     store = runtime["store"]
-    items = [{"check_code": "missing_receipt", "detail": "No Purchase Receipt evidence was found.",
-              "fix": "source_record", "source_type": "Purchase Receipt", "source_id": None,
-              "owner_role": "Receiving"}]
+    items = [
+        {
+            "check_code": "missing_receipt",
+            "detail": "No Purchase Receipt evidence was found.",
+            "fix": "source_record",
+            "source_type": "Purchase Receipt",
+            "source_id": None,
+            "owner_role": "Receiving",
+        }
+    ]
 
     assert store.open_case(runtime["legitimate_id"], "0xabc", items) is True
     assert store.open_case(runtime["legitimate_id"], "0xabc", items) is False
@@ -125,9 +132,20 @@ def test_a_case_that_opens_again_alerts_again(runtime):
 
 def test_a_cleared_case_is_no_longer_open_but_still_readable(runtime):
     store = runtime["store"]
-    store.open_case(runtime["legitimate_id"], "0xabc", [{"check_code": "missing_receipt", "detail": "d",
-                                                         "fix": "source_record", "source_type": "Purchase Receipt",
-                                                         "source_id": None, "owner_role": "Receiving"}])
+    store.open_case(
+        runtime["legitimate_id"],
+        "0xabc",
+        [
+            {
+                "check_code": "missing_receipt",
+                "detail": "d",
+                "fix": "source_record",
+                "source_type": "Purchase Receipt",
+                "source_id": None,
+                "owner_role": "Receiving",
+            }
+        ],
+    )
     store.replace_case(runtime["legitimate_id"], cases.CLEARED, "0xdef", [])
 
     row = store.case_row(runtime["legitimate_id"])
@@ -140,8 +158,16 @@ def test_a_cleared_case_is_no_longer_open_but_still_readable(runtime):
 def test_the_payload_is_the_documented_shape(runtime):
     store = runtime["store"]
     items = cases.case_items(
-        _checks({"code": "missing_receipt", "passed": False, "detail": "No Purchase Receipt evidence was found.",
-                 "evidence_refs": (), "requires_human": True, "overridable": True}),
+        _checks(
+            {
+                "code": "missing_receipt",
+                "passed": False,
+                "detail": "No Purchase Receipt evidence was found.",
+                "evidence_refs": (),
+                "requires_human": True,
+                "overridable": True,
+            }
+        ),
         store.get_invoice(runtime["legitimate_id"]),
     )
     store.open_case(runtime["legitimate_id"], "0xabc", items)
@@ -169,19 +195,54 @@ def test_an_item_names_the_record_the_check_read(runtime):
     invoice = runtime["store"].get_invoice(runtime["legitimate_id"])
     items = cases.case_items(
         _checks(
-            {"code": "purchase_order_match", "passed": False, "detail": "PO mismatch.", "evidence_refs": ["po:PO-7"],
-             "requires_human": True, "overridable": True},
-            {"code": "receipt_match", "passed": False, "detail": "Receipt mismatch.", "evidence_refs": ["receipt:PR-9"],
-             "requires_human": True, "overridable": True},
-            {"code": "payee_mismatch", "passed": False, "detail": "Payee differs.",
-             "evidence_refs": ["supplier:SUP-1:wallet", "invoice:x:payee"], "requires_human": True, "overridable": True},
-            {"code": "accounting_invoice_match", "passed": False, "detail": "Does not match.",
-             "evidence_refs": ["erp:purchase-invoice:PINV-3", "invoice:x:amount"], "requires_human": True,
-             "overridable": False},
-            {"code": "duplicate_invoice", "passed": False, "detail": "Duplicate.",
-             "evidence_refs": ["erp:purchase-invoice:PINV-DUP"], "requires_human": False, "overridable": False},
-            {"code": "screening_flagged", "passed": False, "detail": "Flagged.",
-             "evidence_refs": ["screening:SUP-1"], "requires_human": True, "overridable": False},
+            {
+                "code": "purchase_order_match",
+                "passed": False,
+                "detail": "PO mismatch.",
+                "evidence_refs": ["po:PO-7"],
+                "requires_human": True,
+                "overridable": True,
+            },
+            {
+                "code": "receipt_match",
+                "passed": False,
+                "detail": "Receipt mismatch.",
+                "evidence_refs": ["receipt:PR-9"],
+                "requires_human": True,
+                "overridable": True,
+            },
+            {
+                "code": "payee_mismatch",
+                "passed": False,
+                "detail": "Payee differs.",
+                "evidence_refs": ["supplier:SUP-1:wallet", "invoice:x:payee"],
+                "requires_human": True,
+                "overridable": True,
+            },
+            {
+                "code": "accounting_invoice_match",
+                "passed": False,
+                "detail": "Does not match.",
+                "evidence_refs": ["erp:purchase-invoice:PINV-3", "invoice:x:amount"],
+                "requires_human": True,
+                "overridable": False,
+            },
+            {
+                "code": "duplicate_invoice",
+                "passed": False,
+                "detail": "Duplicate.",
+                "evidence_refs": ["erp:purchase-invoice:PINV-DUP"],
+                "requires_human": False,
+                "overridable": False,
+            },
+            {
+                "code": "screening_flagged",
+                "passed": False,
+                "detail": "Flagged.",
+                "evidence_refs": ["screening:SUP-1"],
+                "requires_human": True,
+                "overridable": False,
+            },
         ),
         invoice,
     )
@@ -198,8 +259,12 @@ def test_an_item_names_the_record_the_check_read(runtime):
     assert items[1]["owner_role"] == "Receiving"
     assert items[5]["owner_role"] == "Compliance"
     assert [item["fix"] for item in items] == [
-        cases.HUMAN_REVIEW, cases.HUMAN_REVIEW, cases.HUMAN_REVIEW, cases.SOURCE_RECORD,
-        cases.SOURCE_RECORD, cases.SOURCE_RECORD,
+        cases.HUMAN_REVIEW,
+        cases.HUMAN_REVIEW,
+        cases.HUMAN_REVIEW,
+        cases.SOURCE_RECORD,
+        cases.SOURCE_RECORD,
+        cases.SOURCE_RECORD,
     ]
 
 
@@ -207,9 +272,16 @@ def test_an_unlinked_invoice_names_no_accounting_record(runtime):
     """A captured invoice with nothing linked has no payable to point at, only a step to take."""
     invoice = runtime["store"].get_invoice(runtime["legitimate_id"])
     item = cases.case_items(
-        _checks({"code": "erp_link_required", "passed": False, "detail": "No payable linked.",
-                 "evidence_refs": [f"invoice:{invoice.id}", f"erp:purchase-invoice:{invoice.purchase_invoice_id}"],
-                 "requires_human": False, "overridable": False}),
+        _checks(
+            {
+                "code": "erp_link_required",
+                "passed": False,
+                "detail": "No payable linked.",
+                "evidence_refs": [f"invoice:{invoice.id}", f"erp:purchase-invoice:{invoice.purchase_invoice_id}"],
+                "requires_human": False,
+                "overridable": False,
+            }
+        ),
         invoice,
     )[0]
 
@@ -220,9 +292,16 @@ def test_an_unlinked_invoice_names_no_accounting_record(runtime):
 def test_a_treasury_check_names_no_record(runtime):
     invoice = runtime["store"].get_invoice(runtime["legitimate_id"])
     item = cases.case_items(
-        _checks({"code": "cash_reserve", "passed": False, "detail": "Reserve breach.",
-                 "evidence_refs": ["treasury:snapshot-9", f"invoice:{invoice.id}:amount"],
-                 "requires_human": True, "overridable": True}),
+        _checks(
+            {
+                "code": "cash_reserve",
+                "passed": False,
+                "detail": "Reserve breach.",
+                "evidence_refs": ["treasury:snapshot-9", f"invoice:{invoice.id}:amount"],
+                "requires_human": True,
+                "overridable": True,
+            }
+        ),
         invoice,
     )[0]
 
@@ -232,9 +311,7 @@ def test_a_treasury_check_names_no_record(runtime):
 def test_every_policy_check_has_a_record_mapping():
     """A check with no mapping would send an operator to a record that does not exist."""
     text = "\n".join(
-        pathlib.Path(path).read_text()
-        for path in glob.glob("src/arc_payables/*.py")
-        if "explain" not in path
+        pathlib.Path(path).read_text() for path in glob.glob("src/arc_payables/*.py") if "explain" not in path
     )
     codes = set(re.findall(r'PolicyCheck\("([a-z_]+)"', text))
     assert codes
@@ -310,12 +387,30 @@ def test_repeated_evaluations_do_not_open_a_second_case(runtime):
 
 def test_the_case_alert_names_the_records_and_carries_ids_only(runtime):
     items = [
-        {"check_code": "receipt_match", "detail": "x", "fix": cases.SOURCE_RECORD, "source_type": "Purchase Receipt",
-         "source_id": "MAT-PRE-0007", "owner_role": "Receiving"},
-        {"check_code": "purchase_order_match", "detail": "x", "fix": cases.SOURCE_RECORD, "source_type": "Purchase Order",
-         "source_id": "PO-0012", "owner_role": "Procurement"},
-        {"check_code": "payee_mismatch", "detail": "x", "fix": cases.HUMAN_REVIEW, "source_type": "Supplier",
-         "source_id": "SUP-1", "owner_role": "Accounts payable"},
+        {
+            "check_code": "receipt_match",
+            "detail": "x",
+            "fix": cases.SOURCE_RECORD,
+            "source_type": "Purchase Receipt",
+            "source_id": "MAT-PRE-0007",
+            "owner_role": "Receiving",
+        },
+        {
+            "check_code": "purchase_order_match",
+            "detail": "x",
+            "fix": cases.SOURCE_RECORD,
+            "source_type": "Purchase Order",
+            "source_id": "PO-0012",
+            "owner_role": "Procurement",
+        },
+        {
+            "check_code": "payee_mismatch",
+            "detail": "x",
+            "fix": cases.HUMAN_REVIEW,
+            "source_type": "Supplier",
+            "source_id": "SUP-1",
+            "owner_role": "Accounts payable",
+        },
     ]
 
     alert = cases.case_alert({"invoice_id": "inv-1"}, items, "ACME-INV-2026-001")
@@ -334,8 +429,16 @@ def test_the_case_alert_names_the_records_and_carries_ids_only(runtime):
 
 
 def test_a_single_review_is_worded_in_the_singular(runtime):
-    items = [{"check_code": "payee_mismatch", "detail": "x", "fix": cases.HUMAN_REVIEW, "source_type": "Supplier",
-              "source_id": "SUP-1", "owner_role": "Accounts payable"}]
+    items = [
+        {
+            "check_code": "payee_mismatch",
+            "detail": "x",
+            "fix": cases.HUMAN_REVIEW,
+            "source_type": "Supplier",
+            "source_id": "SUP-1",
+            "owner_role": "Accounts payable",
+        }
+    ]
 
     alert = cases.case_alert({"invoice_id": "inv-1"}, items, "ACME-INV-2026-001")
 
@@ -389,7 +492,9 @@ def test_a_source_change_re_evaluates_and_stays_open_while_the_check_still_fails
     assert _step(report, "cases").acted == 1
     assert runtime["store"].case_row(runtime["legitimate_id"])["status"] == cases.OPEN
     assert [event["type"] for event in runtime["store"].case_events(runtime["legitimate_id"])] == [
-        "case_opened", "source_changed", "recheck_still_failing",
+        "case_opened",
+        "source_changed",
+        "recheck_still_failing",
     ]
     assert runtime["store"].get_state(runtime["legitimate_id"]) == WorkflowState.ESCALATED.value
     assert runtime["store"].get_payment(runtime["legitimate_id"]) is None
@@ -400,7 +505,9 @@ def test_a_corrected_source_clears_the_case_and_reaches_only_the_eligible_state(
     runtime["workflow"].evaluate(invoice.id)
     assert runtime["store"].case_row(invoice.id)["status"] == cases.OPEN
 
-    runtime["store"].update_invoice_record(replace(invoice, receipt_ids=("PR-ACME-2026-001",)), "TEST_SOURCE_CORRECTION")
+    runtime["store"].update_invoice_record(
+        replace(invoice, receipt_ids=("PR-ACME-2026-001",)), "TEST_SOURCE_CORRECTION"
+    )
 
     report = worker.run_pass(runtime["workflow"], rescreen=False)
 
@@ -409,7 +516,9 @@ def test_a_corrected_source_clears_the_case_and_reaches_only_the_eligible_state(
     assert row["status"] == cases.CLEARED and row["last_checked_at"] is not None
     assert runtime["store"].case_items(invoice.id) == []
     assert [event["type"] for event in runtime["store"].case_events(invoice.id)] == [
-        "case_opened", "source_changed", "recheck_cleared",
+        "case_opened",
+        "source_changed",
+        "recheck_cleared",
     ]
     result = runtime["workflow"].get_invoice(invoice.id)
     assert result["decision"]["action"] == DecisionAction.PAY_NOW.value
@@ -428,12 +537,15 @@ def test_a_corrected_source_clears_the_case_and_reaches_only_the_eligible_state(
 
 def test_a_previous_approval_does_not_survive_changed_evidence(runtime):
     _open_payee_case(runtime)
-    approved = runtime["workflow"].approve(runtime["legitimate_id"], {
-        "reviewer": "ap-reviewer",
-        "approved": True,
-        "note": "Reviewed the mismatch out of band.",
-        "acknowledged_checks": ["payee_mismatch"],
-    })
+    approved = runtime["workflow"].approve(
+        runtime["legitimate_id"],
+        {
+            "reviewer": "ap-reviewer",
+            "approved": True,
+            "note": "Reviewed the mismatch out of band.",
+            "acknowledged_checks": ["payee_mismatch"],
+        },
+    )
     assert approved["decision"]["action"] == DecisionAction.PAY_NOW.value
     assert runtime["store"].case_row(runtime["legitimate_id"])["status"] == cases.CLEARED
 
@@ -451,8 +563,9 @@ def test_a_repeated_pass_sends_one_alert_and_records_one_event(runtime):
     invoice = _new_invoice(runtime, receipt_ids=())
     runtime["workflow"].evaluate(invoice.id)
     sent: list[dict] = []
-    sink = WebhookSink("https://alerts.example.test/hook", poster=lambda url, payload: sent.append(payload),
-                       min_interval_seconds=0)
+    sink = WebhookSink(
+        "https://alerts.example.test/hook", poster=lambda url, payload: sent.append(payload), min_interval_seconds=0
+    )
 
     worker.run_pass(runtime["workflow"], rescreen=False, alerts_sink=sink)
     worker.run_pass(runtime["workflow"], rescreen=False, alerts_sink=sink)
@@ -514,8 +627,7 @@ def test_attention_rows_carry_the_case_counts(runtime):
 
     body = runtime["client"].get("/attention").json()
 
-    rows = [row for item in body["items"] if item["code"] == "invoice_escalated"
-            for row in item["detail"]["invoices"]]
+    rows = [row for item in body["items"] if item["code"] == "invoice_escalated" for row in item["detail"]["invoices"]]
     row = next(row for row in rows if row["invoice_id"] == runtime["legitimate_id"])
     assert row["case"] == {"status": cases.OPEN, "source_fixes": 0, "reviews": 1}
     assert all(row["case"] is None for row in rows if row["invoice_id"] != runtime["legitimate_id"])

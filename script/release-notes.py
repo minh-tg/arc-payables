@@ -19,9 +19,7 @@ import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-HEADING = re.compile(
-    r"^## \[(?P<version>[^\]]+)\](?: - (?P<date>\d{4}-\d{2}-\d{2}))?\s*$"
-)
+HEADING = re.compile(r"^## \[(?P<version>[^\]]+)\](?: - (?P<date>\d{4}-\d{2}-\d{2}))?\s*$")
 
 
 class ReleaseError(Exception):
@@ -41,9 +39,7 @@ def section(changelog: str, version: str) -> str:
             break
         if heading and heading.group("version") == version:
             if not heading.group("date"):
-                raise ReleaseError(
-                    f"CHANGELOG.md has [{version}] without a release date"
-                )
+                raise ReleaseError(f"CHANGELOG.md has [{version}] without a release date")
             body = []
             continue
         if body is not None:
@@ -71,9 +67,7 @@ def absolute_links(text: str, repository: str, tag: str) -> str:
 def release_notes(tag: str, root: Path = ROOT, repository: str | None = None) -> str:
     version = package_version(root / "pyproject.toml")
     if not re.fullmatch(r"\d+\.\d+\.\d+", version):
-        raise ReleaseError(
-            f"version {version} is not X.Y.Z; pre-releases are not published"
-        )
+        raise ReleaseError(f"version {version} is not X.Y.Z; pre-releases are not published")
     if tag != f"v{version}":
         raise ReleaseError(f"tag {tag} does not match the package version {version}")
     notes = section((root / "CHANGELOG.md").read_text(encoding="utf-8"), version)

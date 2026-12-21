@@ -67,7 +67,7 @@ def build_attention(workflow: Any) -> dict[str, Any]:
         if not waiting:
             continue
         count = len(waiting)
-        noun = 'invoice' if count == 1 else 'invoices'
+        noun = "invoice" if count == 1 else "invoices"
         items.append(
             _item(
                 f"invoice_{state.lower()}",
@@ -97,7 +97,10 @@ def build_attention(workflow: Any) -> dict[str, Any]:
         }
         if str(payment.get("confirmation_status") or "") in {"UNCERTAIN", "PENDING"}:
             uncertain.append(record)
-        if payment.get("confirmation_status") == "CONFIRMED" and str(payment.get("erp_status") or "") in {"PENDING", "UNKNOWN"}:
+        if payment.get("confirmation_status") == "CONFIRMED" and str(payment.get("erp_status") or "") in {
+            "PENDING",
+            "UNKNOWN",
+        }:
             unrecorded.append(record)
 
     if uncertain:
@@ -168,7 +171,14 @@ def build_attention(workflow: Any) -> dict[str, Any]:
             )
         )
     if snapshot["worker_last_run_timestamp"] is None:
-        items.append(_item("worker_never_ran", INFO, "No worker pass has been recorded, so nothing is being finished automatically.", 1))
+        items.append(
+            _item(
+                "worker_never_ran",
+                INFO,
+                "No worker pass has been recorded, so nothing is being finished automatically.",
+                1,
+            )
+        )
 
     worker = store.worker_summary()
     alerts = ((worker.get("last") or {}).get("detail") or {}).get("alerts", [])

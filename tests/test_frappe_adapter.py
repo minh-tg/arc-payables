@@ -14,7 +14,7 @@ from arc_payables.accounting import (
     compute_payment_entry_amounts,
     payload_fields,
 )
-from arc_payables.domain import InvoiceRecord, PAYABLE_INVOICE_STATUSES, USDC_SCALE
+from arc_payables.domain import PAYABLE_INVOICE_STATUSES, USDC_SCALE, InvoiceRecord
 from arc_payables.frappe_adapter import FrappeAccountingConnector, FrappeAdapterError
 from arc_payables.ports import PaymentMapping
 from arc_payables.service import APWorkflow
@@ -117,8 +117,12 @@ def test_payment_entry_settles_the_invoice_in_full():
 def test_no_network_fee_appears_in_the_payment_entry_arithmetic():
     """The fee is not a parameter here at all: it cannot reach the supplier's amount."""
     without_fee = compute_payment_entry_amounts(
-        250 * USDC_SCALE, source_currency="USDC", target_currency="USD",
-        company_currency="USD", source_exchange_rate="1", target_exchange_rate="1",
+        250 * USDC_SCALE,
+        source_currency="USDC",
+        target_currency="USD",
+        company_currency="USD",
+        source_exchange_rate="1",
+        target_exchange_rate="1",
     )
     # Even a 5 USDC fee leaves every figure on this document unchanged; it is booked elsewhere.
     assert without_fee.supplier_amount == Decimal(250)
@@ -129,8 +133,12 @@ def test_no_network_fee_appears_in_the_payment_entry_arithmetic():
 
 def test_conversion_applies_to_the_invoice_and_still_balances():
     amounts = compute_payment_entry_amounts(
-        100 * USDC_SCALE, source_currency="USDC", target_currency="USD",
-        company_currency="USD", source_exchange_rate="2", target_exchange_rate="1",
+        100 * USDC_SCALE,
+        source_currency="USDC",
+        target_currency="USD",
+        company_currency="USD",
+        source_exchange_rate="2",
+        target_exchange_rate="1",
     )
     assert amounts.supplier_amount == Decimal(100)
     assert amounts.allocated_amount == Decimal(200)
@@ -143,8 +151,12 @@ def test_conversion_applies_to_the_invoice_and_still_balances():
 def test_mapping_rejects_a_payable_account_outside_the_company_currency():
     with pytest.raises(AccountingMappingError, match="must equal the company currency"):
         compute_payment_entry_amounts(
-            100 * USDC_SCALE, source_currency="USDC", target_currency="USDC",
-            company_currency="USD", source_exchange_rate="1", target_exchange_rate="1",
+            100 * USDC_SCALE,
+            source_currency="USDC",
+            target_currency="USDC",
+            company_currency="USD",
+            source_exchange_rate="1",
+            target_exchange_rate="1",
         )
 
 
@@ -173,8 +185,12 @@ def test_mapping_rejects_non_positive_rates_and_amounts():
 def test_payload_never_carries_deductions():
     """ERPNext subtracts a deduction from what the party receives, so this document has none."""
     amounts = compute_payment_entry_amounts(
-        250 * USDC_SCALE, source_currency="USDC", target_currency="USD",
-        company_currency="USD", source_exchange_rate="1", target_exchange_rate="1",
+        250 * USDC_SCALE,
+        source_currency="USDC",
+        target_currency="USD",
+        company_currency="USD",
+        source_exchange_rate="1",
+        target_exchange_rate="1",
     )
     payload = payload_fields(amounts, "PINV-1")
     assert "deductions" not in payload
@@ -201,8 +217,12 @@ def test_fee_expense_rounds_up_to_the_smallest_bookable_unit():
     assert "0x" + "ab" * 32 in amounts.remark
     # Never rounded down, whatever the fee.
     exact = compute_fee_expense(
-        5_000_000, company_currency="USD", source_currency="USDC", smallest_unit=Decimal("0.01"),
-        tx_hash="0x" + "ab" * 32, supplier_amount_units=250 * USDC_SCALE,
+        5_000_000,
+        company_currency="USD",
+        source_currency="USDC",
+        smallest_unit=Decimal("0.01"),
+        tx_hash="0x" + "ab" * 32,
+        supplier_amount_units=250 * USDC_SCALE,
     )
     assert exact.booked_amount == Decimal("5")
     assert "rounded up" not in exact.remark
@@ -221,7 +241,11 @@ def test_the_fee_remark_says_where_the_figure_came_from(provider, says, never):
     fee_entries: dict[str, dict] = {}
     connector = FrappeAccountingConnector(
         _settings(payment_provider=provider),
-        httpx.Client(transport=httpx.MockTransport(_payment_handler({}, {"create": 0, "submit": 0, "fee_create": 0}, fee_entries=fee_entries))),
+        httpx.Client(
+            transport=httpx.MockTransport(
+                _payment_handler({}, {"create": 0, "submit": 0, "fee_create": 0}, fee_entries=fee_entries)
+            )
+        ),
     )
     connector.create_fee_expense(_invoice(), "0x" + "ab" * 32, 406_429, _mapping())
     remark = fee_entries["JV-1"]["user_remark"]
@@ -277,13 +301,27 @@ def test_discovery_is_empty_while_the_connector_is_unconfigured():
 
 def _erp_invoice_doc(currency: str = "USD", grand_total: float = 250, item_amount: float = 250) -> dict:
     return {
-        "name": "PINV-1", "supplier": "SUP-1", "bill_no": "SUP-INV-1", "bill_date": "2026-01-01",
-        "posting_date": "2026-01-01", "due_date": "2026-01-10", "currency": currency,
-        "grand_total": grand_total, "status": "Unpaid", "docstatus": 1,
-        "items": [{
-            "item_code": "FILTER", "qty": 10, "amount": item_amount, "po_detail": "POL-1",
-            "purchase_order": "PO-1", "pr_detail": "PRL-1", "purchase_receipt": "PR-1",
-        }],
+        "name": "PINV-1",
+        "supplier": "SUP-1",
+        "bill_no": "SUP-INV-1",
+        "bill_date": "2026-01-01",
+        "posting_date": "2026-01-01",
+        "due_date": "2026-01-10",
+        "currency": currency,
+        "grand_total": grand_total,
+        "status": "Unpaid",
+        "docstatus": 1,
+        "items": [
+            {
+                "item_code": "FILTER",
+                "qty": 10,
+                "amount": item_amount,
+                "po_detail": "POL-1",
+                "purchase_order": "PO-1",
+                "pr_detail": "PRL-1",
+                "purchase_receipt": "PR-1",
+            }
+        ],
     }
 
 
@@ -295,15 +333,44 @@ def test_import_converts_the_erp_payable_into_the_settlement_amount():
         if path == "/api/resource/Purchase Invoice/PINV-1":
             return httpx.Response(200, json={"data": _erp_invoice_doc()})
         if path == "/api/resource/Supplier/SUP-1":
-            return httpx.Response(200, json={"data": {
-                "name": "SUP-1", "supplier_name": "Acme",
-                "custom_usdc_wallet_address": "0x1111111111111111111111111111111111111111",
-                "custom_usdc_wallet_verified": 1, "modified": "2026-01-02",
-            }})
+            return httpx.Response(
+                200,
+                json={
+                    "data": {
+                        "name": "SUP-1",
+                        "supplier_name": "Acme",
+                        "custom_usdc_wallet_address": "0x1111111111111111111111111111111111111111",
+                        "custom_usdc_wallet_verified": 1,
+                        "modified": "2026-01-02",
+                    }
+                },
+            )
         if path == "/api/resource/Purchase Order/PO-1":
-            return httpx.Response(200, json={"data": {"name": "PO-1", "supplier": "SUP-1", "status": "Submitted", "docstatus": 1, "items": [{"name": "POL-1", "item_code": "FILTER", "qty": 10, "amount": 250}]}})
+            return httpx.Response(
+                200,
+                json={
+                    "data": {
+                        "name": "PO-1",
+                        "supplier": "SUP-1",
+                        "status": "Submitted",
+                        "docstatus": 1,
+                        "items": [{"name": "POL-1", "item_code": "FILTER", "qty": 10, "amount": 250}],
+                    }
+                },
+            )
         if path == "/api/resource/Purchase Receipt/PR-1":
-            return httpx.Response(200, json={"data": {"name": "PR-1", "supplier": "SUP-1", "status": "Completed", "docstatus": 1, "items": [{"name": "PRL-1", "item_code": "FILTER", "qty": 10, "purchase_order_item": "POL-1"}]}})
+            return httpx.Response(
+                200,
+                json={
+                    "data": {
+                        "name": "PR-1",
+                        "supplier": "SUP-1",
+                        "status": "Completed",
+                        "docstatus": 1,
+                        "items": [{"name": "PRL-1", "item_code": "FILTER", "qty": 10, "purchase_order_item": "POL-1"}],
+                    }
+                },
+            )
         if path == "/api/resource/Purchase Invoice":
             return httpx.Response(200, json={"data": [{"name": "PINV-1"}]})
         raise AssertionError(f"unexpected request {request.method} {request.url}")
@@ -388,29 +455,48 @@ def _payment_handler(
         if path.startswith("/api/resource/Payment Entry/"):
             return httpx.Response(200, json={"data": entries[path.rsplit("/", 1)[-1]]})
         if path == "/api/resource/Purchase Invoice/PINV-1":
-            return httpx.Response(200, json={"data": {
-                "name": "PINV-1", "currency": "USD", "grand_total": 250, "outstanding_amount": invoice_outstanding,
-            }})
+            return httpx.Response(
+                200,
+                json={
+                    "data": {
+                        "name": "PINV-1",
+                        "currency": "USD",
+                        "grand_total": 250,
+                        "outstanding_amount": invoice_outstanding,
+                    }
+                },
+            )
         if path.startswith("/api/resource/Cost Center/"):
-            return httpx.Response(200, json={"data": {"name": path.rsplit("/", 1)[-1], "company": COMPANY, "is_group": 0}})
+            return httpx.Response(
+                200, json={"data": {"name": path.rsplit("/", 1)[-1], "company": COMPANY, "is_group": 0}}
+            )
         if path.startswith("/api/resource/Currency/"):
-            return httpx.Response(200, json={"data": {
-                "name": path.rsplit("/", 1)[-1],
-                "smallest_currency_fraction_value": smallest_currency_fraction,
-            }})
+            return httpx.Response(
+                200,
+                json={
+                    "data": {
+                        "name": path.rsplit("/", 1)[-1],
+                        "smallest_currency_fraction_value": smallest_currency_fraction,
+                    }
+                },
+            )
         if path.startswith("/api/resource/Account/"):
             name = path.rsplit("/", 1)[-1]
-            return httpx.Response(200, json={"data": {
-                "name": name,
-                "company": COMPANY,
-                "account_currency": account_currencies.get(name, "USD"),
-                "is_group": 0,
-            }})
+            return httpx.Response(
+                200,
+                json={
+                    "data": {
+                        "name": name,
+                        "company": COMPANY,
+                        "account_currency": account_currencies.get(name, "USD"),
+                        "is_group": 0,
+                    }
+                },
+            )
         if request.method == "POST" and path == "/api/resource/Payment Entry":
             counters["create"] += 1
             payload = json.loads(request.content)
-            entries["PE-1"] = {**payload, "name": "PE-1", "docstatus": 0,
-                               "modified": "2026-01-15 10:00:00.000000"}
+            entries["PE-1"] = {**payload, "name": "PE-1", "docstatus": 0, "modified": "2026-01-15 10:00:00.000000"}
             if timeout_after_create and counters["create"] == 1:
                 raise httpx.ReadTimeout("response lost after commit", request=request)
             # Real Frappe returns the stored document, not just its name.
@@ -418,8 +504,7 @@ def _payment_handler(
         if request.method == "POST" and path == "/api/resource/Journal Entry":
             counters["fee_create"] += 1
             payload = json.loads(request.content)
-            fee_entries["JV-1"] = {**payload, "name": "JV-1", "docstatus": 0,
-                                   "modified": "2026-01-15 10:05:00.000000"}
+            fee_entries["JV-1"] = {**payload, "name": "JV-1", "docstatus": 0, "modified": "2026-01-15 10:05:00.000000"}
             if timeout_after_create and counters["fee_create"] == 1:
                 raise httpx.ReadTimeout("response lost after fee commit", request=request)
             return httpx.Response(200, json={"data": fee_entries["JV-1"]})
@@ -428,9 +513,18 @@ def _payment_handler(
             body = json.loads(request.content)["doc"]
             # Mirror the live v15 contract: a name-only payload reinstantiates an empty document
             # and submits nothing, so it must be rejected.
-            required = ("accounts", "user_remark") if body.get("doctype") == "Journal Entry" else ("paid_amount", "references")
+            required = (
+                ("accounts", "user_remark") if body.get("doctype") == "Journal Entry" else ("paid_amount", "references")
+            )
             if not body.get("modified") or any(not body.get(field) for field in required):
-                return httpx.Response(417, json={"_server_messages": json.dumps([json.dumps({"message": "A full document is required to submit"})])})
+                return httpx.Response(
+                    417,
+                    json={
+                        "_server_messages": json.dumps(
+                            [json.dumps({"message": "A full document is required to submit"})]
+                        )
+                    },
+                )
             target = fee_entries["JV-1"] if body.get("doctype") == "Journal Entry" else entries["PE-1"]
             target["docstatus"] = 1
             return httpx.Response(200, json={"message": target})
@@ -458,10 +552,10 @@ def test_submit_sends_the_full_document_and_requires_confirmation():
     submitted = seen[0]
     assert submitted["doctype"] == "Payment Entry"
     assert submitted["name"] == "PE-1"
-    assert submitted["paid_amount"] == 250            # exactly the supplier amount
+    assert submitted["paid_amount"] == 250  # exactly the supplier amount
     assert "deductions" not in submitted
     assert submitted["references"][0]["allocated_amount"] == 250
-    assert submitted["modified"]                      # concurrency timestamp is required
+    assert submitted["modified"]  # concurrency timestamp is required
 
 
 def test_unconfirmed_submission_is_not_reported_as_completed_writeback():
@@ -493,8 +587,8 @@ def test_payment_entry_carries_exactly_the_supplier_amount():
     assert counters == {"create": 1, "submit": 1, "fee_create": 0}
 
     payload = entries["PE-1"]
-    assert payload["paid_amount"] == 250            # a number: ERPNext sums this field as-is
-    assert payload["received_amount"] == 250        # party amount
+    assert payload["paid_amount"] == 250  # a number: ERPNext sums this field as-is
+    assert payload["received_amount"] == 250  # party amount
     assert payload["references"][0]["allocated_amount"] == 250
     assert "deductions" not in payload
     assert payload["source_exchange_rate"] == "1"
@@ -512,7 +606,8 @@ def test_a_simulated_payment_is_never_booked_as_an_arc_transaction():
     entries: dict[str, dict] = {}
     counters = {"create": 0, "submit": 0, "fee_create": 0}
     connector = FrappeAccountingConnector(
-        _settings(payment_provider="mock"), httpx.Client(transport=httpx.MockTransport(_payment_handler(entries, counters)))
+        _settings(payment_provider="mock"),
+        httpx.Client(transport=httpx.MockTransport(_payment_handler(entries, counters))),
     )
     tx_hash = "0x" + "ab" * 32
     connector.create_payment_entry(_invoice(), tx_hash, _mapping())
@@ -520,7 +615,7 @@ def test_a_simulated_payment_is_never_booked_as_an_arc_transaction():
     assert connector.payment_reference(tx_hash) == "SIMULATED:" + tx_hash
 
     reused = connector.create_payment_entry(_invoice(), tx_hash, _mapping())
-    assert reused.already_existed is True      # found again under the same reference: no second booking
+    assert reused.already_existed is True  # found again under the same reference: no second booking
     assert counters == {"create": 1, "submit": 1, "fee_create": 0}
 
 
@@ -540,14 +635,14 @@ def test_network_fee_is_booked_as_its_own_expense_entry():
     assert je["cheque_no"] == "ARC-TESTNET-FEE:" + "0x" + "ab" * 32
     assert je["voucher_type"] == "Journal Entry"
     assert je["company"] == COMPANY
-    assert je["multi_currency"] == 1          # a USD fee account against a USDC wallet
+    assert je["multi_currency"] == 1  # a USD fee account against a USDC wallet
     debit, credit = je["accounts"]
     assert debit["account"] == FEE_ACCOUNT
     assert debit["debit_in_account_currency"] == 0.01
-    assert debit["cost_center"] == COST_CENTER      # ERPNext demands one on an expense row
+    assert debit["cost_center"] == COST_CENTER  # ERPNext demands one on an expense row
     assert credit["account"] == SETTLEMENT_ACCOUNT
     assert credit["credit_in_account_currency"] == 0.01
-    assert credit["exchange_rate"] == "1"       # the wallet is not in the company currency
+    assert credit["exchange_rate"] == "1"  # the wallet is not in the company currency
     assert "0x" + "ab" * 32 in je["user_remark"]
 
     reused = connector.create_fee_expense(_invoice(), "0x" + "ab" * 32, 10_000, _mapping())
@@ -580,7 +675,9 @@ def test_an_existing_fee_entry_for_another_amount_is_a_conflict():
     entries: dict[str, dict] = {}
     fee_entries = {
         "JV-1": {
-            "name": "JV-1", "docstatus": 1, "company": COMPANY,
+            "name": "JV-1",
+            "docstatus": 1,
+            "company": COMPANY,
             "cheque_no": "ARC-TESTNET-FEE:" + "0x" + "ab" * 32,
             "accounts": [
                 {"account": FEE_ACCOUNT, "debit_in_account_currency": 0.02},
@@ -620,7 +717,9 @@ def test_payment_entry_refuses_a_settlement_account_in_the_wrong_currency():
     counters = {"create": 0, "submit": 0, "fee_create": 0}
     connector = FrappeAccountingConnector(
         _settings(),
-        httpx.Client(transport=httpx.MockTransport(_payment_handler(entries, counters, settlement_account_currency="EUR"))),
+        httpx.Client(
+            transport=httpx.MockTransport(_payment_handler(entries, counters, settlement_account_currency="EUR"))
+        ),
     )
     with pytest.raises(FrappeAdapterError, match="settlement account currency"):
         connector.create_payment_entry(_invoice(), "0x" + "ef" * 32, _mapping())
@@ -632,7 +731,9 @@ def test_payment_entry_refuses_a_payable_account_outside_the_company_currency():
     counters = {"create": 0, "submit": 0, "fee_create": 0}
     connector = FrappeAccountingConnector(
         _settings(),
-        httpx.Client(transport=httpx.MockTransport(_payment_handler(entries, counters, payable_account_currency="USDC"))),
+        httpx.Client(
+            transport=httpx.MockTransport(_payment_handler(entries, counters, payable_account_currency="USDC"))
+        ),
     )
     with pytest.raises(FrappeAdapterError, match="payable account currency"):
         connector.create_payment_entry(_invoice(), "0x" + "ef" * 32, _mapping())
@@ -735,7 +836,16 @@ def test_invoice_without_linked_purchase_invoice_cannot_claim_payable_state():
         if path == "/api/method/frappe.auth.get_logged_user":
             return httpx.Response(200, json={"message": "ap-agent@example.test"})
         if path == "/api/resource/Supplier/SUP-1":
-            return httpx.Response(200, json={"data": {"name": "SUP-1", "custom_usdc_wallet_address": "0x1111111111111111111111111111111111111111", "custom_usdc_wallet_verified": 1}})
+            return httpx.Response(
+                200,
+                json={
+                    "data": {
+                        "name": "SUP-1",
+                        "custom_usdc_wallet_address": "0x1111111111111111111111111111111111111111",
+                        "custom_usdc_wallet_verified": 1,
+                    }
+                },
+            )
         if path == "/api/resource/Purchase Invoice":
             return httpx.Response(200, json={"data": []})
         raise AssertionError(f"unexpected request {request.method} {request.url}")
@@ -758,16 +868,19 @@ def test_fee_expense_declares_multi_currency_only_when_the_accounts_differ_in_cu
     )
     connector.create_fee_expense(_invoice(), "0x" + "ab" * 32, 10_000, _mapping())
     assert fee_entries["JV-1"]["multi_currency"] == 1
-    assert fee_entries["JV-1"]["cheque_date"]            # a reference number needs its date
+    assert fee_entries["JV-1"]["cheque_date"]  # a reference number needs its date
 
     # A company settling in its own currency has nothing to declare.
     same_currency = _mapping(source_currency="USD")
-    entries.clear(); fee_entries.clear()
+    entries.clear()
+    fee_entries.clear()
     connector = FrappeAccountingConnector(
         _settings(frappe_settlement_currency="USD"),
-        httpx.Client(transport=httpx.MockTransport(
-            _payment_handler(entries, counters, fee_entries=fee_entries, settlement_account_currency="USD")
-        )),
+        httpx.Client(
+            transport=httpx.MockTransport(
+                _payment_handler(entries, counters, fee_entries=fee_entries, settlement_account_currency="USD")
+            )
+        ),
     )
     connector.create_fee_expense(_invoice(currency="USD"), "0x" + "cd" * 32, 10_000, same_currency)
     assert "multi_currency" not in fee_entries["JV-1"]
@@ -787,15 +900,44 @@ def _company_handler(company: str | None, seen: dict | None = None):
         if path == "/api/resource/Purchase Invoice/PINV-1":
             return httpx.Response(200, json={"data": doc})
         if path == "/api/resource/Supplier/SUP-1":
-            return httpx.Response(200, json={"data": {
-                "name": "SUP-1", "supplier_name": "Acme",
-                "custom_usdc_wallet_address": "0x1111111111111111111111111111111111111111",
-                "custom_usdc_wallet_verified": 1, "modified": "2026-01-02",
-            }})
+            return httpx.Response(
+                200,
+                json={
+                    "data": {
+                        "name": "SUP-1",
+                        "supplier_name": "Acme",
+                        "custom_usdc_wallet_address": "0x1111111111111111111111111111111111111111",
+                        "custom_usdc_wallet_verified": 1,
+                        "modified": "2026-01-02",
+                    }
+                },
+            )
         if path == "/api/resource/Purchase Order/PO-1":
-            return httpx.Response(200, json={"data": {"name": "PO-1", "supplier": "SUP-1", "status": "Submitted", "docstatus": 1, "items": [{"name": "POL-1", "item_code": "FILTER", "qty": 10, "amount": 250}]}})
+            return httpx.Response(
+                200,
+                json={
+                    "data": {
+                        "name": "PO-1",
+                        "supplier": "SUP-1",
+                        "status": "Submitted",
+                        "docstatus": 1,
+                        "items": [{"name": "POL-1", "item_code": "FILTER", "qty": 10, "amount": 250}],
+                    }
+                },
+            )
         if path == "/api/resource/Purchase Receipt/PR-1":
-            return httpx.Response(200, json={"data": {"name": "PR-1", "supplier": "SUP-1", "status": "Completed", "docstatus": 1, "items": [{"name": "PRL-1", "item_code": "FILTER", "qty": 10, "purchase_order_item": "POL-1"}]}})
+            return httpx.Response(
+                200,
+                json={
+                    "data": {
+                        "name": "PR-1",
+                        "supplier": "SUP-1",
+                        "status": "Completed",
+                        "docstatus": 1,
+                        "items": [{"name": "PRL-1", "item_code": "FILTER", "qty": 10, "purchase_order_item": "POL-1"}],
+                    }
+                },
+            )
         if path == "/api/resource/Purchase Invoice":
             if seen is not None:
                 seen["filters"] = json.loads(request.url.params["filters"])
@@ -808,7 +950,9 @@ def _company_handler(company: str | None, seen: dict | None = None):
 def test_discovery_only_lists_the_configured_companys_payables():
     """One ERPNext site can hold several companies; this deployment pays for exactly one."""
     seen: dict = {}
-    connector = FrappeAccountingConnector(_settings(), httpx.Client(transport=httpx.MockTransport(_company_handler(COMPANY, seen))))
+    connector = FrappeAccountingConnector(
+        _settings(), httpx.Client(transport=httpx.MockTransport(_company_handler(COMPANY, seen)))
+    )
 
     connector.list_open_payables()
 
@@ -817,7 +961,9 @@ def test_discovery_only_lists_the_configured_companys_payables():
 
 @pytest.mark.parametrize("company", ["Another Company Ltd", None])
 def test_an_invoice_of_another_company_is_not_payable(company):
-    connector = FrappeAccountingConnector(_settings(), httpx.Client(transport=httpx.MockTransport(_company_handler(company))))
+    connector = FrappeAccountingConnector(
+        _settings(), httpx.Client(transport=httpx.MockTransport(_company_handler(company)))
+    )
     invoice, _ = connector.import_invoice("PINV-1")
 
     evidence = connector.get_invoice_evidence(invoice)
@@ -827,7 +973,9 @@ def test_an_invoice_of_another_company_is_not_payable(company):
 
 
 def test_an_invoice_of_the_configured_company_keeps_its_status():
-    connector = FrappeAccountingConnector(_settings(), httpx.Client(transport=httpx.MockTransport(_company_handler(COMPANY))))
+    connector = FrappeAccountingConnector(
+        _settings(), httpx.Client(transport=httpx.MockTransport(_company_handler(COMPANY)))
+    )
     invoice, _ = connector.import_invoice("PINV-1")
 
     assert connector.get_invoice_evidence(invoice).invoice_status == "UNPAID"
@@ -835,9 +983,9 @@ def test_an_invoice_of_the_configured_company_keeps_its_status():
 
 def test_a_settlement_is_referenced_by_its_own_chain_not_the_configured_network():
     """The reference names the network the payment was signed for, whatever the deployment says now."""
-    from arc_payables.domain import ARC_TESTNET_CHAIN_ID
-
     from mainnet_settings import MAINNET
+
+    from arc_payables.domain import ARC_TESTNET_CHAIN_ID
 
     mainnet = FrappeAccountingConnector(_settings(**MAINNET))
     assert mainnet.payment_reference("0xab", ARC_TESTNET_CHAIN_ID) == "ARC-TESTNET:0xab"
@@ -849,4 +997,6 @@ def test_the_connector_owns_its_mapping_and_reports_what_blocks_writeback():
     ready = FrappeAccountingConnector(_settings())
     assert ready.writeback_blocker() is None
     assert ready.mapping().company == COMPANY and ready.mapping().fee_account == FEE_ACCOUNT
-    assert FrappeAccountingConnector(_settings(frappe_company=None)).writeback_blocker() == "ACCOUNTING_MAPPING_INCOMPLETE"
+    assert (
+        FrappeAccountingConnector(_settings(frappe_company=None)).writeback_blocker() == "ACCOUNTING_MAPPING_INCOMPLETE"
+    )

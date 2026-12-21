@@ -25,8 +25,12 @@ def _provider(rpc_handler=None, api_handler=None):
         circle_guard_address="0x2222222222222222222222222222222222222222",
         permit_signing_private_key="0x" + "01".zfill(64),
     )
-    rpc_client = httpx.Client(transport=httpx.MockTransport(rpc_handler or (lambda request: httpx.Response(200, json={"result": "0x4d12b2"}))))
-    api_client = httpx.Client(transport=httpx.MockTransport(api_handler or (lambda request: httpx.Response(200, json={"data": {}}))))
+    rpc_client = httpx.Client(
+        transport=httpx.MockTransport(rpc_handler or (lambda request: httpx.Response(200, json={"result": "0x4d12b2"})))
+    )
+    api_client = httpx.Client(
+        transport=httpx.MockTransport(api_handler or (lambda request: httpx.Response(200, json={"data": {}})))
+    )
     signer = EIP712PermitSigner(settings.permit_signing_private_key)
     return CircleDeveloperControlledWalletProvider(settings, signer, client=api_client, rpc_client=rpc_client)
 
@@ -52,9 +56,24 @@ def test_circle_refuses_any_chain_other_than_arc_testnet():
 
 def test_circle_status_requires_complete_and_reads_the_reported_fee():
     responses = [
-        httpx.Response(200, json={"data": {"transaction": {"state": "CONFIRMED", "txHash": "0xabc", "networkFee": "0.01"}}}),
-        httpx.Response(200, json={"data": {"transaction": {"state": "COMPLETE", "txHash": "0xdef", "networkFee": "0.01"}}}),
-        httpx.Response(200, json={"data": {"transaction": {"state": "COMPLETE", "txHash": "0x123", "networkFeeUsdc": {"currency": "USDC", "decimals": 6, "amount": "0.01"}}}}),
+        httpx.Response(
+            200, json={"data": {"transaction": {"state": "CONFIRMED", "txHash": "0xabc", "networkFee": "0.01"}}}
+        ),
+        httpx.Response(
+            200, json={"data": {"transaction": {"state": "COMPLETE", "txHash": "0xdef", "networkFee": "0.01"}}}
+        ),
+        httpx.Response(
+            200,
+            json={
+                "data": {
+                    "transaction": {
+                        "state": "COMPLETE",
+                        "txHash": "0x123",
+                        "networkFeeUsdc": {"currency": "USDC", "decimals": 6, "amount": "0.01"},
+                    }
+                }
+            },
+        ),
     ]
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -79,12 +98,13 @@ def test_circle_reads_the_live_scalar_fee_at_native_precision():
     guard call that followed it. Refusing this scalar left the settlement unbookable, so the
     ledger writeback disabled itself with NETWORK_FEE_UNAVAILABLE.
     """
-    assert CircleDeveloperControlledWalletProvider._fee_units(
-        {"networkFee": "0.012782809774011913"}
-    ) == 12_783
-    assert CircleDeveloperControlledWalletProvider._fee_units(
-        {"networkFeeUsdc": {"currency": "USDC", "decimals": 18, "amount": "0.016327586196192114"}}
-    ) == 16_328
+    assert CircleDeveloperControlledWalletProvider._fee_units({"networkFee": "0.012782809774011913"}) == 12_783
+    assert (
+        CircleDeveloperControlledWalletProvider._fee_units(
+            {"networkFeeUsdc": {"currency": "USDC", "decimals": 18, "amount": "0.016327586196192114"}}
+        )
+        == 16_328
+    )
 
 
 def test_circle_never_invents_a_fee_it_cannot_read():

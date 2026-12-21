@@ -38,7 +38,6 @@ from Crypto.PublicKey import RSA
 from eth_account import Account
 from eth_utils import to_checksum_address
 
-from .crypto_utils import encrypt_circle_entity_secret
 from .domain import ARC_TESTNET_CHAIN_ID, ARC_TESTNET_USDC, USDC_SCALE
 from .evm import encode_used, selector
 
@@ -46,10 +45,10 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 
 # Budget caps for the locally deployed guard. Deliberately finite so a local run exercises the
 # same on-chain limits the real deployment enforces; a test can pass tighter values.
-DEMO_PER_PAYMENT_CAP = 1_000 * USDC_SCALE          # 1,000 USDC in a single payment
-DEMO_EPOCH_CAP = 10_000 * USDC_SCALE               # 10,000 USDC per epoch across all suppliers
-DEMO_RECIPIENT_EPOCH_CAP = 5_000 * USDC_SCALE      # 5,000 USDC per supplier per epoch
-DEMO_EPOCH_LENGTH = 86_400                         # one day
+DEMO_PER_PAYMENT_CAP = 1_000 * USDC_SCALE  # 1,000 USDC in a single payment
+DEMO_EPOCH_CAP = 10_000 * USDC_SCALE  # 10,000 USDC per epoch across all suppliers
+DEMO_RECIPIENT_EPOCH_CAP = 5_000 * USDC_SCALE  # 5,000 USDC per supplier per epoch
+DEMO_EPOCH_LENGTH = 86_400  # one day
 EPOCH_SPENT_SELECTOR = "0x" + selector("epochSpent(uint64)").hex()
 ARTIFACT_DIR = REPO_ROOT / "out"
 DEFAULT_WALLET_KEY = "0x" + "5c" * 32
@@ -92,7 +91,7 @@ class AnvilChain:
         self.guard_address: str | None = None
 
     # -- lifecycle ---------------------------------------------------------------------
-    def start(self, timeout: float = 30.0) -> "AnvilChain":
+    def start(self, timeout: float = 30.0) -> AnvilChain:
         if shutil.which(self.binary) is None:
             raise FakeExecutorError(f"{self.binary} is not installed; install Foundry to run the fake executor")
         self.process = subprocess.Popen(
@@ -134,7 +133,7 @@ class AnvilChain:
                 self.process.kill()
         self.process = None
 
-    def __enter__(self) -> "AnvilChain":
+    def __enter__(self) -> AnvilChain:
         return self.start()
 
     def __exit__(self, *exc) -> None:
@@ -258,7 +257,9 @@ class AnvilChain:
 
     def epoch_spent(self, epoch: int = 0) -> int:
         """Budget consumed in an epoch, read from the deployed guard."""
-        word = self.rpc("eth_call", [{"to": self.guard_address, "data": EPOCH_SPENT_SELECTOR + _word(hex(epoch))}, "latest"])
+        word = self.rpc(
+            "eth_call", [{"to": self.guard_address, "data": EPOCH_SPENT_SELECTOR + _word(hex(epoch))}, "latest"]
+        )
         return int(word, 16)
 
     def set_code(self, address: str, code: str) -> None:
@@ -335,7 +336,7 @@ class FakeCircleApi:
         self._thread: threading.Thread | None = None
 
     # -- lifecycle ---------------------------------------------------------------------
-    def start(self) -> "FakeCircleApi":
+    def start(self) -> FakeCircleApi:
         api = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -358,12 +359,19 @@ class FakeCircleApi:
                     return self._send(200, {"data": {"publicKey": api.rsa_key.publickey().export_key().decode()}})
                 if "/wallets/" in path:
                     wallet_id = path.rsplit("/", 1)[-1]
-                    return self._send(200, {"data": {"wallet": {
-                        "id": wallet_id,
-                        "address": api.chain.wallet.address,
-                        "blockchain": api.state.expected_blockchain,
-                        "accountType": api.state.account_type,
-                    }}})
+                    return self._send(
+                        200,
+                        {
+                            "data": {
+                                "wallet": {
+                                    "id": wallet_id,
+                                    "address": api.chain.wallet.address,
+                                    "blockchain": api.state.expected_blockchain,
+                                    "accountType": api.state.account_type,
+                                }
+                            }
+                        },
+                    )
                 if "/transactions/" in path:
                     tx_id = path.rsplit("/", 1)[-1]
                     return self._send(200, api.transaction_payload(tx_id))
@@ -410,7 +418,7 @@ class FakeCircleApi:
             self._server.server_close()
         self._server = None
 
-    def __enter__(self) -> "FakeCircleApi":
+    def __enter__(self) -> FakeCircleApi:
         return self.start()
 
     def __exit__(self, *exc) -> None:
@@ -503,7 +511,7 @@ def main() -> None:
         print("")
         print("Point a local backend at it with:")
         print("  PAYMENT_PROVIDER=circle")
-        print(f"  CIRCLE_API_KEY=fake-circle-key")
+        print("  CIRCLE_API_KEY=fake-circle-key")
         print(f"  CIRCLE_ENTITY_SECRET={DEFAULT_ENTITY_SECRET}")
         print(f"  CIRCLE_WALLET_ID={api.state.wallet_id}")
         print(f"  CIRCLE_WALLET_ADDRESS={chain.wallet.address}")

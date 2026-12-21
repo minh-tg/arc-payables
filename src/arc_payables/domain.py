@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from enum import StrEnum
 from typing import Any
@@ -86,6 +86,7 @@ def network_label(chain_id: int | None) -> str:
     network = network_for_chain_id(chain_id)
     return network.label if network else f"chain {chain_id}"
 
+
 #: Accounting states in which a payable may be paid. One definition, three readers: the
 #: deterministic policy, the advisory agent, and the connector's own discovery, so discovery
 #: cannot surface something the policy would refuse on its state alone. A partly paid invoice is
@@ -115,7 +116,7 @@ def retry_backoff_seconds(attempts: int, *, base: int = 60, cap: int = 3600) -> 
 
 
 def utcnow() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 def usdc_to_units(value: Decimal | str | int) -> int:

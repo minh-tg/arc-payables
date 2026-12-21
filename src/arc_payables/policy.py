@@ -4,11 +4,13 @@ import hashlib
 import statistics
 import unicodedata
 from dataclasses import asdict
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
 from .domain import (
+    PAYABLE_INVOICE_STATUSES,
+    USDC_SCALE,
     AccountingEvidence,
     ConfidenceAssessment,
     Decision,
@@ -16,12 +18,10 @@ from .domain import (
     EvidenceRef,
     InvoiceHistory,
     InvoiceRecord,
-    PAYABLE_INVOICE_STATUSES,
     PolicyCheck,
     ScreeningStatus,
     SettledPayment,
     TreasurySnapshot,
-    USDC_SCALE,
     WorkflowState,
     is_evm_address,
     units_to_usdc,
@@ -49,14 +49,12 @@ OVERRIDABLE_CHECKS = {
     "cash_reserve",
     "missing_purchase_order",
     "missing_receipt",
-
     "purchase_order_match",
     "receipt_match",
     "invoice_line_total",
     "supplier_record_changed",
     "supplier_wallet_changed",
     "amount_outlier",
-
 }
 
 #: Risk signals that are notes only. A passed advisory check never opens a case, an alert or an
@@ -132,14 +130,16 @@ def accounting_source_consistency(
             if settlement_units is not None
             else None
         )
-    present = all((
-        accounting.source_invoice_amount_units is not None,
-        accounting.source_invoice_currency,
-        accounting.source_invoice_number,
-        accounting.source_supplier_id,
-        accounting.source_invoice_id,
-        accounting.source_invoice_lines,
-    ))
+    present = all(
+        (
+            accounting.source_invoice_amount_units is not None,
+            accounting.source_invoice_currency,
+            accounting.source_invoice_number,
+            accounting.source_supplier_id,
+            accounting.source_invoice_id,
+            accounting.source_invoice_lines,
+        )
+    )
     matches = bool(
         present
         and target_currency
@@ -163,12 +163,13 @@ def accounting_source_consistency(
 
 def _normalized_lines(lines) -> list:
     return sorted(
-        (line.item_code, Decimal(line.quantity), line.amount_units, line.purchase_order_line_id or "")
-        for line in lines
+        (line.item_code, Decimal(line.quantity), line.amount_units, line.purchase_order_line_id or "") for line in lines
     )
 
 
-def compute_evidence_hash(invoice: InvoiceRecord, accounting: AccountingEvidence, treasury: TreasurySnapshot, screening: ScreeningResult) -> str:
+def compute_evidence_hash(
+    invoice: InvoiceRecord, accounting: AccountingEvidence, treasury: TreasurySnapshot, screening: ScreeningResult
+) -> str:
     payload = _reviewed_evidence(invoice, accounting, screening)
     payload["treasury"] = {
         "balance_units": treasury.balance_units,
@@ -185,10 +186,14 @@ def compute_review_hash(invoice: InvoiceRecord, accounting: AccountingEvidence, 
     checked at payment time by the reserve check, and an approval that waived the reserve is bound to
     the full evidence hash instead.
     """
-    return "0x" + hashlib.sha256(canonical_json(_reviewed_evidence(invoice, accounting, screening)).encode()).hexdigest()
+    return (
+        "0x" + hashlib.sha256(canonical_json(_reviewed_evidence(invoice, accounting, screening)).encode()).hexdigest()
+    )
 
 
-def _reviewed_evidence(invoice: InvoiceRecord, accounting: AccountingEvidence, screening: ScreeningResult) -> dict[str, Any]:
+def _reviewed_evidence(
+    invoice: InvoiceRecord, accounting: AccountingEvidence, screening: ScreeningResult
+) -> dict[str, Any]:
     supplier = accounting.supplier
     payload = {
         "invoice_id": invoice.id,
@@ -403,16 +408,18 @@ def _duplicate_number_checks(
             "duplicate_invoice_number",
             matched.invoice_number,
         )
-        checks.append(PolicyCheck(
-            "duplicate_number_same_supplier",
-            False,
-            "Invoice number matches "
-            f"{matched.purchase_invoice_id or matched.invoice_number} from the same supplier after ignoring case, "
-            "spaces, punctuation and leading zeros. Resolve the source record; a reviewer cannot clear this.",
-            (invoice_ref, matched_ref),
-            False,
-            False,
-        ))
+        checks.append(
+            PolicyCheck(
+                "duplicate_number_same_supplier",
+                False,
+                "Invoice number matches "
+                f"{matched.purchase_invoice_id or matched.invoice_number} from the same supplier after ignoring case, "
+                "spaces, punctuation and leading zeros. Resolve the source record; a reviewer cannot clear this.",
+                (invoice_ref, matched_ref),
+                False,
+                False,
+            )
+        )
     ordered = sorted(other, key=lambda item: (item.invoice_number, item.id))
     if ordered:
         matched = ordered[0]
@@ -422,13 +429,15 @@ def _duplicate_number_checks(
             "invoice_number",
             matched.invoice_number,
         )
-        checks.append(PolicyCheck(
-            "duplicate_number_other_supplier",
-            True,
-            f"The same invoice number exists for another supplier ({matched.purchase_invoice_id or matched.invoice_number}). "
-            "Different suppliers can use the same numbers.",
-            (invoice_ref, other_ref),
-        ))
+        checks.append(
+            PolicyCheck(
+                "duplicate_number_other_supplier",
+                True,
+                f"The same invoice number exists for another supplier ({matched.purchase_invoice_id or matched.invoice_number}). "
+                "Different suppliers can use the same numbers.",
+                (invoice_ref, other_ref),
+            )
+        )
     return checks
 
 
@@ -497,47 +506,56 @@ def _amount_history_checks(
     minimum = settings.risk_history_min_paid_count
     cutoff = today - timedelta(days=window)
     settled = [
-        payment for payment in history.settled_payments
+        payment
+        for payment in history.settled_payments
         if payment.supplier_id == invoice.supplier_id and cutoff <= payment.settled_on <= today
     ]
     if len(settled) < minimum:
-        return [PolicyCheck(
-            "history_insufficient",
-            True,
-            f"Only {len(settled)} settled payments in the last {window} days; {minimum} are needed to compare "
-            "amounts. No amount check was applied.",
-            (amount_ref,),
-        )]
+        return [
+            PolicyCheck(
+                "history_insufficient",
+                True,
+                f"Only {len(settled)} settled payments in the last {window} days; {minimum} are needed to compare "
+                "amounts. No amount check was applied.",
+                (amount_ref,),
+            )
+        ]
     target = converter.settlement_amount_usdc(invoice.amount_units, invoice.currency)
     if target is None or target <= 0:
-        return [PolicyCheck(
-            "history_insufficient",
-            True,
-            "This invoice's amount has no configured USDC settlement rate, so no amount check was applied.",
-            (amount_ref,),
-        )]
+        return [
+            PolicyCheck(
+                "history_insufficient",
+                True,
+                "This invoice's amount has no configured USDC settlement rate, so no amount check was applied.",
+                (amount_ref,),
+            )
+        ]
     median = Decimal(str(statistics.median(payment.amount_units for payment in settled)))
     if median <= 0:
-        return [PolicyCheck(
-            "history_insufficient",
-            True,
-            "The supplier's settled median is zero, so no amount check was applied.",
-            (amount_ref,),
-        )]
+        return [
+            PolicyCheck(
+                "history_insufficient",
+                True,
+                "The supplier's settled median is zero, so no amount check was applied.",
+                (amount_ref,),
+            )
+        ]
     multiple = Decimal(target) / median
     if multiple <= settings.risk_amount_outlier_multiple:
         return []
     acknowledged = _human_ack(approval, "amount_outlier")
-    return [PolicyCheck(
-        "amount_outlier",
-        acknowledged,
-        f"This amount is {multiple:.1f} times the supplier median of {_usdc_two(median)} USDC over "
-        f"{len(settled)} settled payments in {window} days. The review limit is "
-        f"{settings.risk_amount_outlier_multiple.normalize()} times.",
-        (amount_ref,),
-        True,
-        True,
-    )]
+    return [
+        PolicyCheck(
+            "amount_outlier",
+            acknowledged,
+            f"This amount is {multiple:.1f} times the supplier median of {_usdc_two(median)} USDC over "
+            f"{len(settled)} settled payments in {window} days. The review limit is "
+            f"{settings.risk_amount_outlier_multiple.normalize()} times.",
+            (amount_ref,),
+            True,
+            True,
+        )
+    ]
 
 
 def _supplier_record_changed_check(
@@ -592,8 +610,10 @@ def _supplier_wallet_changed_check(supplier, history: InvoiceHistory, approval, 
     current = (supplier.approved_wallet or "").lower()
     if current in previous:
         return PolicyCheck(
-            "supplier_wallet_changed", True,
-            "The trusted wallet is the one this supplier was last paid at.", (wallet_ref,),
+            "supplier_wallet_changed",
+            True,
+            "The trusted wallet is the one this supplier was last paid at.",
+            (wallet_ref,),
         )
     acknowledged = _human_ack(approval, "supplier_wallet_changed")
     detail = (
@@ -639,19 +659,42 @@ class DeterministicPolicy:
             return ref_id
 
         inv = ref(f"invoice:{invoice.id}", "invoice_record", "invoice_id", invoice.id)
-        amount_ref = ref(f"invoice:{invoice.id}:amount", "invoice_record", "amount", f"{units_to_usdc(invoice.amount_units)} {invoice.currency.upper()}")
+        amount_ref = ref(
+            f"invoice:{invoice.id}:amount",
+            "invoice_record",
+            "amount",
+            f"{units_to_usdc(invoice.amount_units)} {invoice.currency.upper()}",
+        )
         due_ref = ref(f"invoice:{invoice.id}:due", "invoice_record", "due_date", invoice.due_date.isoformat())
         status_ok = accounting.invoice_status.upper() in PAYABLE_INVOICE_STATUSES
-        checks.append(PolicyCheck("invoice_payable", status_ok, f"Accounting invoice state is {accounting.invoice_status}.", (inv,)))
+        checks.append(
+            PolicyCheck(
+                "invoice_payable", status_ok, f"Accounting invoice state is {accounting.invoice_status}.", (inv,)
+            )
+        )
         if not status_ok:
             missing.append("A submitted, outstanding Purchase Invoice is required.")
 
         duplicate_ok = accounting.duplicate_invoice_id is None
         duplicate_refs = (inv,)
         if accounting.duplicate_invoice_id:
-            duplicate_refs = (ref(f"erp:purchase-invoice:{accounting.duplicate_invoice_id}", "accounting_connector", "duplicate_invoice", accounting.duplicate_invoice_id),)
+            duplicate_refs = (
+                ref(
+                    f"erp:purchase-invoice:{accounting.duplicate_invoice_id}",
+                    "accounting_connector",
+                    "duplicate_invoice",
+                    accounting.duplicate_invoice_id,
+                ),
+            )
             conflicts.append("An existing accounting invoice has the same supplier invoice reference.")
-        checks.append(PolicyCheck("duplicate_invoice", duplicate_ok, "No matching duplicate invoice was found." if duplicate_ok else "A duplicate invoice reference exists.", duplicate_refs))
+        checks.append(
+            PolicyCheck(
+                "duplicate_invoice",
+                duplicate_ok,
+                "No matching duplicate invoice was found." if duplicate_ok else "A duplicate invoice reference exists.",
+                duplicate_refs,
+            )
+        )
         if history is not None:
             duplicate_number_checks = _duplicate_number_checks(invoice, history, self.settings, today, inv, ref)
             checks.extend(duplicate_number_checks)
@@ -666,20 +709,26 @@ class DeterministicPolicy:
             recipient = None
         else:
             supplier_ref = ref(f"supplier:{supplier.id}", "trusted_supplier_record", "supplier_id", supplier.id)
-            wallet_ref = ref(f"supplier:{supplier.id}:wallet", "trusted_supplier_record", "approved_wallet", supplier.approved_wallet)
-            checks.append(PolicyCheck("supplier_record", True, "Trusted supplier record was retrieved.", (supplier_ref,)))
+            wallet_ref = ref(
+                f"supplier:{supplier.id}:wallet", "trusted_supplier_record", "approved_wallet", supplier.approved_wallet
+            )
+            checks.append(
+                PolicyCheck("supplier_record", True, "Trusted supplier record was retrieved.", (supplier_ref,))
+            )
             if supplier.payment_blocked:
                 # Non-overridable on purpose. A supplier the accounting system has blocked is a
                 # decision a finance team already took, and this system should not be able to
                 # second-guess it, least of all through an approval form.
-                checks.append(PolicyCheck(
-                    "supplier_blocked",
-                    False,
-                    f"Payment is blocked by the accounting system: {supplier.blocked_reason or 'the supplier is on hold or disabled'}.",
-                    (supplier_ref,),
-                    False,
-                    False,
-                ))
+                checks.append(
+                    PolicyCheck(
+                        "supplier_blocked",
+                        False,
+                        f"Payment is blocked by the accounting system: {supplier.blocked_reason or 'the supplier is on hold or disabled'}.",
+                        (supplier_ref,),
+                        False,
+                        False,
+                    )
+                )
                 missing.append("Clear the supplier's hold or disabled state in the accounting system.")
             recipient = supplier.approved_wallet
             wallet_address_valid = is_evm_address(supplier.approved_wallet)
@@ -696,7 +745,16 @@ class DeterministicPolicy:
                     else "Approved supplier wallet is missing, invalid, or unverified."
                 )
             )
-            checks.append(PolicyCheck("wallet_unverified", wallet_ok or wallet_acknowledged, wallet_detail, (wallet_ref,), wallet_human or not wallet_address_valid, wallet_human))
+            checks.append(
+                PolicyCheck(
+                    "wallet_unverified",
+                    wallet_ok or wallet_acknowledged,
+                    wallet_detail,
+                    (wallet_ref,),
+                    wallet_human or not wallet_address_valid,
+                    wallet_human,
+                )
+            )
             if not supplier.approved_wallet:
                 missing.append("Verified approved supplier wallet address.")
             elif not supplier.wallet_verified and not _human_ack(current_approval, "wallet_unverified"):
@@ -708,7 +766,9 @@ class DeterministicPolicy:
                     if not wallet_changed.passed:
                         conflicts.append("The trusted wallet differs from where this supplier was last paid.")
                         missing.append("Human confirmation of the supplier's changed wallet.")
-            record_changed = _supplier_record_changed_check(supplier, self.settings, current_approval, today, wallet_ref)
+            record_changed = _supplier_record_changed_check(
+                supplier, self.settings, current_approval, today, wallet_ref
+            )
             if record_changed is not None:
                 checks.append(record_changed)
                 if not record_changed.passed:
@@ -716,27 +776,51 @@ class DeterministicPolicy:
 
             candidate_ref: str | None = None
             if invoice.invoice_payee_address:
-                candidate_ref = ref(f"invoice:{invoice.id}:payee", "untrusted_invoice_field", "payee_address", invoice.invoice_payee_address)
+                candidate_ref = ref(
+                    f"invoice:{invoice.id}:payee",
+                    "untrusted_invoice_field",
+                    "payee_address",
+                    invoice.invoice_payee_address,
+                )
             if not invoice.invoice_payee_address:
                 # No redirect is being attempted, and the destination is taken only from the
                 # trusted supplier record, so an absent payee field is not a payment risk.
-                checks.append(PolicyCheck(
-                    "payee_mismatch",
-                    True,
-                    "Invoice carries no payee field; the destination is taken only from the trusted supplier record.",
-                    (wallet_ref,),
-                ))
+                checks.append(
+                    PolicyCheck(
+                        "payee_mismatch",
+                        True,
+                        "Invoice carries no payee field; the destination is taken only from the trusted supplier record.",
+                        (wallet_ref,),
+                    )
+                )
             else:
                 matches = bool(recipient) and invoice.invoice_payee_address.lower() == recipient.lower()
                 acknowledged = _human_ack(current_approval, "payee_mismatch")
-                checks.append(PolicyCheck("payee_mismatch", matches or acknowledged, "Invoice payee matches the trusted supplier wallet." if matches else ("Reviewer acknowledged the mismatch; destination remains the trusted Supplier record." if acknowledged else "Invoice payee differs from the trusted Supplier wallet; invoice address cannot be a payment destination."), tuple([wallet_ref, candidate_ref] if candidate_ref else [wallet_ref]), not matches, not matches))
+                checks.append(
+                    PolicyCheck(
+                        "payee_mismatch",
+                        matches or acknowledged,
+                        "Invoice payee matches the trusted supplier wallet."
+                        if matches
+                        else (
+                            "Reviewer acknowledged the mismatch; destination remains the trusted Supplier record."
+                            if acknowledged
+                            else "Invoice payee differs from the trusted Supplier wallet; invoice address cannot be a payment destination."
+                        ),
+                        tuple([wallet_ref, candidate_ref] if candidate_ref else [wallet_ref]),
+                        not matches,
+                        not matches,
+                    )
+                )
                 if not matches:
                     conflicts.append("Invoice payee differs from the approved supplier wallet.")
                     if not acknowledged:
                         missing.append("Human review of the invoice/supplier wallet mismatch.")
 
         if history is not None:
-            history_checks = _amount_history_checks(invoice, history, self.converter, self.settings, current_approval, today, amount_ref)
+            history_checks = _amount_history_checks(
+                invoice, history, self.converter, self.settings, current_approval, today, amount_ref
+            )
             checks.extend(history_checks)
             if any(not check.passed for check in history_checks):
                 missing.append("Human review of the amount above this supplier's settled history.")
@@ -748,7 +832,22 @@ class DeterministicPolicy:
         lines_total = sum(line.amount_units for line in invoice.lines)
         line_total_match = bool(invoice.lines) and lines_total == invoice.amount_units
         line_total_waived = line_total_match or _human_ack(current_approval, "invoice_line_total")
-        checks.append(PolicyCheck("invoice_line_total", line_total_waived, "Invoice line amounts equal the invoice total." if line_total_match else ("A reviewer waived the invoice line totals; the billed amount is unchanged." if line_total_waived else "Invoice line amounts are missing or do not equal the invoice total."), (invoice_lines_ref, amount_ref), not line_total_match, not line_total_match))
+        checks.append(
+            PolicyCheck(
+                "invoice_line_total",
+                line_total_waived,
+                "Invoice line amounts equal the invoice total."
+                if line_total_match
+                else (
+                    "A reviewer waived the invoice line totals; the billed amount is unchanged."
+                    if line_total_waived
+                    else "Invoice line amounts are missing or do not equal the invoice total."
+                ),
+                (invoice_lines_ref, amount_ref),
+                not line_total_match,
+                not line_total_match,
+            )
+        )
         if not line_total_match:
             conflicts.append("Invoice line total does not equal the billed amount.")
             missing.append("Reconciled invoice line amounts.")
@@ -763,30 +862,38 @@ class DeterministicPolicy:
             # A captured invoice is not payable until a human matches it to an ERPNext payable.
             # This is a business step, not an exception a reviewer can wave through, so it is
             # reported as its own non-overridable check instead of a data mismatch.
-            checks.append(PolicyCheck(
-                "erp_link_required",
-                False,
-                "No ERPNext payable record is linked to this invoice.",
-                (inv, source_invoice_ref),
-                False,
-                False,
-            ))
+            checks.append(
+                PolicyCheck(
+                    "erp_link_required",
+                    False,
+                    "No ERPNext payable record is linked to this invoice.",
+                    (inv, source_invoice_ref),
+                    False,
+                    False,
+                )
+            )
             missing.append(
                 "Link this captured invoice to an ERPNext payable record before it can be paid "
                 "(POST /invoices/{invoice_id}/link)."
             )
         if accounting.invoice_linked:
-            source_invoice_matches, source_invoice_detail = accounting_source_consistency(invoice, accounting, self.converter)
-            checks.append(PolicyCheck(
-                "accounting_invoice_match",
-                source_invoice_matches,
-                source_invoice_detail,
-                (source_invoice_ref, amount_ref, invoice_lines_ref),
-                not source_invoice_matches,
-                False,
-            ))
+            source_invoice_matches, source_invoice_detail = accounting_source_consistency(
+                invoice, accounting, self.converter
+            )
+            checks.append(
+                PolicyCheck(
+                    "accounting_invoice_match",
+                    source_invoice_matches,
+                    source_invoice_detail,
+                    (source_invoice_ref, amount_ref, invoice_lines_ref),
+                    not source_invoice_matches,
+                    False,
+                )
+            )
             if not source_invoice_matches:
-                conflicts.append("Invoice amount, currency, supplier reference, or line items differ from the accounting source.")
+                conflicts.append(
+                    "Invoice amount, currency, supplier reference, or line items differ from the accounting source."
+                )
                 missing.append("Matching linked Purchase Invoice data from the accounting system.")
 
         po_refs: list[str] = []
@@ -798,7 +905,10 @@ class DeterministicPolicy:
             for line in order.lines:
                 order_items[line.id] = line
         if accounting.purchase_orders:
-            supplier_po_match = supplier is not None and all(po.supplier_id == supplier.id and po.status.upper() in PURCHASE_ORDER_STATUSES_PAYABLE for po in accounting.purchase_orders)
+            supplier_po_match = supplier is not None and all(
+                po.supplier_id == supplier.id and po.status.upper() in PURCHASE_ORDER_STATUSES_PAYABLE
+                for po in accounting.purchase_orders
+            )
             po_lines_match = bool(invoice.lines) and all(
                 line.purchase_order_line_id in order_items
                 and order_items[line.purchase_order_line_id].item_code == line.item_code
@@ -810,10 +920,36 @@ class DeterministicPolicy:
             if not po_lines_match:
                 conflicts.append("Purchase Order line, item, or amount does not support the invoice.")
             po_waived = po_ok or _human_ack(current_approval, "purchase_order_match")
-            checks.append(PolicyCheck("purchase_order_match", po_waived, "Purchase Order supplier and line amounts match." if po_ok else ("A reviewer waived the Purchase Order comparison; the destination and amount are unchanged." if po_waived else "Purchase Order evidence is inconsistent or incomplete."), tuple(po_refs), not po_ok, not po_ok))
+            checks.append(
+                PolicyCheck(
+                    "purchase_order_match",
+                    po_waived,
+                    "Purchase Order supplier and line amounts match."
+                    if po_ok
+                    else (
+                        "A reviewer waived the Purchase Order comparison; the destination and amount are unchanged."
+                        if po_waived
+                        else "Purchase Order evidence is inconsistent or incomplete."
+                    ),
+                    tuple(po_refs),
+                    not po_ok,
+                    not po_ok,
+                )
+            )
         else:
             po_missing_waived = _human_ack(current_approval, "missing_purchase_order")
-            checks.append(PolicyCheck("missing_purchase_order", po_missing_waived, "No Purchase Order evidence was found." if not po_missing_waived else "A reviewer waived the missing Purchase Order; the destination and amount are unchanged.", (), True, True))
+            checks.append(
+                PolicyCheck(
+                    "missing_purchase_order",
+                    po_missing_waived,
+                    "No Purchase Order evidence was found."
+                    if not po_missing_waived
+                    else "A reviewer waived the missing Purchase Order; the destination and amount are unchanged.",
+                    (),
+                    True,
+                    True,
+                )
+            )
             missing.append("Purchase Order evidence.")
 
         for receipt in accounting.receipts:
@@ -822,23 +958,52 @@ class DeterministicPolicy:
         if accounting.receipts:
             received: dict[str, Decimal] = {}
             for receipt in accounting.receipts:
-                if receipt.status.upper() not in RECEIPT_STATUSES_PAYABLE or (supplier and receipt.supplier_id != supplier.id):
+                if receipt.status.upper() not in RECEIPT_STATUSES_PAYABLE or (
+                    supplier and receipt.supplier_id != supplier.id
+                ):
                     conflicts.append(f"Receipt {receipt.id} is not submitted or is for a different supplier.")
                     continue
                 for line in receipt.lines:
                     key = line.purchase_order_line_id or f"item:{line.item_code}"
                     received[key] = received.get(key, Decimal(0)) + Decimal(line.quantity)
             receipt_match = bool(invoice.lines) and all(
-                received.get(line.purchase_order_line_id or f"item:{line.item_code}", Decimal(0)) >= Decimal(line.quantity)
+                received.get(line.purchase_order_line_id or f"item:{line.item_code}", Decimal(0))
+                >= Decimal(line.quantity)
                 for line in invoice.lines
             )
             receipt_waived = receipt_match or _human_ack(current_approval, "receipt_match")
-            checks.append(PolicyCheck("receipt_match", receipt_waived, "Receipt quantities cover the invoiced lines." if receipt_match else ("A reviewer waived the receipt comparison; the destination and amount are unchanged." if receipt_waived else "Receipt evidence is missing, incomplete, or conflicts with billed quantities."), tuple(receipt_refs), not receipt_match, not receipt_match))
+            checks.append(
+                PolicyCheck(
+                    "receipt_match",
+                    receipt_waived,
+                    "Receipt quantities cover the invoiced lines."
+                    if receipt_match
+                    else (
+                        "A reviewer waived the receipt comparison; the destination and amount are unchanged."
+                        if receipt_waived
+                        else "Receipt evidence is missing, incomplete, or conflicts with billed quantities."
+                    ),
+                    tuple(receipt_refs),
+                    not receipt_match,
+                    not receipt_match,
+                )
+            )
             if not receipt_match:
                 conflicts.append("Receipt quantities do not cover all invoiced quantities.")
         else:
             receipt_missing_waived = _human_ack(current_approval, "missing_receipt")
-            checks.append(PolicyCheck("missing_receipt", receipt_missing_waived, "No Purchase Receipt evidence was found." if not receipt_missing_waived else "A reviewer waived the missing Purchase Receipt; the destination and amount are unchanged.", (), True, True))
+            checks.append(
+                PolicyCheck(
+                    "missing_receipt",
+                    receipt_missing_waived,
+                    "No Purchase Receipt evidence was found."
+                    if not receipt_missing_waived
+                    else "A reviewer waived the missing Purchase Receipt; the destination and amount are unchanged.",
+                    (),
+                    True,
+                    True,
+                )
+            )
             missing.append("Purchase Receipt evidence.")
 
         currency_ok = self.converter.settlement_amount_usdc(invoice.amount_units, invoice.currency) is not None
@@ -852,11 +1017,18 @@ class DeterministicPolicy:
             )
         else:
             currency_detail = f"{invoice.currency.upper()} has no explicitly configured USDC settlement rate."
-        checks.append(PolicyCheck("settlement_currency", currency_ok, currency_detail, (amount_ref,), not currency_ok, False))
+        checks.append(
+            PolicyCheck("settlement_currency", currency_ok, currency_detail, (amount_ref,), not currency_ok, False)
+        )
         if not currency_ok:
             missing.append("Explicit currency conversion configuration; MVP accepts USDC-denominated invoices only.")
 
-        balance_ref = ref(treasury.evidence_id, treasury.source, "usdc_balance", f"{units_to_usdc(treasury.balance_units)} USDC at {treasury.captured_at.isoformat()}")
+        balance_ref = ref(
+            treasury.evidence_id,
+            treasury.source,
+            "usdc_balance",
+            f"{units_to_usdc(treasury.balance_units)} USDC at {treasury.captured_at.isoformat()}",
+        )
         amount_units = self.converter.settlement_amount_usdc(invoice.amount_units, invoice.currency) or 0
         # The automatic limit is scaled by the counterparty's risk tier, so an unclear
         # screening result buys a smaller unattended payment rather than a refusal. Tiering
@@ -867,7 +1039,9 @@ class DeterministicPolicy:
         # When the operator opts into reduced-limit handling, the screening check below stops
         # requiring a human for the unclear tiers and this check carries the consequence.
         tier_limited = tier == "medium" and self.settings.screening_medium_tier_handling == "limit"
-        limit_units = effective_limit_units(self.settings, screening.status) if tier_limited else self.settings.max_invoice_units
+        limit_units = (
+            effective_limit_units(self.settings, screening.status) if tier_limited else self.settings.max_invoice_units
+        )
         over_limit = amount_units > limit_units
         if limit_units == self.settings.max_invoice_units:
             limit_detail = (
@@ -883,39 +1057,75 @@ class DeterministicPolicy:
                 else f"Invoice exceeds the reduced {units_to_usdc(limit_units)} USDC automatic limit for risk tier "
                 f"{tier} (full limit {self.settings.max_invoice_usdc} USDC)."
             )
-        checks.append(PolicyCheck("amount_limit", not over_limit or _human_ack(current_approval, "amount_limit"), limit_detail, (amount_ref,), over_limit, over_limit))
+        checks.append(
+            PolicyCheck(
+                "amount_limit",
+                not over_limit or _human_ack(current_approval, "amount_limit"),
+                limit_detail,
+                (amount_ref,),
+                over_limit,
+                over_limit,
+            )
+        )
         if over_limit and not _human_ack(current_approval, "amount_limit"):
             missing.append("Human approval for amount above configured automatic limit.")
 
         reserve_breach = amount_units <= 0 or treasury.balance_units - amount_units < self.settings.min_reserve_units
-        checks.append(PolicyCheck("cash_reserve", not reserve_breach or _human_ack(current_approval, "cash_reserve"), f"Post-payment balance preserves the {self.settings.min_reserve_usdc} USDC reserve." if not reserve_breach else f"Payment would leave less than the configured {self.settings.min_reserve_usdc} USDC reserve.", (balance_ref, amount_ref), reserve_breach, reserve_breach))
+        checks.append(
+            PolicyCheck(
+                "cash_reserve",
+                not reserve_breach or _human_ack(current_approval, "cash_reserve"),
+                f"Post-payment balance preserves the {self.settings.min_reserve_usdc} USDC reserve."
+                if not reserve_breach
+                else f"Payment would leave less than the configured {self.settings.min_reserve_usdc} USDC reserve.",
+                (balance_ref, amount_ref),
+                reserve_breach,
+                reserve_breach,
+            )
+        )
         if reserve_breach and not _human_ack(current_approval, "cash_reserve"):
             missing.append("Human review of the configured cash-reserve breach.")
 
-        from datetime import datetime, timezone
-        age_seconds = (datetime.now(timezone.utc) - treasury.captured_at).total_seconds()
+        from datetime import datetime
+
+        age_seconds = (datetime.now(UTC) - treasury.captured_at).total_seconds()
         fresh = 0 <= age_seconds <= self.settings.max_treasury_snapshot_age_seconds
-        checks.append(PolicyCheck("treasury_fresh", fresh, "Treasury snapshot is fresh." if fresh else "Treasury snapshot is stale or timestamped in the future." , (balance_ref,), not fresh, False))
+        checks.append(
+            PolicyCheck(
+                "treasury_fresh",
+                fresh,
+                "Treasury snapshot is fresh." if fresh else "Treasury snapshot is stale or timestamped in the future.",
+                (balance_ref,),
+                not fresh,
+                False,
+            )
+        )
         if not fresh:
             missing.append("Current treasury balance snapshot.")
 
-        screen_ref = ref(f"screening:{supplier.id if supplier else invoice.supplier_id}", f"screening_provider:{screening.provider}", "address_screening", screening.status.value)
+        screen_ref = ref(
+            f"screening:{supplier.id if supplier else invoice.supplier_id}",
+            f"screening_provider:{screening.provider}",
+            "address_screening",
+            screening.status.value,
+        )
 
         code = SCREENING_CHECK_CODES.get(screening.status)
         if code is None:
-            checks.append(PolicyCheck(
-                "address_screening",
-                True,
-                screening.reason or "Screening completed with a clear result.",
-                (screen_ref,),
-            ))
+            checks.append(
+                PolicyCheck(
+                    "address_screening",
+                    True,
+                    screening.reason or "Screening completed with a clear result.",
+                    (screen_ref,),
+                )
+            )
         else:
             # A confirmed risk-topic hit is not something a reviewer clears on the invoice by
             # default: SCREENING_POSITIVE_MATCH_POLICY=review makes it acknowledgeable for
             # operators who verify positives out of band.
             overridable = (
-                screening.status != ScreeningStatus.FLAGGED
-                or self.settings.screening_positive_match_policy == "review"
+                screening.status != ScreeningStatus.FLAGGED or self.settings.screening_positive_match_policy == "review"
             )
             acknowledged = overridable and _human_ack(current_approval, code)
             detail = screening.reason or "Screening requires review."
@@ -929,16 +1139,18 @@ class DeterministicPolicy:
                 ScreeningStatus.UNAVAILABLE,
             }
             if handles_it_with_a_limit:
-                checks.append(PolicyCheck(
-                    code,
-                    True,
-                    (screening.reason or "Screening is unclear.")
-                    + " Handled as a reduced automatic limit by configuration rather than by a reviewer, so this"
-                    " counterparty may be paid less without a human in the loop.",
-                    (screen_ref,),
-                    False,
-                    overridable,
-                ))
+                checks.append(
+                    PolicyCheck(
+                        code,
+                        True,
+                        (screening.reason or "Screening is unclear.")
+                        + " Handled as a reduced automatic limit by configuration rather than by a reviewer, so this"
+                        " counterparty may be paid less without a human in the loop.",
+                        (screen_ref,),
+                        False,
+                        overridable,
+                    )
+                )
             else:
                 checks.append(PolicyCheck(code, acknowledged, detail, (screen_ref,), True, overridable))
                 if not acknowledged:
@@ -950,16 +1162,46 @@ class DeterministicPolicy:
         if accounting.invoice_status.upper() not in PAYABLE_INVOICE_STATUSES:
             missing.append("A payable, submitted invoice in ERPNext.")
 
-        today_ref = ref(f"treasury:policy:{self.settings.policy_version}", "policy_configuration", "payment_due_window_days", str(self.settings.payment_due_window_days))
+        today_ref = ref(
+            f"treasury:policy:{self.settings.policy_version}",
+            "policy_configuration",
+            "payment_due_window_days",
+            str(self.settings.payment_due_window_days),
+        )
         due_soon, discount_due = payment_window(self.settings, invoice, today)
-        terms_ref = ref(f"invoice:{invoice.id}:terms", "invoice_record", "payment_terms", invoice.payment_terms or "not supplied")
-        discount_ref = ref(f"invoice:{invoice.id}:discount", "invoice_record", "discount_deadline", invoice.discount_deadline.isoformat() if invoice.discount_deadline else None)
+        terms_ref = ref(
+            f"invoice:{invoice.id}:terms", "invoice_record", "payment_terms", invoice.payment_terms or "not supplied"
+        )
+        discount_ref = ref(
+            f"invoice:{invoice.id}:discount",
+            "invoice_record",
+            "discount_deadline",
+            invoice.discount_deadline.isoformat() if invoice.discount_deadline else None,
+        )
         if invoice.discount_percent and invoice.discount_deadline and discount_due:
-            discount_check = PolicyCheck("early_discount", True, f"A {invoice.discount_percent}% discount is available through {invoice.discount_deadline.isoformat()}.", (terms_ref, discount_ref))
+            discount_check = PolicyCheck(
+                "early_discount",
+                True,
+                f"A {invoice.discount_percent}% discount is available through {invoice.discount_deadline.isoformat()}.",
+                (terms_ref, discount_ref),
+            )
             checks.append(discount_check)
         else:
-            checks.append(PolicyCheck("early_discount", True, "No eligible early-payment discount is recorded.", (terms_ref, discount_ref)))
-        checks.append(PolicyCheck("payment_timing", due_soon or discount_due, "Invoice is due within the configured payment window or an eligible discount is available." if due_soon or discount_due else "Invoice is not due soon; preserve cash and wait.", (due_ref, terms_ref, discount_ref, today_ref)))
+            checks.append(
+                PolicyCheck(
+                    "early_discount", True, "No eligible early-payment discount is recorded.", (terms_ref, discount_ref)
+                )
+            )
+        checks.append(
+            PolicyCheck(
+                "payment_timing",
+                due_soon or discount_due,
+                "Invoice is due within the configured payment window or an eligible discount is available."
+                if due_soon or discount_due
+                else "Invoice is not due soon; preserve cash and wait.",
+                (due_ref, terms_ref, discount_ref, today_ref),
+            )
+        )
 
         non_overridable_blockers = []
         for check in checks:
@@ -970,7 +1212,9 @@ class DeterministicPolicy:
             non_overridable_blockers.append(check)
         all_passed = all(check.passed for check in checks)
         manual_checks = [check for check in checks if check.requires_human and not check.passed]
-        human_exception_approved = bool(current_approval and approvals and approvals[-1].get("approved") and not manual_checks)
+        human_exception_approved = bool(
+            current_approval and approvals and approvals[-1].get("approved") and not manual_checks
+        )
 
         if not accounting.invoice_linked:
             action = DecisionAction.HOLD
@@ -995,7 +1239,11 @@ class DeterministicPolicy:
             reason = "Invoice is not due within the configured payment window and no eligible early-payment discount is expiring."
         elif all_passed and (recommendation.action == DecisionAction.PAY_NOW.value or human_exception_approved):
             action = DecisionAction.PAY_NOW
-            reason = recommendation.reason if recommendation.action == DecisionAction.PAY_NOW.value else "The listed policy exceptions were explicitly approved; payment still uses only the trusted Supplier wallet."
+            reason = (
+                recommendation.reason
+                if recommendation.action == DecisionAction.PAY_NOW.value
+                else "The listed policy exceptions were explicitly approved; payment still uses only the trusted Supplier wallet."
+            )
         else:
             action = DecisionAction.ESCALATE
             reason = "The recommendation could not be safely supported by the recorded evidence."
@@ -1003,9 +1251,15 @@ class DeterministicPolicy:
 
         material_check_count = sum(1 for check in checks if check.passed)
         if material_check_count == len(checks):
-            level, basis = "HIGH", "All recorded deterministic checks passed; this is a qualitative evidence-coverage label, not a probability."
+            level, basis = (
+                "HIGH",
+                "All recorded deterministic checks passed; this is a qualitative evidence-coverage label, not a probability.",
+            )
         elif material_check_count >= len(checks) * 0.7:
-            level, basis = "MEDIUM", "Most checks passed, but one or more recorded evidence gaps or human-review checks remain; not a probability."
+            level, basis = (
+                "MEDIUM",
+                "Most checks passed, but one or more recorded evidence gaps or human-review checks remain; not a probability.",
+            )
         else:
             level, basis = "LOW", "Material evidence is missing or conflicting; not a probability."
 

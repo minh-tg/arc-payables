@@ -15,7 +15,6 @@ from datetime import datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 
-import pytest
 from fastapi.testclient import TestClient
 
 from arc_payables import worker
@@ -70,7 +69,9 @@ def _runtime(tmp_path: Path, *, deferred_fee: bool = True, accounting_ready: boo
     store.initialize()
     legitimate_id, _ = seed_demo(store)
     accounting = MockAccountingConnector(
-        store, invoice_currency="USD", settlement_to_invoice_rate=Decimal("1"),
+        store,
+        invoice_currency="USD",
+        settlement_to_invoice_rate=Decimal("1"),
         requires_measured_fee=True,
         writeback_blocker=None if accounting_ready else "ACCOUNTING_MAPPING_INCOMPLETE",
     )

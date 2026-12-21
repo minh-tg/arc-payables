@@ -14,7 +14,7 @@ requires a human.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from .domain import ScreeningStatus, SupplierRecord, units_to_usdc, utcnow
@@ -103,27 +103,38 @@ def rescreen_suppliers(
         if previous and not force:
             checked_at = _parse(previous["checked_at"])
             if checked_at and now - checked_at < interval:
-                outcomes.append(_outcome(
-                    supplier_id, supplier, previous["status"], previous["tier"], previous, FIRST_CHECK,
-                    rechecked=False, annotated=0, detail="Not due: the last check is inside the re-screening interval.",
-                ))
+                outcomes.append(
+                    _outcome(
+                        supplier_id,
+                        supplier,
+                        previous["status"],
+                        previous["tier"],
+                        previous,
+                        FIRST_CHECK,
+                        rechecked=False,
+                        annotated=0,
+                        detail="Not due: the last check is inside the re-screening interval.",
+                    )
+                )
                 continue
 
         screening = workflow.screener.screen(supplier, wallet)
         tier = risk_tier(screening.status)
-        workflow.store.record_screening({
-            "supplier_id": supplier_id,
-            "wallet": wallet,
-            "status": screening.status.value,
-            "tier": tier,
-            "provider": screening.provider,
-            "dataset": screening.dataset,
-            "response_hash": screening.response_hash,
-            "matches": [match.to_dict() for match in screening.matches],
-            "reason": screening.reason,
-            "source": source,
-            "checked_at": screening.checked_at.isoformat(),
-        })
+        workflow.store.record_screening(
+            {
+                "supplier_id": supplier_id,
+                "wallet": wallet,
+                "status": screening.status.value,
+                "tier": tier,
+                "provider": screening.provider,
+                "dataset": screening.dataset,
+                "response_hash": screening.response_hash,
+                "matches": [match.to_dict() for match in screening.matches],
+                "reason": screening.reason,
+                "source": source,
+                "checked_at": screening.checked_at.isoformat(),
+            }
+        )
 
         previous_status = previous["status"] if previous else None
         previous_tier = previous["tier"] if previous else None
@@ -138,12 +149,23 @@ def rescreen_suppliers(
             "upgrade": f"Risk decreased from {previous_status} to {screening.status.value}.",
             "unchanged": f"Risk unchanged at {screening.status.value}.",
         }[direction]
-        outcomes.append(_outcome(
-            supplier_id, supplier, screening.status.value, tier, previous, direction,
-            rechecked=True, annotated=annotated, detail=detail,
-            provider=screening.provider, dataset=screening.dataset, response_hash=screening.response_hash,
-            checked_at=screening.checked_at.isoformat(),
-        ))
+        outcomes.append(
+            _outcome(
+                supplier_id,
+                supplier,
+                screening.status.value,
+                tier,
+                previous,
+                direction,
+                rechecked=True,
+                annotated=annotated,
+                detail=detail,
+                provider=screening.provider,
+                dataset=screening.dataset,
+                response_hash=screening.response_hash,
+                checked_at=screening.checked_at.isoformat(),
+            )
+        )
     return outcomes
 
 
@@ -193,12 +215,24 @@ def _parse(value: str | None) -> datetime | None:
         parsed = datetime.fromisoformat(value)
     except ValueError:
         return None
-    return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
 
 
 def _outcome(
-    supplier_id, supplier, status, tier, previous, direction, *, rechecked, annotated, detail,
-    provider=None, dataset=None, response_hash=None, checked_at=None,
+    supplier_id,
+    supplier,
+    status,
+    tier,
+    previous,
+    direction,
+    *,
+    rechecked,
+    annotated,
+    detail,
+    provider=None,
+    dataset=None,
+    response_hash=None,
+    checked_at=None,
 ) -> RescreenOutcome:
     return RescreenOutcome(
         supplier_id=supplier_id,
@@ -227,19 +261,21 @@ def supplier_risk_overview(workflow) -> list[dict[str, Any]]:
         supplier = _supplier_for(workflow, supplier_id, invoices[0])
         latest = workflow.store.latest_screening(supplier_id)
         status = ScreeningStatus(latest["status"]) if latest else None
-        overview.append({
-            "supplier_id": supplier_id,
-            "name": getattr(supplier, "name", None),
-            "wallet": getattr(supplier, "approved_wallet", None),
-            "wallet_verified": bool(getattr(supplier, "wallet_verified", False)),
-            "latest_screening": latest,
-            "risk_tier": latest["tier"] if latest else None,
-            "automatic_limit_usdc": (
-                units_to_usdc(effective_limit_units(workflow.settings, status)) if status else None
-            ),
-            "open_invoices": len(invoices),
-            "open_amount_usdc": units_to_usdc(sum(item.amount_units for item in invoices)),
-        })
+        overview.append(
+            {
+                "supplier_id": supplier_id,
+                "name": getattr(supplier, "name", None),
+                "wallet": getattr(supplier, "approved_wallet", None),
+                "wallet_verified": bool(getattr(supplier, "wallet_verified", False)),
+                "latest_screening": latest,
+                "risk_tier": latest["tier"] if latest else None,
+                "automatic_limit_usdc": (
+                    units_to_usdc(effective_limit_units(workflow.settings, status)) if status else None
+                ),
+                "open_invoices": len(invoices),
+                "open_amount_usdc": units_to_usdc(sum(item.amount_units for item in invoices)),
+            }
+        )
     return sorted(overview, key=lambda item: str(item["supplier_id"]))
 
 

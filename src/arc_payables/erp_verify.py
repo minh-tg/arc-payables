@@ -105,8 +105,11 @@ def verify_settlement(
     except FrappeAdapterError as exc:
         report.add("payment_entry_found", False, str(exc))
         return report
-    if not report.add("payment_entry_found", entry is not None, "no Payment Entry carries this transaction hash"
-                      if entry is None else f"{entry.get('name')}"):
+    if not report.add(
+        "payment_entry_found",
+        entry is not None,
+        "no Payment Entry carries this transaction hash" if entry is None else f"{entry.get('name')}",
+    ):
         return report
     assert entry is not None
     report.payment_entry = str(entry.get("name"))
@@ -124,7 +127,9 @@ def verify_settlement(
         paid is not None and paid > 0 and paid == received == allocated and not entry.get("deductions"),
         f"paid {paid}, received {received}, allocated {allocated}, deductions {len(entry.get('deductions') or [])}",
     )
-    linked = report.add("payment_entry_references_one_invoice", len(refs) == 1, f"{len(refs)} Purchase Invoice reference(s)")
+    linked = report.add(
+        "payment_entry_references_one_invoice", len(refs) == 1, f"{len(refs)} Purchase Invoice reference(s)"
+    )
     if linked:
         report.purchase_invoice = str(refs[0].get("reference_name"))
         if invoice:
@@ -193,9 +198,7 @@ def main(argv: list[str] | None = None) -> int:
         print("FRAPPE_URL, FRAPPE_API_KEY and FRAPPE_API_SECRET must be set.", file=sys.stderr)
         return 2
     try:
-        report = verify_settlement(
-            connector, args.tx, invoice=args.invoice, allow_missing_fee=args.allow_missing_fee
-        )
+        report = verify_settlement(connector, args.tx, invoice=args.invoice, allow_missing_fee=args.allow_missing_fee)
     except FrappeAdapterError as exc:
         print(f"Could not read ERPNext: {exc}", file=sys.stderr)
         return 2

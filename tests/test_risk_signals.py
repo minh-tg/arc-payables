@@ -20,10 +20,10 @@ import pytest
 
 from arc_payables.currency import USDCOnlyConverter
 from arc_payables.domain import (
+    USDC_SCALE,
     DecisionAction,
     InvoiceHistory,
     SettledPayment,
-    USDC_SCALE,
 )
 from arc_payables.mock_adapters import MockAccountingConnector, MockPaymentProvider
 from arc_payables.policy import (
@@ -36,11 +36,10 @@ from arc_payables.policy import (
 )
 from arc_payables.ports import AgentRecommendation
 from arc_payables.prioritisation import PaymentPrioritiser
-from arc_payables.seed import seed_demo
+from arc_payables.seed import _erp_payable, _replace_amount, seed_demo
 from arc_payables.service import APWorkflow
 from arc_payables.settings import Settings
 from arc_payables.store import SQLiteEvidenceStore
-from arc_payables.seed import _erp_payable, _replace_amount
 
 TODAY = date.today()
 ROOT = Path(__file__).resolve().parents[1]
@@ -78,7 +77,9 @@ def runtime(tmp_path: Path):
     }
 
 
-def _evaluate(runtime, history=None, *, invoice=None, accounting=None, approval=None, converter=None, settings=None, today=TODAY):
+def _evaluate(
+    runtime, history=None, *, invoice=None, accounting=None, approval=None, converter=None, settings=None, today=TODAY
+):
     invoice = invoice or runtime["invoice"]
     accounting = accounting or runtime["accounting"]
     settings = settings or runtime["settings"]
@@ -136,7 +137,9 @@ def test_normalization_ignores_case_spacing_punctuation_and_leading_zeros():
 
 def test_same_supplier_duplicate_number_is_a_hard_hold(runtime):
     invoice = runtime["invoice"]
-    earlier = replace(invoice, id="earlier-capture", invoice_number="acme inv 2026 001", purchase_invoice_id="PINV-0007")
+    earlier = replace(
+        invoice, id="earlier-capture", invoice_number="acme inv 2026 001", purchase_invoice_id="PINV-0007"
+    )
     decision = _evaluate(runtime, _history_with_invoice_state(earlier))
     check = _check(decision, "duplicate_number_same_supplier")
     assert check is not None
@@ -165,10 +168,14 @@ def test_duplicate_number_look_back_window_boundary(runtime):
 
 def test_a_reviewer_acknowledgement_cannot_clear_the_duplicate_hold(runtime):
     invoice = runtime["invoice"]
-    earlier = replace(invoice, id="earlier-capture", invoice_number="acme inv 2026 001", purchase_invoice_id="PINV-0007")
+    earlier = replace(
+        invoice, id="earlier-capture", invoice_number="acme inv 2026 001", purchase_invoice_id="PINV-0007"
+    )
     approval = {
         "approved": True,
-        "evidence_hash": compute_evidence_hash(invoice, runtime["accounting"], runtime["treasury"], runtime["screening"]),
+        "evidence_hash": compute_evidence_hash(
+            invoice, runtime["accounting"], runtime["treasury"], runtime["screening"]
+        ),
         "acknowledged_checks": ["duplicate_number_same_supplier"],
     }
     decision = _evaluate(runtime, _history_with_invoice_state(earlier), approval=approval)
@@ -293,7 +300,9 @@ def test_amount_outlier_acknowledgement_clears_the_review(runtime):
     history = InvoiceHistory(settled_payments=_settled(runtime, ["50"] * 5))
     approval = {
         "approved": True,
-        "evidence_hash": compute_evidence_hash(invoice, runtime["accounting"], runtime["treasury"], runtime["screening"]),
+        "evidence_hash": compute_evidence_hash(
+            invoice, runtime["accounting"], runtime["treasury"], runtime["screening"]
+        ),
         "acknowledged_checks": ["amount_outlier"],
     }
     decision = _evaluate(runtime, history, approval=approval)
@@ -327,16 +336,28 @@ def test_supplier_record_changed_is_disabled_by_default_and_needs_a_real_timesta
 
 def test_supplier_record_changed_window_boundary(runtime):
     settings, accounting = _record_changed_runtime(runtime, 3)
-    check = _check(_evaluate(runtime, InvoiceHistory(), accounting=accounting, settings=settings), "supplier_record_changed")
+    check = _check(
+        _evaluate(runtime, InvoiceHistory(), accounting=accounting, settings=settings), "supplier_record_changed"
+    )
     assert check is not None and check.passed is False
     assert check.requires_human is True and check.overridable is True
     assert "3 days ago" in check.detail
 
     settings, accounting = _record_changed_runtime(runtime, 30)
-    assert _check(_evaluate(runtime, InvoiceHistory(), accounting=accounting, settings=settings), "supplier_record_changed") is not None
+    assert (
+        _check(
+            _evaluate(runtime, InvoiceHistory(), accounting=accounting, settings=settings), "supplier_record_changed"
+        )
+        is not None
+    )
 
     settings, accounting = _record_changed_runtime(runtime, 31)
-    assert _check(_evaluate(runtime, InvoiceHistory(), accounting=accounting, settings=settings), "supplier_record_changed") is None
+    assert (
+        _check(
+            _evaluate(runtime, InvoiceHistory(), accounting=accounting, settings=settings), "supplier_record_changed"
+        )
+        is None
+    )
 
 
 def test_supplier_record_changed_review_escalates_and_acknowledgement_clears_it(runtime):
@@ -345,7 +366,9 @@ def test_supplier_record_changed_review_escalates_and_acknowledgement_clears_it(
     assert decision.action == DecisionAction.ESCALATE
     approval = {
         "approved": True,
-        "evidence_hash": compute_evidence_hash(runtime["invoice"], accounting, runtime["treasury"], runtime["screening"]),
+        "evidence_hash": compute_evidence_hash(
+            runtime["invoice"], accounting, runtime["treasury"], runtime["screening"]
+        ),
         "acknowledged_checks": ["supplier_record_changed"],
     }
     cleared = _evaluate(runtime, InvoiceHistory(), accounting=accounting, settings=settings, approval=approval)
@@ -358,7 +381,15 @@ def test_supplier_record_changed_review_escalates_and_acknowledgement_clears_it(
 # --------------------------------------------------------------------------------------
 
 
-def _add_payable(store, *, amount: int, due_in_days: int, number: str, discount_percent: str | None = None, discount_in_days: int | None = None) -> None:
+def _add_payable(
+    store,
+    *,
+    amount: int,
+    due_in_days: int,
+    number: str,
+    discount_percent: str | None = None,
+    discount_in_days: int | None = None,
+) -> None:
     """A same-supplier payable with a matching accounting record, as the ordering demo builds them."""
     base = store.get_invoice("demo-invoice-legitimate")
     today = date.today()
@@ -419,10 +450,19 @@ def test_equal_amount_same_supplier_invoices_remain_eligible(tmp_path):
         DeterministicPolicy(settings, USDCOnlyConverter("USD")),
         settings,
     )
-    _add_payable(store, amount=150 * USDC_SCALE, due_in_days=20, number="PLAN-DISCOUNT", discount_percent="2.00", discount_in_days=1)
+    _add_payable(
+        store,
+        amount=150 * USDC_SCALE,
+        due_in_days=20,
+        number="PLAN-DISCOUNT",
+        discount_percent="2.00",
+        discount_in_days=1,
+    )
     _add_payable(store, amount=150 * USDC_SCALE, due_in_days=-5, number="PLAN-OVERDUE")
 
-    eligible = {item["invoice"].invoice_number for item in PaymentPrioritiser(workflow).candidates() if item["eligible"]}
+    eligible = {
+        item["invoice"].invoice_number for item in PaymentPrioritiser(workflow).candidates() if item["eligible"]
+    }
     assert {"PLAN-DISCOUNT", "PLAN-OVERDUE"} <= eligible
     for invoice_id in ("plan-PLAN-DISCOUNT", "plan-PLAN-OVERDUE"):
         decision = workflow.evaluate(invoice_id)["decision"]

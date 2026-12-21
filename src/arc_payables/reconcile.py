@@ -699,8 +699,7 @@ def _format(report: Report) -> str:
     )
     if coverage.get("from_block") is not None:
         lines.append(
-            f"  searched blocks {coverage['from_block']}-{coverage.get('to_block')} "
-            f"on chain {coverage.get('chain_id')}"
+            f"  searched blocks {coverage['from_block']}-{coverage.get('to_block')} on chain {coverage.get('chain_id')}"
         )
     lines.append(f"  {report.records} recorded payment(s), {report.observations} settlement event(s) seen")
     if not report.findings:

@@ -26,7 +26,6 @@ def _client_with_key(runtime) -> tuple[TestClient, str]:
         database_path=runtime["settings"].database_path,
         api_key=key,
     )
-    from arc_payables.api import create_app
 
     app = create_app(
         settings=settings,
@@ -77,7 +76,11 @@ def test_worker_status_repeats_stored_alerts_without_recomputing(runtime):
         now,
         now,
         "degraded",
-        {"outcome": "degraded", "alerts": stored, "alert_delivery": [{"code": "reserve_breached", "error": "Timeout: down"}]},
+        {
+            "outcome": "degraded",
+            "alerts": stored,
+            "alert_delivery": [{"code": "reserve_breached", "error": "Timeout: down"}],
+        },
     )
 
     client, key = _client_with_key(runtime)

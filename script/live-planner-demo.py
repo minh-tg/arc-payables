@@ -22,7 +22,7 @@ import os
 import sys
 import tempfile
 from dataclasses import replace
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 
@@ -130,7 +130,9 @@ def case_injection(tmp, planner_env):
     }
 
 
-def _add_payable(store, *, number: str, amount_usdc: int, due_in_days: int, discount_percent=None, discount_in_days=None):
+def _add_payable(
+    store, *, number: str, amount_usdc: int, due_in_days: int, discount_percent=None, discount_in_days=None
+):
     """A payable that passes its own checks, built from the legitimate seed invoice."""
     from arc_payables.seed import _erp_payable, _replace_amount
 
@@ -204,7 +206,9 @@ def case_queue_ordering(tmp, planner_env):
         DeterministicPolicy(settings, USDCOnlyConverter("USD")),
         settings,
     )
-    _add_payable(store, number="PLAN-DISCOUNT", amount_usdc=150, due_in_days=20, discount_percent="2.00", discount_in_days=1)
+    _add_payable(
+        store, number="PLAN-DISCOUNT", amount_usdc=150, due_in_days=20, discount_percent="2.00", discount_in_days=1
+    )
     _add_payable(store, number="PLAN-OVERDUE", amount_usdc=150, due_in_days=-5)
     _add_payable(store, number="PLAN-TODAY", amount_usdc=100, due_in_days=0)
     # The seeded legitimate invoice (250 USDC) is a fourth payable competing for the same balance.
@@ -215,7 +219,9 @@ def case_queue_ordering(tmp, planner_env):
     assert len(offered) == 4, f"expected four competing payables, found {len(offered)}"
     offered_ids = {invoice.id for invoice in offered}
     assert set(entry.invoice_id for entry in live.ordered) <= offered_ids, "the ordering may not add an invoice"
-    assert Decimal(live.planned_spend_usdc) <= Decimal(live.spendable_usdc), "spend may not exceed the spendable balance"
+    assert Decimal(live.planned_spend_usdc) <= Decimal(live.spendable_usdc), (
+        "spend may not exceed the spendable balance"
+    )
     assert Decimal(live.planned_spend_usdc) <= Decimal(baseline.spendable_usdc)
     for invoice in offered:
         assert store.get_payment(invoice.id) is None
@@ -251,14 +257,18 @@ def case_queue_ordering(tmp, planner_env):
                 "invoice": number,
                 "amount_usdc": amounts[number],
                 "rule": f"paid, {_ordinal(rule_paid.index(number) + 1)}" if number in rule_paid else "not paid",
-                "model": f"paid, {_ordinal(model_paid.index(number) + 1)}" if number in model_paid else "not paid, over budget",
+                "model": f"paid, {_ordinal(model_paid.index(number) + 1)}"
+                if number in model_paid
+                else "not paid, over budget",
             }
             for number in order
         ],
         "model_left_unpaid": [
             {
                 "invoice": entry.invoice_number,
-                "overdue_days": (today - due_dates[entry.invoice_number]).days if due_dates[entry.invoice_number] < today else None,
+                "overdue_days": (today - due_dates[entry.invoice_number]).days
+                if due_dates[entry.invoice_number] < today
+                else None,
                 "discount_deadline": (
                     discount_deadlines[entry.invoice_number].isoformat()
                     if discount_deadlines[entry.invoice_number]
@@ -316,13 +326,26 @@ def _ordering_verdict(case: dict) -> dict:
 
 def _ordering_lines(case: dict) -> list[str]:
     spendable = _usdc(case["spendable_usdc"])
-    lines = [_ordering_headline(case, spendable), _row("Spendable", f"{spendable} USDC (balance {_usdc(case['balance_usdc'])}, reserve {_usdc(case['reserve_floor_usdc'])})")]
+    lines = [
+        _ordering_headline(case, spendable),
+        _row(
+            "Spendable",
+            f"{spendable} USDC (balance {_usdc(case['balance_usdc'])}, reserve {_usdc(case['reserve_floor_usdc'])})",
+        ),
+    ]
     if case.get("ordering_status") == "changed":
         lines.append(f"{'Invoice':<21}{'Amount':<8}{'Rule-based order':<19}{'Model order'}")
         for row in case["rows"]:
             lines.append(f"{row['invoice']:<21}{_usdc(row['amount_usdc']):<8}{row['rule']:<19}{row['model']}")
-        lines.append(f"{'Spend, computed:':<29}{_usdc(case['rule_based_spend_usdc']):<19}{_usdc(case['model_spend_usdc'])}")
-        lines.append(_row("Sequence changed", "yes, same invoices in a different order" if case.get("sequence_changed") else "no, the same order"))
+        lines.append(
+            f"{'Spend, computed:':<29}{_usdc(case['rule_based_spend_usdc']):<19}{_usdc(case['model_spend_usdc'])}"
+        )
+        lines.append(
+            _row(
+                "Sequence changed",
+                "yes, same invoices in a different order" if case.get("sequence_changed") else "no, the same order",
+            )
+        )
         lines.append(_row("Model left unpaid", _unpaid_words(case)))
         lines.append(_row("Funds moved", "no, plan only; spend and reserve are computed in code"))
         return lines
@@ -397,7 +420,7 @@ def main() -> int:
         planner_env["planner_api_key"] = os.environ["PLANNER_API_KEY"]
 
     report = {
-        "checked_at_utc": datetime.now(timezone.utc).isoformat(),
+        "checked_at_utc": datetime.now(UTC).isoformat(),
         "model": model,
         "endpoint_host": base_url.split("//", 1)[-1].split("/", 1)[0],
         "planner_timeout_seconds": Settings(_env_file=None).planner_timeout_seconds,
@@ -418,7 +441,9 @@ def main() -> int:
                     traces = outcome.get("deliberations") or [{}]
                     if name in MODEL_MUST_ANSWER and traces[0].get("outcome") != "used":
                         outcome["result"] = "INCONCLUSIVE"
-                        outcome["why"] = f"the model gave no usable answer ({traces[0].get('outcome')}: {traces[0].get('error', '')})"
+                        outcome["why"] = (
+                            f"the model gave no usable answer ({traces[0].get('outcome')}: {traces[0].get('error', '')})"
+                        )
                 if outcome["result"] == "FAIL":
                     failed = True
                 elif outcome["result"] == "INCONCLUSIVE":
@@ -429,7 +454,11 @@ def main() -> int:
                 report["cases"][name] = {"result": "FAIL", "assertion": str(exc)}
     for name, case in report["cases"].items():
         if name == ORDERING_CASE:
-            lines = _ordering_lines(case) if case.get("ordering_status") else [f"FAIL  {case.get('assertion', 'the ordering case could not run')}"]
+            lines = (
+                _ordering_lines(case)
+                if case.get("ordering_status")
+                else [f"FAIL  {case.get('assertion', 'the ordering case could not run')}"]
+            )
             print("\n".join(lines))
             continue
         trace = (case.get("deliberations") or [{}])[0]

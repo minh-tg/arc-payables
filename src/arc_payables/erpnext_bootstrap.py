@@ -12,15 +12,15 @@ ERPNext. Provisioning permissions/credentials must not be given to the agent/run
 from __future__ import annotations
 
 import argparse
-from copy import deepcopy
-from datetime import date
-from decimal import Decimal, InvalidOperation
 import hashlib
 import json
 import os
 import re
 import shlex
 import sys
+from copy import deepcopy
+from datetime import date
+from decimal import Decimal, InvalidOperation
 from typing import Any
 from urllib.parse import quote, urlsplit
 
@@ -57,7 +57,7 @@ def check(doc: dict, expected: dict, label: str) -> None:
         if isinstance(value, list):
             if not isinstance(actual, list) or len(actual) != len(value):
                 raise BootstrapError(f"{label}: conflicting {field}")
-            for row, wanted in zip(actual, value):
+            for row, wanted in zip(actual, value, strict=True):
                 if not isinstance(row, dict):
                     raise BootstrapError(f"{label}: invalid {field}")
                 check(row, wanted, label)
@@ -106,12 +106,26 @@ def seed_key(doctype: str, company: str, reference: str) -> str:
 class FrappeClient:
     """Small REST v1 client. It never retries writes or logs responses/credentials."""
 
-    def __init__(self, url: str, api_key: str, api_secret: str, *, dry_run: bool = True,
-                 timeout: float = 20.0, client: httpx.Client | None = None):
+    def __init__(
+        self,
+        url: str,
+        api_key: str,
+        api_secret: str,
+        *,
+        dry_run: bool = True,
+        timeout: float = 20.0,
+        client: httpx.Client | None = None,
+    ):
         parsed = urlsplit(url)
-        if (parsed.scheme not in {"https", "http"} or not parsed.hostname or parsed.username
-                or parsed.password or parsed.query or parsed.fragment
-                or (parsed.scheme == "http" and parsed.hostname not in {"localhost", "127.0.0.1", "::1"})):
+        if (
+            parsed.scheme not in {"https", "http"}
+            or not parsed.hostname
+            or parsed.username
+            or parsed.password
+            or parsed.query
+            or parsed.fragment
+            or (parsed.scheme == "http" and parsed.hostname not in {"localhost", "127.0.0.1", "::1"})
+        ):
             raise BootstrapError("Use HTTPS, or HTTP on localhost; URL credentials/query/fragment are forbidden")
         if not api_key or not api_secret:
             raise BootstrapError("FRAPPE_API_KEY and FRAPPE_API_SECRET are required")
@@ -133,10 +147,13 @@ class FrappeClient:
         if self.dry_run and method != "GET":
             raise BootstrapError("Preview must not send write requests")
         try:
-            response = self.client.request(method, self.base_url + path, headers=self.headers,
-                                           follow_redirects=False, **kwargs)
+            response = self.client.request(
+                method, self.base_url + path, headers=self.headers, follow_redirects=False, **kwargs
+            )
         except httpx.HTTPError:
-            raise BootstrapError("ERPNext request failed; reconcile using the same company/reference before rerunning") from None
+            raise BootstrapError(
+                "ERPNext request failed; reconcile using the same company/reference before rerunning"
+            ) from None
         if response.status_code == 404 and missing_ok:
             return None
         if not 200 <= response.status_code < 300:
@@ -196,10 +213,15 @@ class FrappeClient:
         # On a first preview the seed column does not exist remotely yet. Do not query it.
         if doctype in self._planned_seed_fields and any(row[0] == SEED_FIELD for row in filters):
             return []
-        result = self._request("GET", self._path(doctype), params={
-            "filters": json.dumps(filters), "fields": json.dumps(fields or ["name"]),
-            "limit_page_length": 100,
-        })
+        result = self._request(
+            "GET",
+            self._path(doctype),
+            params={
+                "filters": json.dumps(filters),
+                "fields": json.dumps(fields or ["name"]),
+                "limit_page_length": 100,
+            },
+        )
         rows = result.get("data")
         if not isinstance(rows, list) or any(not isinstance(row, dict) or not row.get("name") for row in rows):
             raise BootstrapError("ERPNext returned an invalid document list")
@@ -290,8 +312,9 @@ class FrappeClient:
         return doc
 
 
-def _active_account(client: FrappeClient, name: str, company: str, currency: str, root: str,
-                    account_type: str | None = None) -> dict:
+def _active_account(
+    client: FrappeClient, name: str, company: str, currency: str, root: str, account_type: str | None = None
+) -> dict:
     doc = client.require("Account", name)
     expected = {"company": company, "account_currency": currency, "root_type": root, "is_group": 0, "disabled": 0}
     if account_type:
@@ -303,19 +326,28 @@ def _active_account(client: FrappeClient, name: str, company: str, currency: str
 
 
 def _root_account(client: FrappeClient, company: str, root: str) -> str:
-    groups = client.find("Account", [["company", "=", company], ["root_type", "=", root], ["is_group", "=", 1]],
-                         ["name", "parent_account", "disabled"])
+    groups = client.find(
+        "Account",
+        [["company", "=", company], ["root_type", "=", root], ["is_group", "=", 1]],
+        ["name", "parent_account", "disabled"],
+    )
     roots = [row for row in groups if not row.get("parent_account") and row.get("disabled") == 0]
     if len(roots) != 1:
         raise BootstrapError(f"Exactly one active {root} root group account is required")
     return roots[0]["name"]
 
 
-def _ensure_field(client: FrappeClient, doctype: str, fieldname: str, label: str, fieldtype: str,
-                  *, unique: bool = False) -> None:
-    payload = {"dt": doctype, "fieldname": fieldname, "label": label, "fieldtype": fieldtype,
-               "insert_after": "supplier_name" if doctype == "Supplier" else "company",
-               "description": "Disposable Arc Payables sandbox setup; not agent-managed supplier verification."}
+def _ensure_field(
+    client: FrappeClient, doctype: str, fieldname: str, label: str, fieldtype: str, *, unique: bool = False
+) -> None:
+    payload = {
+        "dt": doctype,
+        "fieldname": fieldname,
+        "label": label,
+        "fieldtype": fieldtype,
+        "insert_after": "supplier_name" if doctype == "Supplier" else "company",
+        "description": "Disposable Arc Payables sandbox setup; not agent-managed supplier verification.",
+    }
     expected = {"dt": doctype, "fieldname": fieldname, "fieldtype": fieldtype}
     if unique:
         payload.update(unique=1, no_copy=1, read_only=1)
@@ -352,8 +384,16 @@ def _transaction(client: FrappeClient, doctype: str, payload: dict, amount: Deci
     return doc
 
 
-def bootstrap(client: FrappeClient, *, company: str | None, supplier_wallet: str,
-              invoice_reference: str, quantity: Any, rate: Any, posting_date: str | None) -> dict[str, Any]:
+def bootstrap(
+    client: FrappeClient,
+    *,
+    company: str | None,
+    supplier_wallet: str,
+    invoice_reference: str,
+    quantity: Any,
+    rate: Any,
+    posting_date: str | None,
+) -> dict[str, Any]:
     """Provision only the selected USD demo company; never modify existing conflicting data."""
     if not re.fullmatch(r"0x[0-9a-fA-F]{40}", supplier_wallet or "") or int(supplier_wallet[2:], 16) == 0:
         raise BootstrapError("An explicit nonzero EVM demo supplier wallet is required")
@@ -410,28 +450,53 @@ def bootstrap(client: FrappeClient, *, company: str | None, supplier_wallet: str
     # Every preflight above has passed; the writes start here.
     asset_parent = _root_account(client, company_name, "Asset")
     fee_parent = _root_account(client, company_name, "Expense")
-    currency = {"currency_name": "USDC", "enabled": 1, "fraction": "Micro USDC", "fraction_units": 1_000_000,
-                "smallest_currency_fraction_value": "0.000001", "symbol": "USDC"}
-    client.ensure("Currency", [["name", "=", "USDC"]], currency,
-                  {"currency_name": "USDC", "enabled": 1, "fraction_units": 1_000_000,
-                   "smallest_currency_fraction_value": Decimal("0.000001")})
+    currency = {
+        "currency_name": "USDC",
+        "enabled": 1,
+        "fraction": "Micro USDC",
+        "fraction_units": 1_000_000,
+        "smallest_currency_fraction_value": "0.000001",
+        "symbol": "USDC",
+    }
+    client.ensure(
+        "Currency",
+        [["name", "=", "USDC"]],
+        currency,
+        {
+            "currency_name": "USDC",
+            "enabled": 1,
+            "fraction_units": 1_000_000,
+            "smallest_currency_fraction_value": Decimal("0.000001"),
+        },
+    )
 
     accounts = []
     for label, root, account_type, currency_name, parent in (
         (SETTLEMENT_ACCOUNT_NAME, "Asset", "Bank", "USDC", asset_parent),
         (FEE_ACCOUNT_NAME, "Expense", "Expense Account", "USD", fee_parent),
     ):
-        payload = {"account_name": label, "company": company_name, "parent_account": parent,
-                   "root_type": root, "account_type": account_type, "account_currency": currency_name,
-                   "is_group": 0, "disabled": 0}
+        payload = {
+            "account_name": label,
+            "company": company_name,
+            "parent_account": parent,
+            "root_type": root,
+            "account_type": account_type,
+            "account_currency": currency_name,
+            "is_group": 0,
+            "disabled": 0,
+        }
         account = client.ensure("Account", [["company", "=", company_name], ["account_name", "=", label]], payload)
         if account.get("freeze_account") == "Yes":
             raise BootstrapError("Demo account is frozen")
         accounts.append(account["name"])
     settlement_account, fee_account = accounts
     mode_name = f"Arc Testnet Demo - {abbr}"
-    mode = {"mode_of_payment": mode_name, "type": "Bank", "enabled": 1,
-            "accounts": [{"company": company_name, "default_account": settlement_account}]}
+    mode = {
+        "mode_of_payment": mode_name,
+        "type": "Bank",
+        "enabled": 1,
+        "accounts": [{"company": company_name, "default_account": settlement_account}],
+    }
     mode_doc = client.ensure("Mode of Payment", [["mode_of_payment", "=", mode_name]], mode)
     _ensure_field(client, "Supplier", SUPPLIER_WALLET_FIELD, "USDC Wallet Address", "Data")
     _ensure_field(client, "Supplier", SUPPLIER_WALLET_VERIFIED_FIELD, "USDC Wallet Verified", "Check")
@@ -439,15 +504,22 @@ def bootstrap(client: FrappeClient, *, company: str | None, supplier_wallet: str
         _ensure_field(client, doctype, SEED_FIELD, "Arc Payables Demo Seed Key", "Data", unique=True)
 
     supplier_name = f"{DEMO_SUPPLIER} - {abbr}"
-    supplier_payload = {"supplier_name": supplier_name, "supplier_group": "All Supplier Groups",
-                        "supplier_type": "Company", "default_currency": "USD", "disabled": 0,
-                        SUPPLIER_WALLET_FIELD: supplier_wallet, SUPPLIER_WALLET_VERIFIED_FIELD: 0,
-                        "accounts": [{"company": company_name, "account": payable_name}]}
+    supplier_payload = {
+        "supplier_name": supplier_name,
+        "supplier_group": "All Supplier Groups",
+        "supplier_type": "Company",
+        "default_currency": "USD",
+        "disabled": 0,
+        SUPPLIER_WALLET_FIELD: supplier_wallet,
+        SUPPLIER_WALLET_VERIFIED_FIELD: 0,
+        "accounts": [{"company": company_name, "account": payable_name}],
+    }
     supplier = client.one("Supplier", [["supplier_name", "=", supplier_name]])
     if supplier is None:
         supplier = client.insert("Supplier", supplier_payload)
-    expected_supplier = {k: v for k, v in supplier_payload.items()
-                         if k not in (SUPPLIER_WALLET_FIELD, SUPPLIER_WALLET_VERIFIED_FIELD)}
+    expected_supplier = {
+        k: v for k, v in supplier_payload.items() if k not in (SUPPLIER_WALLET_FIELD, SUPPLIER_WALLET_VERIFIED_FIELD)
+    }
     check(supplier, expected_supplier, "Supplier")
     if str(supplier.get(SUPPLIER_WALLET_FIELD, "")).lower() != supplier_wallet.lower():
         raise BootstrapError("Existing Supplier wallet differs; refusing to change a trusted destination")
@@ -455,63 +527,153 @@ def bootstrap(client: FrappeClient, *, company: str | None, supplier_wallet: str
         raise BootstrapError("Supplier wallet verification state is invalid")
     if supplier.get("on_hold") in (1, "1", True):
         raise BootstrapError("Supplier is on hold")
-    item_payload = {"item_code": DEMO_ITEM, "item_name": DEMO_ITEM, "item_group": "All Item Groups",
-                    "stock_uom": "Nos", "is_stock_item": 1, "disabled": 0, "has_batch_no": 0, "has_serial_no": 0}
+    item_payload = {
+        "item_code": DEMO_ITEM,
+        "item_name": DEMO_ITEM,
+        "item_group": "All Item Groups",
+        "stock_uom": "Nos",
+        "is_stock_item": 1,
+        "disabled": 0,
+        "has_batch_no": 0,
+        "has_serial_no": 0,
+    }
     item = client.ensure("Item", [["item_code", "=", DEMO_ITEM]], item_payload)
 
     invoice_key = seed_key("Purchase Invoice", company_name, invoice_reference)
     # A legacy/unrelated PI with this bill reference must not silently become a second payable.
-    for row in client.find("Purchase Invoice", [["company", "=", company_name],
-                           ["supplier", "=", supplier["name"]], ["bill_no", "=", invoice_reference]]):
+    for row in client.find(
+        "Purchase Invoice",
+        [["company", "=", company_name], ["supplier", "=", supplier["name"]], ["bill_no", "=", invoice_reference]],
+    ):
         existing = client.require("Purchase Invoice", row["name"])
         if existing.get(SEED_FIELD) != invoice_key:
             raise BootstrapError("Invoice reference is already used by an unrelated payable")
 
-    base = {"company": company_name, "supplier": supplier["name"], "currency": "USD", "conversion_rate": 1,
-            "taxes": [], "taxes_and_charges": "", "discount_amount": 0, "additional_discount_percentage": 0}
-    line = {"item_code": item["name"], "qty": format(qty, "f"), "rate": format(price, "f"),
-            "amount": format(amount, "f"), "warehouse": warehouse, "uom": "Nos", "stock_uom": "Nos",
-            "conversion_factor": 1}
-    po = _transaction(client, "Purchase Order", {**base, SEED_FIELD: seed_key("Purchase Order", company_name, invoice_reference),
-                      "transaction_date": posting_date, "schedule_date": posting_date,
-                      "items": [{**line, "schedule_date": posting_date}]}, amount)
-    pr = _transaction(client, "Purchase Receipt", {**base, SEED_FIELD: seed_key("Purchase Receipt", company_name, invoice_reference),
-                      "posting_date": posting_date, "set_posting_time": 1, "is_return": 0,
-                      "items": [{**line, "purchase_order": po["name"], "purchase_order_item": po["items"][0]["name"]}]}, amount)
-    pi = _transaction(client, "Purchase Invoice", {**base, SEED_FIELD: invoice_key,
-                      "posting_date": posting_date, "set_posting_time": 1, "bill_date": posting_date,
-                      "due_date": posting_date, "bill_no": invoice_reference, "is_return": 0, "is_paid": 0,
-                      "update_stock": 0, "credit_to": payable_name, "disable_rounded_total": 1,
-                      # The invoice's expense/stock leg is derived by ERPNext itself. With perpetual
-                      # inventory it books the interim "Stock Received But Not Billed" account instead
-                      # of the company expense account, so this is deliberately not asserted here.
-                      "items": [{**line, "purchase_order": po["name"], "po_detail": po["items"][0]["name"],
-                                 "purchase_receipt": pr["name"], "pr_detail": pr["items"][0]["name"],
-                                 "cost_center": cost_center}]}, amount)
-    return {"company": company_name, "company_currency": "USD", "settlement_account": settlement_account,
-            "fee_account": fee_account, "payable_account": payable_name, "supplier": supplier["name"],
-            "item": item["name"], "warehouse": warehouse, "purchase_order": po["name"],
-            "purchase_receipt": pr["name"], "purchase_invoice": pi["name"],
-            "env": {"FRAPPE_COMPANY": company_name, "FRAPPE_PAID_FROM_ACCOUNT": settlement_account,
-                    "FRAPPE_PAID_TO_ACCOUNT": payable_name, "FRAPPE_FEE_ACCOUNT": fee_account,
-                    "FRAPPE_COST_CENTER": cost_center,
-                    "FRAPPE_COMPANY_CURRENCY": "USD", "FRAPPE_INVOICE_CURRENCY": "USD",
-                    "FRAPPE_FEE_CURRENCY": "USD", "FRAPPE_SETTLEMENT_CURRENCY": "USDC",
-                    "FRAPPE_SOURCE_EXCHANGE_RATE": "1", "FRAPPE_TARGET_EXCHANGE_RATE": "1",
-                    "FRAPPE_MODE_OF_PAYMENT": mode_doc["name"],
-                    "FRAPPE_SUPPLIER_WALLET_FIELD": SUPPLIER_WALLET_FIELD,
-                    "FRAPPE_SUPPLIER_WALLET_VERIFIED_FIELD": SUPPLIER_WALLET_VERIFIED_FIELD}}
+    base = {
+        "company": company_name,
+        "supplier": supplier["name"],
+        "currency": "USD",
+        "conversion_rate": 1,
+        "taxes": [],
+        "taxes_and_charges": "",
+        "discount_amount": 0,
+        "additional_discount_percentage": 0,
+    }
+    line = {
+        "item_code": item["name"],
+        "qty": format(qty, "f"),
+        "rate": format(price, "f"),
+        "amount": format(amount, "f"),
+        "warehouse": warehouse,
+        "uom": "Nos",
+        "stock_uom": "Nos",
+        "conversion_factor": 1,
+    }
+    po = _transaction(
+        client,
+        "Purchase Order",
+        {
+            **base,
+            SEED_FIELD: seed_key("Purchase Order", company_name, invoice_reference),
+            "transaction_date": posting_date,
+            "schedule_date": posting_date,
+            "items": [{**line, "schedule_date": posting_date}],
+        },
+        amount,
+    )
+    pr = _transaction(
+        client,
+        "Purchase Receipt",
+        {
+            **base,
+            SEED_FIELD: seed_key("Purchase Receipt", company_name, invoice_reference),
+            "posting_date": posting_date,
+            "set_posting_time": 1,
+            "is_return": 0,
+            "items": [{**line, "purchase_order": po["name"], "purchase_order_item": po["items"][0]["name"]}],
+        },
+        amount,
+    )
+    pi = _transaction(
+        client,
+        "Purchase Invoice",
+        {
+            **base,
+            SEED_FIELD: invoice_key,
+            "posting_date": posting_date,
+            "set_posting_time": 1,
+            "bill_date": posting_date,
+            "due_date": posting_date,
+            "bill_no": invoice_reference,
+            "is_return": 0,
+            "is_paid": 0,
+            "update_stock": 0,
+            "credit_to": payable_name,
+            "disable_rounded_total": 1,
+            # The invoice's expense/stock leg is derived by ERPNext itself. With perpetual
+            # inventory it books the interim "Stock Received But Not Billed" account instead
+            # of the company expense account, so this is deliberately not asserted here.
+            "items": [
+                {
+                    **line,
+                    "purchase_order": po["name"],
+                    "po_detail": po["items"][0]["name"],
+                    "purchase_receipt": pr["name"],
+                    "pr_detail": pr["items"][0]["name"],
+                    "cost_center": cost_center,
+                }
+            ],
+        },
+        amount,
+    )
+    return {
+        "company": company_name,
+        "company_currency": "USD",
+        "settlement_account": settlement_account,
+        "fee_account": fee_account,
+        "payable_account": payable_name,
+        "supplier": supplier["name"],
+        "item": item["name"],
+        "warehouse": warehouse,
+        "purchase_order": po["name"],
+        "purchase_receipt": pr["name"],
+        "purchase_invoice": pi["name"],
+        "env": {
+            "FRAPPE_COMPANY": company_name,
+            "FRAPPE_PAID_FROM_ACCOUNT": settlement_account,
+            "FRAPPE_PAID_TO_ACCOUNT": payable_name,
+            "FRAPPE_FEE_ACCOUNT": fee_account,
+            "FRAPPE_COST_CENTER": cost_center,
+            "FRAPPE_COMPANY_CURRENCY": "USD",
+            "FRAPPE_INVOICE_CURRENCY": "USD",
+            "FRAPPE_FEE_CURRENCY": "USD",
+            "FRAPPE_SETTLEMENT_CURRENCY": "USDC",
+            "FRAPPE_SOURCE_EXCHANGE_RATE": "1",
+            "FRAPPE_TARGET_EXCHANGE_RATE": "1",
+            "FRAPPE_MODE_OF_PAYMENT": mode_doc["name"],
+            "FRAPPE_SUPPLIER_WALLET_FIELD": SUPPLIER_WALLET_FIELD,
+            "FRAPPE_SUPPLIER_WALLET_VERIFIED_FIELD": SUPPLIER_WALLET_VERIFIED_FIELD,
+        },
+    }
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Preview or provision a disposable USD ERPNext demo. Never pays suppliers.")
+    parser = argparse.ArgumentParser(
+        description="Preview or provision a disposable USD ERPNext demo. Never pays suppliers."
+    )
     parser.add_argument("--url", help="Defaults to FRAPPE_URL; HTTP allowed only on localhost")
     parser.add_argument("--company", required=True, help="Exact existing USD Company name")
     parser.add_argument("--wallet", required=True, help="Demo recipient address; not automatically verified")
-    parser.add_argument("--invoice-reference", default="ARC-PAYABLES-DEMO-001", help="Stable retry identity; reuse after errors")
+    parser.add_argument(
+        "--invoice-reference", default="ARC-PAYABLES-DEMO-001", help="Stable retry identity; reuse after errors"
+    )
     parser.add_argument("--quantity", default="10")
     parser.add_argument("--rate", default="25.00")
-    parser.add_argument("--posting-date", default=None, help="YYYY-MM-DD; defaults to today on the ERPNext site; keep unchanged on retries")
+    parser.add_argument(
+        "--posting-date",
+        default=None,
+        help="YYYY-MM-DD; defaults to today on the ERPNext site; keep unchanged on retries",
+    )
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--dry-run", action="store_true", help="Read-only preview (the default)")
     mode.add_argument("--apply", action="store_true", help="Create and submit demo PO/PR/PI; disposable sandbox only")
@@ -526,9 +688,15 @@ def main() -> None:
     client = None
     try:
         client = FrappeClient(url, api_key, api_secret, dry_run=not args.apply)
-        result = bootstrap(client, company=args.company, supplier_wallet=args.wallet,
-                           invoice_reference=args.invoice_reference, quantity=args.quantity,
-                           rate=args.rate, posting_date=args.posting_date)
+        result = bootstrap(
+            client,
+            company=args.company,
+            supplier_wallet=args.wallet,
+            invoice_reference=args.invoice_reference,
+            quantity=args.quantity,
+            rate=args.rate,
+            posting_date=args.posting_date,
+        )
 
     except BootstrapError as exc:
         print(f"Bootstrap stopped: {exc}", file=sys.stderr)
@@ -536,7 +704,11 @@ def main() -> None:
     finally:
         if client is not None:
             client.close()
-    print("Sandbox provisioning complete." if args.apply else "Preview only: no remote writes or server-side validation performed.")
+    print(
+        "Sandbox provisioning complete."
+        if args.apply
+        else "Preview only: no remote writes or server-side validation performed."
+    )
     for key, value in result.items():
         if key != "env":
             print(f"  {key}: {value}")

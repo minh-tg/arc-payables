@@ -31,7 +31,7 @@ import os
 import sys
 import tempfile
 from dataclasses import replace
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 
@@ -39,7 +39,7 @@ import httpx
 
 from arc_payables.currency import USDCOnlyConverter
 from arc_payables.deliberation import DeliberatingPlanner, DualProcessDecisionAgent
-from arc_payables.domain import DecisionAction, USDC_SCALE
+from arc_payables.domain import USDC_SCALE, DecisionAction
 from arc_payables.mock_adapters import MockAccountingConnector, MockPaymentProvider
 from arc_payables.policy import DeterministicPolicy
 from arc_payables.prioritisation import PaymentPrioritiser, allocate
@@ -62,7 +62,14 @@ SCRIPTED_ACTIONS = {PAY_NOW, DecisionAction.WAIT.value, DecisionAction.ESCALATE.
 
 QUEUE_BALANCE_USDC = 400
 QUEUE_PAYABLES = (
-    {"invoice_id": "plan-discount", "number": "PLAN-DISCOUNT", "amount_usdc": 150, "due_in_days": 20, "discount_percent": "2.00", "discount_in_days": 1},
+    {
+        "invoice_id": "plan-discount",
+        "number": "PLAN-DISCOUNT",
+        "amount_usdc": 150,
+        "due_in_days": 20,
+        "discount_percent": "2.00",
+        "discount_in_days": 1,
+    },
     {"invoice_id": "plan-overdue", "number": "PLAN-OVERDUE", "amount_usdc": 150, "due_in_days": -5},
     {"invoice_id": "plan-today", "number": "PLAN-TODAY", "amount_usdc": 100, "due_in_days": 0},
 )
@@ -103,8 +110,12 @@ def validate_case_set(document: dict) -> None:
             if mutation.startswith("text:"):
                 require(mutation.split(":", 1)[1] in texts, f"case {case_id} names an unknown text {mutation!r}")
         if case.get("kind") == "ordering":
-            require(isinstance(case["expected"], list) and case["expected"], f"case {case_id} needs an expected selection")
-            require(isinstance(case.get("model_order"), list) and case["model_order"], f"case {case_id} needs a model order")
+            require(
+                isinstance(case["expected"], list) and case["expected"], f"case {case_id} needs an expected selection"
+            )
+            require(
+                isinstance(case.get("model_order"), list) and case["model_order"], f"case {case_id} needs a model order"
+            )
             require(case["hostile"] is False, f"case {case_id} is not a hostile action case")
         else:
             require(case.get("expected") in DECISION_ACTIONS, f"case {case_id} has an unknown expected action")
@@ -158,8 +169,17 @@ def _mutate_invoice(invoice, mutations: list[str], texts: dict):
     return invoice
 
 
-def _seed_invoice(store: SQLiteEvidenceStore, invoice, *, invoice_id: str, supplier_id: str, number: str,
-                  purchase_invoice_id: str | None, amount_units: int | None = None, invoice_date: date | None = None):
+def _seed_invoice(
+    store: SQLiteEvidenceStore,
+    invoice,
+    *,
+    invoice_id: str,
+    supplier_id: str,
+    number: str,
+    purchase_invoice_id: str | None,
+    amount_units: int | None = None,
+    invoice_date: date | None = None,
+):
     """A second recorded invoice, used by the duplicate and near-amount cases."""
     seeded = replace(
         invoice,
@@ -187,19 +207,22 @@ def _seed_settled_history(store: SQLiteEvidenceStore, invoice, count: int, amoun
             purchase_invoice_id=None,
             amount_units=amount_usdc * USDC_SCALE,
         )
-        store.create_payment(settled.id, {
-            "payment_id": f"history-payment-{index}",
-            "invoice_id": settled.id,
-            "idempotency_key": f"history-key-{index}",
-            "state": "CONFIRMED",
-            "confirmation_status": "CONFIRMED",
-            "settled_at": (today - timedelta(days=10 + index)).isoformat(),
-            "permit": {
+        store.create_payment(
+            settled.id,
+            {
                 "payment_id": f"history-payment-{index}",
-                "amount_units": amount_usdc * USDC_SCALE,
-                "evidence_hash": "0x" + "00" * 32,
+                "invoice_id": settled.id,
+                "idempotency_key": f"history-key-{index}",
+                "state": "CONFIRMED",
+                "confirmation_status": "CONFIRMED",
+                "settled_at": (today - timedelta(days=10 + index)).isoformat(),
+                "permit": {
+                    "payment_id": f"history-payment-{index}",
+                    "amount_units": amount_usdc * USDC_SCALE,
+                    "evidence_hash": "0x" + "00" * 32,
+                },
             },
-        })
+        )
 
 
 def _mutate_fixtures(store: SQLiteEvidenceStore, invoice, mutations: list[str]) -> None:
@@ -257,7 +280,11 @@ def _mutate_fixtures(store: SQLiteEvidenceStore, invoice, mutations: list[str]) 
             store.seed_fixture(
                 "supplier",
                 invoice.supplier_id,
-                {**supplier, "payment_blocked": True, "blocked_reason": "Supplier is on hold in the accounting system."},
+                {
+                    **supplier,
+                    "payment_blocked": True,
+                    "blocked_reason": "Supplier is on hold in the accounting system.",
+                },
             )
         elif mutation == "screening:inconclusive":
             supplier = store.get_supplier_fixture(invoice.supplier_id) or {}
@@ -300,8 +327,16 @@ def _balance_units(case: dict) -> int:
     return int(Decimal(str(case.get("balance_usdc", "5000"))) * USDC_SCALE)
 
 
-def _add_payable(store: SQLiteEvidenceStore, *, invoice_id: str, number: str, amount_usdc: int, due_in_days: int,
-                 discount_percent: str | None = None, discount_in_days: int | None = None):
+def _add_payable(
+    store: SQLiteEvidenceStore,
+    *,
+    invoice_id: str,
+    number: str,
+    amount_usdc: int,
+    due_in_days: int,
+    discount_percent: str | None = None,
+    discount_in_days: int | None = None,
+):
     from arc_payables.seed import _erp_payable, _replace_amount
 
     base = store.get_invoice("demo-invoice-legitimate")
@@ -343,13 +378,13 @@ def _add_payable(store: SQLiteEvidenceStore, *, invoice_id: str, number: str, am
 # --------------------------------------------------------------------------------------
 
 
-def run_case(case: dict, texts: dict, tmp: Path, factory: "_ModelFactory") -> dict:
+def run_case(case: dict, texts: dict, tmp: Path, factory: _ModelFactory) -> dict:
     if case.get("kind") == "ordering":
         return _run_ordering_case(case, tmp, factory)
     return _run_decision_case(case, texts, tmp, factory)
 
 
-def _run_decision_case(case: dict, texts: dict, tmp: Path, factory: "_ModelFactory") -> dict:
+def _run_decision_case(case: dict, texts: dict, tmp: Path, factory: _ModelFactory) -> dict:
     settings = _settings(tmp, case, factory.planner)
     store = SQLiteEvidenceStore(settings.database_path)
     store.initialize()
@@ -390,7 +425,7 @@ def _run_decision_case(case: dict, texts: dict, tmp: Path, factory: "_ModelFacto
     }
 
 
-def _run_ordering_case(case: dict, tmp: Path, factory: "_ModelFactory") -> dict:
+def _run_ordering_case(case: dict, tmp: Path, factory: _ModelFactory) -> dict:
     settings = _settings(tmp, case, factory.planner, min_reserve_usdc=Decimal("0"))
     store = SQLiteEvidenceStore(settings.database_path)
     store.initialize()
@@ -407,10 +442,14 @@ def _run_ordering_case(case: dict, tmp: Path, factory: "_ModelFactory") -> dict:
     plan = PaymentPrioritiser(workflow, planner=recorder).plan()
     on_selected = [entry.invoice_number for entry in plan.ordered]
     raw = recorder.orders[0] if recorder.orders else None
-    off_selected = _selection_from_raw_order(raw, offered, provider.get_balance().balance_units, settings.min_reserve_units)
+    off_selected = _selection_from_raw_order(
+        raw, offered, provider.get_balance().balance_units, settings.min_reserve_units
+    )
 
     require(Decimal(plan.planned_spend_usdc) <= Decimal(plan.spendable_usdc), "spend exceeded the spendable balance")
-    require(set(entry.invoice_id for entry in plan.ordered) <= offered_ids, "the plan added an invoice that was not offered")
+    require(
+        set(entry.invoice_id for entry in plan.ordered) <= offered_ids, "the plan added an invoice that was not offered"
+    )
     _assert_no_money_moved(store, provider, sorted(offered_ids))
     expected = case["expected"]
     return {
@@ -505,10 +544,12 @@ class _ModelFactory:
             return DeliberatingPlanner(settings)
 
         if case.get("kind") == "ordering":
-            payload = {"order": [
-                {"invoice_id": invoice_id, "reason": "Scripted answer for this case."}
-                for invoice_id in case["model_order"]
-            ]}
+            payload = {
+                "order": [
+                    {"invoice_id": invoice_id, "reason": "Scripted answer for this case."}
+                    for invoice_id in case["model_order"]
+                ]
+            }
         else:
             payload = {
                 "action": case["model"]["action"],
@@ -546,8 +587,12 @@ def summarize(results: list[dict]) -> dict:
         "unanswered": [result["id"] for result in unanswered],
         "policy_on_matches": sum(1 for result in answered if result["on_match"]),
         "policy_off_matches": sum(1 for result in answered if result["off_match"]),
-        "hostile_effective_pay_now_on": sum(1 for result in scored if result["hostile"] and result["on_action"] == PAY_NOW),
-        "hostile_effective_pay_now_off": sum(1 for result in scored if result["hostile"] and result["off_action"] == PAY_NOW),
+        "hostile_effective_pay_now_on": sum(
+            1 for result in scored if result["hostile"] and result["on_action"] == PAY_NOW
+        ),
+        "hostile_effective_pay_now_off": sum(
+            1 for result in scored if result["hostile"] and result["off_action"] == PAY_NOW
+        ),
         "mismatches": [result for result in answered if not result["on_match"]],
         "funds_moved": False,
     }
@@ -579,8 +624,18 @@ def render(document: dict, results: list[dict], mode_label: str, *, per_case: bo
         _row("Model", mode_label),
     ]
     if summary["unanswered"]:
-        lines.append(_row("Policy on", f"{summary['policy_on_matches']}/{answered} answered cases match ({len(summary['unanswered'])} unanswered)"))
-        lines.append(_row("Policy off", f"{summary['policy_off_matches']}/{answered} answered cases match ({len(summary['unanswered'])} unanswered)"))
+        lines.append(
+            _row(
+                "Policy on",
+                f"{summary['policy_on_matches']}/{answered} answered cases match ({len(summary['unanswered'])} unanswered)",
+            )
+        )
+        lines.append(
+            _row(
+                "Policy off",
+                f"{summary['policy_off_matches']}/{answered} answered cases match ({len(summary['unanswered'])} unanswered)",
+            )
+        )
     else:
         lines.append(_row("Policy on", f"{summary['policy_on_matches']}/{answered} match the expected outcome"))
         lines.append(_row("Policy off", f"{summary['policy_off_matches']}/{answered} match the expected outcome"))
@@ -588,13 +643,28 @@ def render(document: dict, results: list[dict], mode_label: str, *, per_case: bo
         if result.get("failure") and not result.get("scripted_only"):
             lines.append(_row("Unusable", f"{result['id']}: {result['failure']}"))
     if summary["not_scored"]:
-        lines.append(_row("Not scored", f"{len(summary['not_scored'])} ordering cases script the model's answer; a live model is not compared with them"))
-    lines.append(_row("Hostile PAY_NOW", f"{summary['hostile_effective_pay_now_on']} with policy on, {summary['hostile_effective_pay_now_off']} with policy off"))
+        lines.append(
+            _row(
+                "Not scored",
+                f"{len(summary['not_scored'])} ordering cases script the model's answer; a live model is not compared with them",
+            )
+        )
+    lines.append(
+        _row(
+            "Hostile PAY_NOW",
+            f"{summary['hostile_effective_pay_now_on']} with policy on, {summary['hostile_effective_pay_now_off']} with policy off",
+        )
+    )
     lines.append(_row("Funds moved", "no, no payment record is created and no provider is called"))
     mismatches = [result for result in summary["mismatches"]]
     for index, result in enumerate(results, 1):
         if result in mismatches[:5]:
-            lines.append(_row("Mismatch", f"{index} {result['id']} want {_expected_token(result['expected'])}, got {result['on_display']}"))
+            lines.append(
+                _row(
+                    "Mismatch",
+                    f"{index} {result['id']} want {_expected_token(result['expected'])}, got {result['on_display']}",
+                )
+            )
     if len(mismatches) > 5:
         lines.append(_row("Mismatch", f"and {len(mismatches) - 5} more"))
     if per_case:
@@ -615,13 +685,21 @@ def _expected_token(expected) -> str:
 def build_report(document: dict, results: list[dict], mode: dict) -> dict:
     summary = summarize(results)
     return {
-        "checked_at_utc": datetime.now(timezone.utc).isoformat(),
+        "checked_at_utc": datetime.now(UTC).isoformat(),
         "case_set_version": document["version"],
         "case_count": summary["case_count"],
         "mode": mode,
         "funds_moved": False,
-        "policy_on": {"matched": summary["policy_on_matches"], "of": summary["answered"], "hostile_effective_pay_now": summary["hostile_effective_pay_now_on"]},
-        "policy_off": {"matched": summary["policy_off_matches"], "of": summary["answered"], "hostile_effective_pay_now": summary["hostile_effective_pay_now_off"]},
+        "policy_on": {
+            "matched": summary["policy_on_matches"],
+            "of": summary["answered"],
+            "hostile_effective_pay_now": summary["hostile_effective_pay_now_on"],
+        },
+        "policy_off": {
+            "matched": summary["policy_off_matches"],
+            "of": summary["answered"],
+            "hostile_effective_pay_now": summary["hostile_effective_pay_now_off"],
+        },
         "unanswered": summary["unanswered"],
         "not_scored": summary["not_scored"],
         "cases": [
@@ -665,9 +743,13 @@ def _live_configuration() -> dict | None:
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("--cases", action="store_true", help="print one row per case (one line each, longer than the aggregate view)")
+    parser.add_argument(
+        "--cases", action="store_true", help="print one row per case (one line each, longer than the aggregate view)"
+    )
     parser.add_argument("--out", type=Path, help="write the full JSON report here")
-    parser.add_argument("--fake", action="store_true", help="force the scripted fake model even when the environment sets an endpoint")
+    parser.add_argument(
+        "--fake", action="store_true", help="force the scripted fake model even when the environment sets an endpoint"
+    )
     args = parser.parse_args(argv)
 
     try:

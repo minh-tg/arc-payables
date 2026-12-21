@@ -7,16 +7,13 @@ or approval of the captured document for that accounting record.
 
 from __future__ import annotations
 
-import asyncio
-import json
 import uuid
-from dataclasses import asdict, replace
-from datetime import date
+from dataclasses import replace
 
 import pytest
 
-from arc_payables.domain import DecisionAction, InvoiceRecord, USDC_SCALE, WorkflowState
-from arc_payables.seed import APPROVED_WALLET, ATTACKER_WALLET, SUPPLIER_ID
+from arc_payables.domain import USDC_SCALE, DecisionAction, InvoiceRecord, WorkflowState
+from arc_payables.seed import APPROVED_WALLET, ATTACKER_WALLET
 from arc_payables.service import WorkflowError
 
 REVIEWER_TOKEN = "review-token-for-linking"
@@ -74,7 +71,12 @@ def test_approving_the_captured_document_alone_never_makes_it_payable(runtime):
     response = runtime["client"].post(
         f"/invoices/{invoice.id}/approval",
         headers={"X-Approval-Token": REVIEWER_TOKEN},
-        json={"reviewer": "ap-reviewer", "approved": True, "note": "PDF looks fine", "acknowledged_checks": ["erp_link_required"]},
+        json={
+            "reviewer": "ap-reviewer",
+            "approved": True,
+            "note": "PDF looks fine",
+            "acknowledged_checks": ["erp_link_required"],
+        },
     )
     # Approval is not even reachable: a held invoice is not an escalated one, so there is no
     # review path that could acknowledge the missing link away.

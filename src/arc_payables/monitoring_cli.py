@@ -19,7 +19,9 @@ def main() -> None:
         print("No counterparties with open invoices.")
         return
     for item in outcomes:
-        marker = {"downgrade": "LOWER", "upgrade": "RAISED", "first_check": "FIRST", "unchanged": "SAME"}[item.direction]
+        marker = {"downgrade": "LOWER", "upgrade": "RAISED", "first_check": "FIRST", "unchanged": "SAME"}[
+            item.direction
+        ]
         print(f"  {marker:6} {item.supplier_id}  {item.status} (tier {item.tier})")
         print(f"         {item.detail}")
         if item.invoices_annotated:

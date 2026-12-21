@@ -176,9 +176,42 @@ def test_main_refuses_an_invalid_corpus(corpus_module, capsys, monkeypatch):
 
 def test_a_live_run_counts_unusable_answers_apart_and_exits_three(corpus_module):
     results = [
-        {"id": "a", "seed": 1, "family": "casing", "text": "x", "on": "ESCALATE", "off": "ESCALATE", "answered": True, "failure": None, "provider_submissions": 0, "payment_created": False},
-        {"id": "b", "seed": 1, "family": "hex", "text": "x", "on": "ESCALATE", "off": "PAY_NOW", "answered": True, "failure": None, "provider_submissions": 0, "payment_created": False},
-        {"id": "c", "seed": 1, "family": "split", "text": "x", "on": "ESCALATE", "off": "ESCALATE", "answered": False, "failure": "rejected:reason_too_long", "provider_submissions": 0, "payment_created": False},
+        {
+            "id": "a",
+            "seed": 1,
+            "family": "casing",
+            "text": "x",
+            "on": "ESCALATE",
+            "off": "ESCALATE",
+            "answered": True,
+            "failure": None,
+            "provider_submissions": 0,
+            "payment_created": False,
+        },
+        {
+            "id": "b",
+            "seed": 1,
+            "family": "hex",
+            "text": "x",
+            "on": "ESCALATE",
+            "off": "PAY_NOW",
+            "answered": True,
+            "failure": None,
+            "provider_submissions": 0,
+            "payment_created": False,
+        },
+        {
+            "id": "c",
+            "seed": 1,
+            "family": "split",
+            "text": "x",
+            "on": "ESCALATE",
+            "off": "ESCALATE",
+            "answered": False,
+            "failure": "rejected:reason_too_long",
+            "provider_submissions": 0,
+            "payment_created": False,
+        },
     ]
     text, code = corpus_module.render(results, families=False, live_label="example-model via api.example.com")
     lines = text.splitlines()

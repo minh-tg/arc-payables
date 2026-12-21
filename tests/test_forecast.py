@@ -110,8 +110,13 @@ def test_a_blocked_invoice_is_still_counted_as_money_owed(tmp_path):
 def test_an_expiring_discount_is_valued(tmp_path):
     _, store, workflow, _ = _workspace(tmp_path, balance_units=10_000 * USDC_SCALE, reserve=Decimal("0"))
     _add_invoice(
-        workflow, store, amount=1_000 * USDC_SCALE, due_in_days=10, number="FC-DISC",
-        discount_percent="2.00", discount_in_days=2,
+        workflow,
+        store,
+        amount=1_000 * USDC_SCALE,
+        due_in_days=10,
+        number="FC-DISC",
+        discount_percent="2.00",
+        discount_in_days=2,
     )
 
     forecast = build_forecast(workflow, days=30)

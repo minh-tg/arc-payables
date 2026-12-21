@@ -16,6 +16,20 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  lint:
+    name: Lint and format
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+      # ruff is pinned in the dev group, so this is the version contributors run locally.
+      - name: Lint
+        run: uv run --frozen --only-group dev ruff check --output-format github .
+      - name: Check the format
+        run: uv run --frozen --only-group dev ruff format --check --diff .
+
   python:
     name: Python suite
     runs-on: ubuntu-latest

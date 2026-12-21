@@ -16,9 +16,7 @@ from arc_payables import explain as e
 
 def _policy_codes() -> set[str]:
     text = "\n".join(
-        pathlib.Path(path).read_text()
-        for path in glob.glob("src/arc_payables/*.py")
-        if "explain" not in path
+        pathlib.Path(path).read_text() for path in glob.glob("src/arc_payables/*.py") if "explain" not in path
     )
     return set(re.findall(r'PolicyCheck\("([a-z_]+)"', text))
 
@@ -32,8 +30,21 @@ def test_every_policy_check_the_service_can_return_has_plain_words():
 
 def test_every_table_says_something_and_never_grants_authority():
     for name in (
-        "STATES", "DECISIONS", "SCREENING", "ATTENTION", "OUTCOMES",
-        "CONFIRMATIONS", "STEPS", "PASSES", "ALERTS", "WRITEBACK", "GUARD", "SETUP", "TIERS", "CONCEPTS", "AUDIT",
+        "STATES",
+        "DECISIONS",
+        "SCREENING",
+        "ATTENTION",
+        "OUTCOMES",
+        "CONFIRMATIONS",
+        "STEPS",
+        "PASSES",
+        "ALERTS",
+        "WRITEBACK",
+        "GUARD",
+        "SETUP",
+        "TIERS",
+        "CONCEPTS",
+        "AUDIT",
     ):
         table = getattr(e, name)
         assert table, f"{name} must not be empty"
@@ -96,9 +107,7 @@ def test_every_published_table_reaches_a_screen():
     so an operator still read 'writeback · 3 failed' with the words for it sitting one HTTP call
     away. The console has to consume what it publishes.
     """
-    sources = "\n".join(
-        path.read_text() for path in pathlib.Path("src/arc_payables/web").glob("*.js")
-    )
+    sources = "\n".join(path.read_text() for path in pathlib.Path("src/arc_payables/web").glob("*.js"))
     unused = []
     for name in e.PUBLISHED:
         kind = name.lower()
@@ -107,10 +116,7 @@ def test_every_published_table_reaches_a_screen():
             if "concept(" not in sources:
                 unused.append(kind)
             continue
-        if not any(
-            f"{helper}('{kind}'" in sources
-            for helper in ("explain", "nextStep", "plainWords")
-        ):
+        if not any(f"{helper}('{kind}'" in sources for helper in ("explain", "nextStep", "plainWords")):
             unused.append(kind)
     assert not unused, f"published but rendered on no screen: {unused}"
 
@@ -158,6 +164,7 @@ def test_the_glossary_covers_the_money_itself():
 
 def test_the_concepts_agree_with_the_behaviour_they_describe():
     """Definitions drift the same way explanations do, so they are pinned to the real rules."""
+
     def whole(code: str) -> str:
         row = e.CONCEPTS[code]
         return f"{row['plain']} {row.get('action') or ''}"
@@ -183,10 +190,13 @@ def test_a_failing_check_keeps_its_reason_beside_the_plain_words():
     assert "Post-payment balance" in explained["explanation"]["plain"]
     assert explained["code"] == "cash_reserve"
 
+
 def test_recorded_settlement_words_do_not_invent_mock_chain_transfers():
     rows = [
-        e.STATES["ERP_RECORDED"], e.OUTCOMES["settled_and_recorded"],
-        e.STATES["CONFIRMED"], e.CONFIRMATIONS["CONFIRMED"],
+        e.STATES["ERP_RECORDED"],
+        e.OUTCOMES["settled_and_recorded"],
+        e.STATES["CONFIRMED"],
+        e.CONFIRMATIONS["CONFIRMED"],
     ]
     for row in rows:
         text = row["plain"].lower()

@@ -11,11 +11,11 @@ from __future__ import annotations
 import sqlite3
 
 import pytest
+from mainnet_settings import MAINNET
 
 from arc_payables.runtime import build_workflow
 from arc_payables.settings import Settings
 from arc_payables.store import NetworkMismatch, SQLiteEvidenceStore
-from mainnet_settings import MAINNET
 
 
 def _testnet(db):

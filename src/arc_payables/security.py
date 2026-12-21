@@ -1,9 +1,14 @@
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 from eth_account import Account
 from eth_account.messages import encode_defunct, encode_typed_data
 
 from .domain import PaymentPermit
+
+if TYPE_CHECKING:
+    from .ports import PermitSigner
 
 
 class SignerBackendUnavailable(RuntimeError):
@@ -93,7 +98,7 @@ def recover_digest_signer(digest: bytes, signature: str) -> str | None:
         return None
 
 
-def build_permit_signer(settings, private_key: str | None = None) -> "PermitSigner":
+def build_permit_signer(settings, private_key: str | None = None) -> PermitSigner:
     """Construct the configured policy signer.
 
     `SIGNER_BACKEND=env` uses ``PERMIT_SIGNING_PRIVATE_KEY``. A `kms` backend is

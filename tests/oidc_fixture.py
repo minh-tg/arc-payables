@@ -1,4 +1,5 @@
 """Credential-free IdP fixture: real RSA signatures, code binding and PKCE checks."""
+
 import base64
 import hashlib
 import json
@@ -31,10 +32,15 @@ class FakeOIDC:
         return {"keys": [key]}
 
     def metadata(self):
-        return {"issuer": self.issuer, "authorization_endpoint": self.issuer + "/authorize",
-                "token_endpoint": self.issuer + "/token", "jwks_uri": self.issuer + "/jwks",
-                "token_endpoint_auth_methods_supported": ["none", "client_secret_basic"],
-                "code_challenge_methods_supported": ["S256"], **self.metadata_overrides}
+        return {
+            "issuer": self.issuer,
+            "authorization_endpoint": self.issuer + "/authorize",
+            "token_endpoint": self.issuer + "/token",
+            "jwks_uri": self.issuer + "/jwks",
+            "token_endpoint_auth_methods_supported": ["none", "client_secret_basic"],
+            "code_challenge_methods_supported": ["S256"],
+            **self.metadata_overrides,
+        }
 
     def code_for(self, login_url, subject):
         params = parse_qs(urlsplit(login_url).query)
@@ -46,14 +52,29 @@ class FakeOIDC:
         record = self.codes.pop(data.get("code"), None)
         if not record:
             return 400, {"error": "invalid_grant"}
-        challenge = base64.urlsafe_b64encode(hashlib.sha256(data.get("code_verifier", "").encode()).digest()).rstrip(b"=").decode()
-        if (challenge != record["code_challenge"] or data.get("redirect_uri") != record["redirect_uri"]
-                or data.get("client_id") != self.client_id):
+        challenge = (
+            base64.urlsafe_b64encode(hashlib.sha256(data.get("code_verifier", "").encode()).digest())
+            .rstrip(b"=")
+            .decode()
+        )
+        if (
+            challenge != record["code_challenge"]
+            or data.get("redirect_uri") != record["redirect_uri"]
+            or data.get("client_id") != self.client_id
+        ):
             return 400, {"error": "invalid_grant"}
         now = int(time.time())
-        claims = {"iss": self.issuer, "aud": self.client_id, "sub": record["subject"],
-                  "iat": now, "auth_time": now, "exp": now + 900, "amr": ["pwd", "mfa"],
-                  "nonce": record["nonce"], **self.claim_overrides}
+        claims = {
+            "iss": self.issuer,
+            "aud": self.client_id,
+            "sub": record["subject"],
+            "iat": now,
+            "auth_time": now,
+            "exp": now + 900,
+            "amr": ["pwd", "mfa"],
+            "nonce": record["nonce"],
+            **self.claim_overrides,
+        }
         for name in self.claims_to_drop:
             claims.pop(name, None)
         key = (self.signing_key_override or self.key) if self.algorithm == "RS256" else "not-an-rsa-key" * 3
@@ -84,13 +105,17 @@ def fixture_app():
     import os
     from html import escape
     from urllib.parse import urlencode
+
     from fastapi import FastAPI, Request
     from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 
     issuer = os.environ.get("OIDC_FIXTURE_ISSUER", "")
     redirect_uri = os.environ.get("OIDC_FIXTURE_REDIRECT", "")
-    if (os.environ.get("OIDC_TEST_FIXTURE") != "1" or not issuer.startswith("http://127.0.0.1:")
-            or not redirect_uri.startswith("http://127.0.0.1:")):
+    if (
+        os.environ.get("OIDC_TEST_FIXTURE") != "1"
+        or not issuer.startswith("http://127.0.0.1:")
+        or not redirect_uri.startswith("http://127.0.0.1:")
+    ):
         raise RuntimeError("This test-only IdP requires explicit loopback fixture configuration.")
     provider = FakeOIDC(issuer)
     app = FastAPI()
@@ -110,10 +135,20 @@ def fixture_app():
         if params.get("redirect_uri") != redirect_uri or params.get("client_id") != provider.client_id:
             return JSONResponse({"error": "invalid_client"}, status_code=400)
         if subject is None:
-            links = "".join('<p><a data-subject="' + role + '" href="' +
-                            escape("/authorize?" + urlencode({**params, "subject": role}), quote=True) +
-                            '">' + role + "</a></p>" for role in roles)
-            return HTMLResponse("<h1>TEST ONLY · Local identity fixture</h1><p>MFA is simulated, not a real identity-provider exercise.</p>" + links)
+            links = "".join(
+                '<p><a data-subject="'
+                + role
+                + '" href="'
+                + escape("/authorize?" + urlencode({**params, "subject": role}), quote=True)
+                + '">'
+                + role
+                + "</a></p>"
+                for role in roles
+            )
+            return HTMLResponse(
+                "<h1>TEST ONLY · Local identity fixture</h1><p>MFA is simulated, not a real identity-provider exercise.</p>"
+                + links
+            )
         if subject not in roles:
             return JSONResponse({"error": "invalid_subject"}, status_code=400)
         code, state = provider.code_for(str(request.url), subject)

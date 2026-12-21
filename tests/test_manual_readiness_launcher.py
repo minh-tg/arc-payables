@@ -1,4 +1,5 @@
 """Safety regressions for the manual-only, disposable mock console launcher."""
+
 from __future__ import annotations
 
 import json
@@ -15,8 +16,11 @@ LAUNCHER = ROOT / "script/manual-readiness-demo.sh"
 
 @pytest.mark.parametrize(
     ("args", "screening", "reserve"),
-    [([], "fixture", "2000"), (["--screening-unavailable"], "unavailable", "2000"),
-     (["--high-reserve"], "fixture", "1000000000")],
+    [
+        ([], "fixture", "2000"),
+        (["--screening-unavailable"], "unavailable", "2000"),
+        (["--high-reserve"], "fixture", "1000000000"),
+    ],
 )
 def test_manual_launcher_isolates_credentials_dotenv_and_database(tmp_path, args, screening, reserve):
     binary = tmp_path / "bin"
@@ -31,15 +35,27 @@ def test_manual_launcher_isolates_credentials_dotenv_and_database(tmp_path, args
     stub.chmod(0o755)
     (tmp_path / ".env").write_text("PAYMENT_PROVIDER=circle\n")
     result = subprocess.run(
-        ["bash", str(LAUNCHER), *args], cwd=tmp_path, capture_output=True, text=True, check=True,
-        env={**os.environ, "PATH": str(binary) + os.pathsep + os.environ["PATH"],
-             "PAYMENT_PROVIDER": "circle", "ACCOUNTING_PROVIDER": "frappe", "AUTH_MODE": "oidc",
-             "CIRCLE_API_KEY": "must-not-be-forwarded", "PERMIT_SIGNING_PRIVATE_KEY": "must-not-be-forwarded",
-             "FRAPPE_API_SECRET": "must-not-be-forwarded", "ALERT_WEBHOOK_URL": "https://invalid.example",
-             "PORT": "8099"},
+        ["bash", str(LAUNCHER), *args],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=True,
+        env={
+            **os.environ,
+            "PATH": str(binary) + os.pathsep + os.environ["PATH"],
+            "PAYMENT_PROVIDER": "circle",
+            "ACCOUNTING_PROVIDER": "frappe",
+            "AUTH_MODE": "oidc",
+            "CIRCLE_API_KEY": "must-not-be-forwarded",
+            "PERMIT_SIGNING_PRIVATE_KEY": "must-not-be-forwarded",
+            "FRAPPE_API_SECRET": "must-not-be-forwarded",
+            "ALERT_WEBHOOK_URL": "https://invalid.example",
+            "PORT": "8099",
+        },
     )
-    probes = [json.loads(line.removeprefix("PROBE=")) for line in result.stdout.splitlines()
-              if line.startswith("PROBE=")]
+    probes = [
+        json.loads(line.removeprefix("PROBE=")) for line in result.stdout.splitlines() if line.startswith("PROBE=")
+    ]
     assert len(probes) == (2 if args else 1)
     if args:
         assert probes[0]["args"] == ["run", "--project", str(ROOT), "--frozen", "arc-payables-seed"]
@@ -57,13 +73,26 @@ def test_manual_launcher_isolates_credentials_dotenv_and_database(tmp_path, args
     assert Path(env["DATABASE_PATH"]).parent == Path(probe["cwd"])
     assert Path(env["BACKUP_DIRECTORY"]).parent == Path(probe["cwd"])
     assert not Path(probe["cwd"]).exists(), "disposable files were not cleaned up"
-    assert probe["args"] == ["run", "--project", str(ROOT), "--frozen", "uvicorn",
-                             "arc_payables.api:app", "--host", "127.0.0.1", "--port", "8099"]
+    assert probe["args"] == [
+        "run",
+        "--project",
+        str(ROOT),
+        "--frozen",
+        "uvicorn",
+        "arc_payables.api:app",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "8099",
+    ]
 
 
-@pytest.mark.parametrize("args,port", [(["--live"], "8097"), ([], "80000"), ([], "abc"),
-                                      (["--high-reserve", "--screening-unavailable"], "8097")])
+@pytest.mark.parametrize(
+    "args,port",
+    [(["--live"], "8097"), ([], "80000"), ([], "abc"), (["--high-reserve", "--screening-unavailable"], "8097")],
+)
 def test_manual_launcher_rejects_unknown_profiles_and_invalid_ports(tmp_path, args, port):
-    result = subprocess.run(["bash", str(LAUNCHER), *args], cwd=tmp_path, text=True,
-                            capture_output=True, env={**os.environ, "PORT": port})
+    result = subprocess.run(
+        ["bash", str(LAUNCHER), *args], cwd=tmp_path, text=True, capture_output=True, env={**os.environ, "PORT": port}
+    )
     assert result.returncode == 2
