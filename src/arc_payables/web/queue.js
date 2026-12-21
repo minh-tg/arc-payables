@@ -96,12 +96,13 @@ async function renderQueue(root) {
 
   const feedback = h('div', { role: 'status', 'aria-live': 'polite' });
   const evaluate = async (invoiceId) => {
+    // Read the place at the press, before any earlier Evaluate can swap the view for Loading….
+    const y = window.scrollY;
+    const view = window.location.hash;
     await api(`/invoices/${encodeURIComponent(invoiceId)}/evaluate`, { method: 'POST' });
     // The whole view re-renders so the pay order reflects the new decision; keep the reader's place.
     // refresh() can take a while on a large ledger; if the reader has moved to another view by then,
     // leave that view where it is.
-    const y = window.scrollY;
-    const view = window.location.hash;
     await refresh();
     if (window.location.hash === view) window.scrollTo(0, y);
   };
@@ -150,10 +151,13 @@ async function renderQueue(root) {
         const added = table(headers, page.items.map(invoiceRow));
         const newRows = page.items.length ? [...added.querySelectorAll('tbody tr')] : [];
         invoiceTable.querySelector('tbody').append(...newRows);
+        // The pressed button is replaced below. Move focus on only if the reader has not taken it
+        // somewhere else meanwhile, such as a field they started typing in.
+        const active = document.activeElement;
+        const keepsFocus = active && active !== document.body && !more.contains(active);
         showMore();
         fillSupplierNames();
-        // The pressed button is gone, so move focus to the first new row and say how many are shown.
-        newRows[0]?.querySelector('a')?.focus();
+        if (!keepsFocus) newRows[0]?.querySelector('a')?.focus();
         feedback.replaceChildren(`${newRows.length} more invoices. ${invoices.length} of ${total} shown.`);
       }, feedback),
       h('span', { class: 'muted' }, ` ${invoices.length} of ${total} shown`),
