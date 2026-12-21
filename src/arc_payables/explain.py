@@ -372,6 +372,10 @@ SETUP: dict[str, dict[str, Any]] = {
         "Set a value this business actually means before a live run.",
     ),
     "not_needed": _row("Not required with the providers currently selected. Nothing to do."),
+    "off": _row(
+        "Not set, so what it enables is switched off. The deployment runs without it.",
+        "Set it when you want what the description says breaks without it.",
+    ),
 }
 
 #: Risk tiers, with why unclear is not the same as bad.

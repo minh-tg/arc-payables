@@ -46,10 +46,14 @@ function caseRecord(item, blocked) {
 function caseCard(caseFile, blocked) {
   const open = caseFile.status === 'open';
   const status = open ? 'Open' : caseFile.status === 'cleared' ? 'Checks now pass' : humanizeCode(caseFile.status);
+  // When every item is one a reviewer can accept, there is no record to correct.
+  const reviewOnly = (caseFile.items || []).length > 0 && caseFile.items.every((item) => item.fix === 'human_review');
   const lead = open
-    ? caseFile.last_checked_at
-      ? 'Still held after the last check. Correct the records below. The worker rechecks on its next pass.'
-      : 'This invoice is held. Correct the records below in the accounting system. The worker rechecks on its next pass.'
+    ? reviewOnly
+      ? 'This invoice needs a reviewer. Each check below is one a reviewer can accept; nothing needs correcting in the accounting system.'
+      : caseFile.last_checked_at
+        ? 'Still held after the last check. Correct the records below. The worker rechecks on its next pass.'
+        : 'This invoice is held. Correct the records below in the accounting system. The worker rechecks on its next pass.'
     : caseFile.status === 'cleared'
       ? 'The last check found nothing failing. This is not an approval. The invoice continues through the normal payment path and its own checks.'
       : null;
@@ -168,7 +172,7 @@ async function renderInvoice(root, [invoiceId]) {
         h('h3', {}, 'Verified payout destination (ERP master record)'),
         h('p', { class: 'mono' }, supplier?.wallet || 'No supplier wallet configured'),
         badge(supplier?.wallet_verified ? 'Active destination · Human verified' : 'Not verified · payment blocked', supplier?.wallet_verified ? 'good' : 'bad'),
-        h('p', { class: 'muted', style: 'font-size: var(--text-sm); margin-top: 8px; margin-bottom: 0;' }, destinationReady ? 'If this invoice is paid, the money goes here.' : hasWallet ? 'Not verified in the accounting system. Verify it there: this console pays only a verified wallet.' : 'The supplier record has no wallet, so nothing can be paid to this supplier.'),
+        h('p', { class: 'muted', style: 'font-size: var(--text-sm); margin-top: 8px; margin-bottom: 0;' }, detail.payment && detail.payment.state !== 'FAILED' ? 'This invoice has been paid. The settlement below shows the wallet it went to.' : destinationReady ? 'If this invoice is paid, the money goes here.' : hasWallet ? 'Not verified in the accounting system. Verify it there: this console pays only a verified wallet.' : 'The supplier record has no wallet, so nothing can be paid to this supplier.'),
       ),
       h('div', { class: 'destination' },
         h('h3', {}, 'Address printed on invoice document'),
@@ -200,7 +204,8 @@ async function renderInvoice(root, [invoiceId]) {
         : actions.writeback ? 'The payment settled. Retry only the ledger writeback; this cannot send funds again.'
           : actions.reconcile ? 'The payment outcome is uncertain. Reconcile the existing attempt before doing anything else.'
             : actions.pay ? 'Checks passed. Review the exact amount and trusted destination before confirming.'
-              : actions.approve ? 'A human must acknowledge the reviewable exceptions. Approval will trigger fresh evaluation, not an immediate payment.'
+              : actions.approve && setup?.deployment?.approval === 'off' ? 'Human approval is off in this deployment, so this invoice stays escalated. See Setup: APPROVAL_TOKEN.'
+                : actions.approve ? 'A human must acknowledge the reviewable exceptions. Approval will trigger fresh evaluation, not an immediate payment.'
                 : decision ? decision.reason : 'Evaluate the independent evidence first. This action never moves funds.'),
   );
   const controls = h('div', { class: 'action-row' });
@@ -259,7 +264,11 @@ async function renderInvoice(root, [invoiceId]) {
         );
       })),
     ));
-    if (actions.approve && can('approve')) {
+    if (actions.approve && setup?.deployment?.approval === 'off') {
+      root.append(panel('Human approval is off',
+        h('p', {}, 'A reviewer could accept these exceptions, but this deployment has no approval credential, so the console does not offer the form. Set APPROVAL_TOKEN, or sign approvers in with OIDC, to turn approval on.'),
+      ));
+    } else if (actions.approve && can('approve')) {
       const reviewer = usesOIDC() ? null : field('Reviewer', 'approval-reviewer', 'Your name');
       const note = field('Decision note', 'approval-note', 'Why these exceptions are acceptable');
       const boxes = actions.reviewable.map((check) => h('label', { class: 'check' },
@@ -295,7 +304,7 @@ async function renderInvoice(root, [invoiceId]) {
       setup?.deployment?.payment_provider === 'mock' ? badge('Simulated', 'warn') : null,
     ),
       h('dt', {}, 'Transaction'), h('dd', {}, detail.payment.transaction_hash || '—'), h('dt', {}, 'Payment Entry'), h('dd', {}, detail.payment.erp_entry_id || 'Not recorded yet'),
-      h('dt', {}, 'Fee Entry'), h('dd', {}, detail.payment.erp_fee_entry_id || 'Not recorded yet')),
+      h('dt', {}, 'Fee Entry'), h('dd', {}, detail.payment.erp_fee_entry_id || (Number(detail.payment.fee_units) > 0 ? 'Not recorded yet' : 'No fee to record'))),
   ));
   const verdict = h('div', { role: 'status', 'aria-live': 'polite' });
   root.append(panel(concept('audit_chain', 'Verifiable history'),

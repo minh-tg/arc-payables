@@ -157,7 +157,7 @@ export async function api(path, { method = 'GET', body = null, approval = false 
     if (!approvalToken()) {
       throw new ApiError(0, {
         code: 'approval_token_required',
-        message: 'This action needs a human approval token. Add it in the header field.',
+        message: 'This action needs a human approval token. Add it under Access keys in the sidebar.',
       });
     }
     headers['X-Approval-Token'] = approvalToken();

@@ -351,3 +351,16 @@ def test_a_swallowed_refusal_still_fails_the_test(pytester):
     result = pytester.runpytest_inprocess("-p", "no:cacheprovider")
     result.assert_outcomes(passed=1, errors=1)
     result.stdout.fnmatch_lines(["*tried to connect past this machine*192.0.2.1*"])
+
+
+def test_setup_calls_a_missing_approval_token_off_not_unneeded(tmp_path):
+    """Without a token no escalated invoice can be approved, so Setup must not say nothing is needed."""
+    from arc_payables.setup_check import inventory
+
+    def state(settings):
+        rows = [row for group in inventory(settings)["groups"] for row in group["requirements"]]
+        return next(row["state"] for row in rows if row["env"] == "APPROVAL_TOKEN")
+
+    db = tmp_path / "x.sqlite3"
+    assert state(Settings(_env_file=None, database_path=db)) == "off"
+    assert state(Settings(_env_file=None, database_path=db, approval_token="t" * 32)) == "set"
