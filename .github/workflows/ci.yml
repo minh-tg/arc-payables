@@ -29,6 +29,9 @@ jobs:
         run: uv run --frozen --only-group dev ruff check --output-format github .
       - name: Check the format
         run: uv run --frozen --only-group dev ruff format --check --diff .
+      # mypy reads the installed dependencies' types, so this step syncs the project too.
+      - name: Type check
+        run: uv run --frozen mypy
 
   python:
     name: Python suite
