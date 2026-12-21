@@ -40,49 +40,49 @@ reports degraded and alerts fire; nothing is paid.
 ## Set it up
 
 1. Deploy a guard on mainnet. The deploy script accepts chain IDs `5042` and `5042002` and refuses
-   every other chain. Name the policy signer by address, so a key on a hardware token never has to
-   be exported. Choose small caps for a first deployment:
+    every other chain. Name the policy signer by address, so a key on a hardware token never has to
+    be exported. Choose small caps for a first deployment:
 
-   ```sh
-   export DEPLOYER_PRIVATE_KEY=<a funded mainnet key that pays for the deployment, not the policy key>
-   export PERMIT_SIGNING_ADDRESS=<the policy signer's address>
-   export PAYMENT_GUARD_PER_PAYMENT_CAP=50000000        # 50 USDC, in 6-decimal units
-   export PAYMENT_GUARD_EPOCH_CAP=200000000             # 200 USDC per epoch
-   export PAYMENT_GUARD_RECIPIENT_EPOCH_CAP=100000000   # 100 USDC per supplier per epoch
-   export PAYMENT_GUARD_EPOCH_LENGTH_SECONDS=86400
-   export PAYMENT_GUARD_PAUSER=<an address you control that may pause payments>
-   forge script script/DeployPaymentGuard.s.sol:DeployPaymentGuard --rpc-url https://rpc.mainnet.arc.io --broadcast
-   ```
+    ```sh
+    export DEPLOYER_PRIVATE_KEY=<a funded mainnet key that pays for the deployment, not the policy key>
+    export PERMIT_SIGNING_ADDRESS=<the policy signer's address>
+    export PAYMENT_GUARD_PER_PAYMENT_CAP=50000000        # 50 USDC, in 6-decimal units
+    export PAYMENT_GUARD_EPOCH_CAP=200000000             # 200 USDC per epoch
+    export PAYMENT_GUARD_RECIPIENT_EPOCH_CAP=100000000   # 100 USDC per supplier per epoch
+    export PAYMENT_GUARD_EPOCH_LENGTH_SECONDS=86400
+    export PAYMENT_GUARD_PAUSER=<an address you control that may pause payments>
+    forge script script/DeployPaymentGuard.s.sol:DeployPaymentGuard --rpc-url https://rpc.mainnet.arc.io --broadcast
+    ```
 
-   The script refuses a deployer that is also the policy signer, and a pauser that is the policy
-   signer. A guard's caps are fixed at deployment. Raising them means deploying a new guard.
+    The script refuses a deployer that is also the policy signer, and a pauser that is the policy
+    signer. A guard's caps are fixed at deployment. Raising them means deploying a new guard.
 
 2. Configure the service:
 
-   ```sh
-   ARC_NETWORK=mainnet
-   ARC_MAINNET_ACKNOWLEDGE_UNAUDITED_GUARD=true
-   AUTH_MODE=oidc                     # plus the OIDC_* settings in docs/identity.md
-   PAYMENT_PROVIDER=circle            # or local
-   CIRCLE_GUARD_ADDRESS=<the guard from step 1>
-   ```
+    ```sh
+    ARC_NETWORK=mainnet
+    ARC_MAINNET_ACKNOWLEDGE_UNAUDITED_GUARD=true
+    AUTH_MODE=oidc                     # plus the OIDC_* settings in docs/identity.md
+    PAYMENT_PROVIDER=circle            # or local
+    CIRCLE_GUARD_ADDRESS=<the guard from step 1>
+    ```
 
-   [docs/identity.md](identity.md) covers the identity provider, MFA and the roles that separate
-   approvers from payers.
+    [docs/identity.md](identity.md) covers the identity provider, MFA and the roles that separate
+    approvers from payers.
 
-   For Circle, the wallet must be an SCA on Circle's `ARC` blockchain; a wallet on `ARC-TESTNET` is
-   refused. Leave `CIRCLE_RPC_URL` and `LOCAL_PAYMENT_RPC_URL` empty to use
-   `https://rpc.mainnet.arc.io`, or set another mainnet endpoint from Arc's RPC list.
+    For Circle, the wallet must be an SCA on Circle's `ARC` blockchain; a wallet on `ARC-TESTNET` is
+    refused. Leave `CIRCLE_RPC_URL` and `LOCAL_PAYMENT_RPC_URL` empty to use
+    `https://rpc.mainnet.arc.io`, or set another mainnet endpoint from Arc's RPC list.
 
 3. Check the deployment without sending anything:
 
-   ```sh
-   uv run arc-payables-verify-arc                      # chain ID, USDC, guard signer, token and caps
-   uv run arc-payables-live-run --invoice <invoice-id> # preflight only, nothing is signed
-   ```
+    ```sh
+    uv run arc-payables-verify-arc                      # chain ID, USDC, guard signer, token and caps
+    uv run arc-payables-live-run --invoice <invoice-id> # preflight only, nothing is signed
+    ```
 
 4. Make the first payment small, then run `uv run arc-payables-reconcile` and check the
-   transaction on [explorer.arc.io](https://explorer.arc.io).
+    transaction on [explorer.arc.io](https://explorer.arc.io).
 
 ## What keeps testnet and mainnet apart
 
