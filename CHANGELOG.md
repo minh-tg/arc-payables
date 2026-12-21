@@ -38,6 +38,8 @@ a release renames that section to the new version.
 
 ### Fixed
 
+- One held, escalated, failed or unreconciled invoice with cents in its amount made `GET /attention`
+  answer 500, and the console's Overview and Exceptions screens showed only an error.
 - With no approval credential set, the invoice page offered an approval form that could never
   succeed. It now says human approval is off and points at `APPROVAL_TOKEN`, and Setup shows that
   setting as off rather than not needed. `/setup` reports how approval works under

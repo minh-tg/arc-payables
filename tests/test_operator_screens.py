@@ -7,6 +7,7 @@ that hides an unconfirmed settlement is worse than no list.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from decimal import Decimal
 from pathlib import Path
 
@@ -317,6 +318,22 @@ def test_attention_reports_the_alerts_the_worker_recorded(runtime):
     body = build_attention(runtime["workflow"])
 
     assert body["alerts"] == stored
+
+
+@pytest.mark.parametrize("state", ["HELD", "ESCALATED", "FAILED", "NEEDS_RECONCILIATION"])
+def test_attention_totals_waiting_invoices_that_have_cents(runtime, state):
+    """An invoice for 40.50 USDC used to answer 500, which took down the overview and exceptions screens."""
+    store = runtime["store"]
+    for invoice_id, units in ((runtime["legitimate_id"], 40_500_000), (runtime["suspicious_id"], 1)):
+        store.update_invoice_record(replace(store.get_invoice(invoice_id), amount_units=units), "TEST_AMOUNT_SET")
+        store.set_state(invoice_id, state, "TEST_STATE_SET")
+
+    response = _client(runtime).get("/attention", headers={"X-API-Key": "setup-test-key"})
+
+    assert response.status_code == 200
+    item = next(entry for entry in response.json()["items"] if entry["code"] == f"invoice_{state.lower()}")
+    assert item["count"] == 2
+    assert item["detail"]["total_usdc"] == "40.500001"
 
 
 def test_attention_requires_the_key(runtime):
