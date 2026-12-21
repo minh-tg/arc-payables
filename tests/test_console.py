@@ -39,10 +39,12 @@ def test_the_console_shell_is_served_without_an_api_key(tmp_path):
     assert response.status_code == 200
     assert response.headers["content-type"].startswith("text/html")
     body = response.text
-    # The shell names the views it offers and states the testnet boundary it operates within.
+    # The shell names the views it offers and states where a payment can go. It no longer claims
+    # testnet only: mainnet is an opt-in deployment, and the header names the active network.
     assert "operator console" in body
     assert "#/queue" in body and "#/treasury" in body
-    assert "Arc Testnet only" in body
+    assert "supplier wallet in the accounting system" in body
+    assert "Arc Testnet only" not in body
 
 
 def test_the_console_assets_are_reachable(tmp_path):

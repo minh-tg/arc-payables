@@ -211,9 +211,12 @@ def test_the_draft_changes_no_check_approval_or_payment(tmp_path):
     assert store.get_approval(suspicious_id) is None
     assert provider.submission_calls == 0
     assert "draft" not in decision
-    assert [check["code"] for check in decision["policy_checks"] if not check["passed"]] == [
-        item["check_code"] for item in case["items"]
-    ]
+    # Every failed check is still an item, except a due date, which has no record to correct.
+    assert [
+        check["code"]
+        for check in decision["policy_checks"]
+        if not check["passed"] and check["code"] != "payment_timing"
+    ] == [item["check_code"] for item in case["items"]]
 
 
 def test_rewriting_the_case_clears_the_draft(tmp_path):

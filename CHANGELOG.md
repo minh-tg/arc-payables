@@ -7,6 +7,16 @@ a release renames that section to the new version.
 
 ## [Unreleased]
 
+### Fixed
+
+- A failed check on the invoice page was explained with the words for a passing one: a failed
+  reserve check read "Paying leaves the configured treasury reserve untouched". Each check now says
+  what it checks, and a failed one also says what to do next.
+- The invoice page no longer says a held invoice will be paid. The destination panel says where the
+  money would go if the invoice is paid.
+- The overview's attention count now matches the list under it, including notes.
+- The console footer no longer says Arc Testnet is the only network for real payments.
+
 ## [0.2.0] - 2026-12-21
 
 ### Upgrading

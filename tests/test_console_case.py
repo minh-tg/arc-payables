@@ -110,7 +110,7 @@ const { texts } = collect(card);
 assert.equal(card.attrs.class, 'card finding');
 assert.ok(texts.includes('Checks now pass'));
 assert.ok(texts.some((text) => String(text).includes('This is not an approval')));
-assert.ok(texts.some((text) => String(text).startsWith('Checked ')));
+assert.ok(texts.some((text) => String(text).startsWith('Rechecked ')));
 """),
     )
 
@@ -213,5 +213,5 @@ def test_every_class_the_case_surface_writes_has_a_style():
 def test_the_invoice_view_reads_a_missing_case_as_nothing_to_show():
     source = (WEB / "invoice.js").read_text()
     assert re.search(r"api\(`/invoices/\$\{encodeURIComponent\(invoiceId\)\}/case`\)\.catch\(", source)
-    assert "casePanel(result)" in source
+    assert "casePanel(result" in source
     assert "result.status === 404" in source

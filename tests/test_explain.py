@@ -18,12 +18,13 @@ def _policy_codes() -> set[str]:
     text = "\n".join(
         pathlib.Path(path).read_text() for path in glob.glob("src/arc_payables/*.py") if "explain" not in path
     )
-    return set(re.findall(r'PolicyCheck\("([a-z_]+)"', text))
+    # Calls span lines once formatted, so whitespace may sit between the paren and the code.
+    return set(re.findall(r'PolicyCheck\(\s*"([a-z_]+)"', text))
 
 
 def test_every_policy_check_the_service_can_return_has_plain_words():
     codes = _policy_codes()
-    assert codes, "the service must still be writing check codes for this test to cover"
+    assert len(codes) >= 25, f"the code scan found only {sorted(codes)}; it has stopped seeing PolicyCheck calls"
     missing = sorted(code for code in codes if code not in e.CHECKS)
     assert not missing, f"plain words missing for: {missing}"
 
@@ -217,3 +218,32 @@ def test_testnet_words_distinguish_live_testnet_runs_from_offchain_mock_mode():
     text = e.CONCEPTS["testnet"]["action"].lower()
     assert "live-provider" in text and "arc testnet" in text
     assert "mock mode" in text and "no on-chain transfers" in text
+
+
+def _two_way_codes() -> set[str]:
+    """Checks the policy can report as passed or failed, rather than only ever one of them."""
+    text = "\n".join(
+        pathlib.Path(path).read_text() for path in glob.glob("src/arc_payables/*.py") if "explain" not in path
+    )
+    outcomes: dict[str, set[str]] = {}
+    for code, passed in re.findall(r'PolicyCheck\(\s*"([a-z_]+)",\s*([^,\n]+)', text):
+        outcomes.setdefault(code, set()).add(passed.strip())
+    return {code for code, seen in outcomes.items() if seen - {"True", "False"} or {"True", "False"} <= seen}
+
+
+def test_a_check_that_can_fail_is_never_explained_as_passing():
+    """The console shows these words beside a failed check, so they must read true for a failure."""
+    two_way = _two_way_codes()
+    assert "amount_limit" in two_way and "cash_reserve" in two_way
+    # Failure-only wording names the problem; it is shown only when the check failed.
+    failure_worded = {
+        "missing_purchase_order",
+        "missing_receipt",
+        "payee_mismatch",
+        "supplier_record_changed",
+        "supplier_wallet_changed",
+        "wallet_unverified",
+        "amount_outlier",
+    }
+    wrong = sorted(code for code in two_way - failure_worded if not e.CHECKS[code]["plain"].startswith("Checks "))
+    assert not wrong, f"these read as a pass beside a failed check: {wrong}"

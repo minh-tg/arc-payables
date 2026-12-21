@@ -631,3 +631,30 @@ def test_attention_rows_carry_the_case_counts(runtime):
     row = next(row for row in rows if row["invoice_id"] == runtime["legitimate_id"])
     assert row["case"] == {"status": cases.OPEN, "source_fixes": 0, "reviews": 1}
     assert all(row["case"] is None for row in rows if row["invoice_id"] != runtime["legitimate_id"])
+
+
+def test_an_invoice_that_is_not_due_yet_is_not_a_record_to_correct(runtime):
+    """payment_timing is not a blocker in the policy, so the case must not send anyone to fix it."""
+    invoice = runtime["store"].get_invoice(runtime["legitimate_id"])
+    items = cases.case_items(
+        _checks(
+            {
+                "code": "payment_timing",
+                "passed": False,
+                "detail": "Invoice is not due soon; preserve cash and wait.",
+                "evidence_refs": [],
+                "requires_human": False,
+                "overridable": False,
+            },
+            {
+                "code": "amount_limit",
+                "passed": False,
+                "detail": "Invoice exceeds the configured automatic limit.",
+                "evidence_refs": [],
+                "requires_human": True,
+                "overridable": True,
+            },
+        ),
+        invoice,
+    )
+    assert [item["check_code"] for item in items] == ["amount_limit"]
