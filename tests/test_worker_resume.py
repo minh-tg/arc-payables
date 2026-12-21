@@ -8,6 +8,7 @@ stops behind it because new spending waits for pending settlements.
 from __future__ import annotations
 
 import sqlite3
+from contextlib import closing
 from datetime import timedelta
 
 import pytest
@@ -37,7 +38,7 @@ def _crash_during_submission(runtime) -> str:
 
 
 def _age_payment(runtime, invoice_id: str, seconds: int) -> None:
-    with sqlite3.connect(runtime["store"].path) as connection:
+    with closing(sqlite3.connect(runtime["store"].path)) as connection, connection:
         connection.execute(
             "UPDATE payments SET updated_at=? WHERE invoice_id=?",
             ((utcnow() - timedelta(seconds=seconds)).isoformat(), invoice_id),

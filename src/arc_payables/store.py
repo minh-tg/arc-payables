@@ -5,6 +5,8 @@ import json
 import sqlite3
 import time
 import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import asdict
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -148,12 +150,23 @@ class SQLiteEvidenceStore:
         self._audit_signer = signer
         self._retired_audit_signers = tuple(address for address in retired_addresses if address)
 
-    def _connect(self) -> sqlite3.Connection:
+    @contextmanager
+    def _connect(self) -> Iterator[sqlite3.Connection]:
+        """A connection for one unit of work, closed when the block ends.
+
+        A sqlite3 connection used as a context manager commits or rolls back but stays open, so each
+        call left a file descriptor to the garbage collector. The inner block keeps that commit and
+        rollback; the finally closes it.
+        """
         connection = sqlite3.connect(self.path, timeout=15, isolation_level=None)
-        connection.row_factory = sqlite3.Row
-        connection.execute("PRAGMA foreign_keys=ON")
-        connection.execute("PRAGMA busy_timeout=15000")
-        return connection
+        try:
+            connection.row_factory = sqlite3.Row
+            connection.execute("PRAGMA foreign_keys=ON")
+            connection.execute("PRAGMA busy_timeout=15000")
+            with connection:
+                yield connection
+        finally:
+            connection.close()
 
     def initialize(self) -> None:
         migrations = Path(__file__).resolve().parent / "migrations"
