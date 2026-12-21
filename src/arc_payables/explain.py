@@ -35,7 +35,7 @@ STATES: dict[str, dict[str, Any]] = {
     ),
     "ESCALATED": _row(
         "Stopped for a human. One or more checks need a person to clear them.",
-        "Review the failing checks below, acknowledge the ones you accept, then approve.",
+        "First correct any record it says to correct. Then a reviewer can acknowledge the checks that remain.",
     ),
     "AUTHORIZED": _row("The permit is signed and the payment is authorised, but not yet sent."),
     "SUBMITTED": _row("Sent to the payment provider and waiting for confirmation."),
@@ -62,7 +62,7 @@ DECISIONS: dict[str, dict[str, Any]] = {
     ),
     "ESCALATE": _row(
         "Needs a human before anything else happens.",
-        "Open the invoice, review its failed checks and acknowledge the ones you accept.",
+        "Open the invoice. First correct any record it says to correct. Then a reviewer can acknowledge the checks that remain.",
     ),
 }
 
@@ -71,11 +71,11 @@ DECISIONS: dict[str, dict[str, Any]] = {
 CHECKS: dict[str, dict[str, Any]] = {
     "invoice_payable": _row(
         "Checks the accounting books show this invoice as owed, not paid or cancelled.",
-        "If it fails: the books do not show a submitted, outstanding Purchase Invoice for it. It may be a draft, paid, cancelled, for another company, or not linked yet.",
+        "The books do not show a submitted, outstanding Purchase Invoice for it. It may be a draft, paid, cancelled, for another company, or not linked yet.",
     ),
     "accounting_invoice_match": _row(
         "Checks the invoice's amount, currency, supplier and lines match the payable in the accounting system.",
-        "If it fails: correct the Purchase Invoice in the accounting system. A reviewer cannot accept a mismatch.",
+        "Correct the Purchase Invoice in the accounting system. A reviewer cannot accept a mismatch.",
     ),
     "erp_link_required": _row(
         "Checks this invoice is linked to a payable in the accounting system, which sets the amount and destination.",
@@ -84,7 +84,7 @@ CHECKS: dict[str, dict[str, Any]] = {
     "duplicate_invoice": _row("Checks this invoice number appears only once, so one bill is not paid twice."),
     "supplier_record": _row(
         "Checks the supplier exists in the accounting books, so the destination comes from a record you verified.",
-        "If this fails: review the supplier in ERPNext, not the invoice.",
+        "Review the supplier in ERPNext, not the invoice.",
     ),
     "supplier_blocked": _row(
         "The accounting system itself blocked this supplier. A finance team already made this call.",
@@ -92,11 +92,11 @@ CHECKS: dict[str, dict[str, Any]] = {
     ),
     "invoice_line_total": _row(
         "Checks the line items add up to the billed total.",
-        "If it fails: correct the lines or the total in the accounting system, or have a reviewer accept the difference.",
+        "Correct the lines or the total in the accounting system, or have a reviewer accept the difference.",
     ),
     "purchase_order_match": _row(
         "Checks a purchase order for the same supplier covers what was billed.",
-        "If it fails: correct the purchase order or the invoice lines, or have a reviewer accept the difference.",
+        "Correct the purchase order or the invoice lines, or have a reviewer accept the difference.",
     ),
     "missing_purchase_order": _row(
         "No purchase order supports this invoice. Without one, there is no proof anyone approved the spend.",
@@ -104,7 +104,7 @@ CHECKS: dict[str, dict[str, Any]] = {
     ),
     "receipt_match": _row(
         "Checks the goods were received in the invoiced quantities.",
-        "If it fails: record the missing receipt, or have a reviewer accept the difference.",
+        "Record the missing receipt, or have a reviewer accept the difference.",
     ),
     "missing_receipt": _row(
         "No goods receipt covers these lines. Nothing has proven this arrived.",
@@ -124,23 +124,23 @@ CHECKS: dict[str, dict[str, Any]] = {
     ),
     "address_screening": _row(
         "Checks the counterparty against sanctions and watchlist screening.",
-        "If it fails: the risk tier shrinks what may be paid, or a human reviews.",
+        "The risk tier shrinks what may be paid, or a human reviews.",
     ),
     "amount_limit": _row(
         "Checks the amount is within the automatic limit for this counterparty's risk tier. Above it, a person decides.",
-        "If it fails: a reviewer approves the payment or leaves it held.",
+        "A reviewer approves the payment or leaves it held.",
     ),
     "cash_reserve": _row(
         "Checks that paying leaves the configured treasury reserve untouched.",
-        "If it fails: wait for inflows, or have a reviewer accept paying into the reserve.",
+        "Wait for inflows, or have a reviewer accept paying into the reserve.",
     ),
     "treasury_fresh": _row(
         "Checks the treasury balance was read recently, not hours ago.",
-        "If it fails: refresh the balance and evaluate again.",
+        "Refresh the balance and evaluate again.",
     ),
     "payment_timing": _row(
         "Checks now is a sensible time to pay: due soon, or an early-payment discount makes paying early worth it.",
-        "If it fails: nothing is wrong with the records. The invoice is not due yet, and paying early earns no discount.",
+        "Nothing is wrong with the records. The invoice is not due yet, and paying early earns no discount.",
     ),
     "early_discount": _row("Checks whether an early-payment discount applies, and prices it into the timing."),
     "duplicate_number_same_supplier": _row(
@@ -188,7 +188,8 @@ SCREENING: dict[str, dict[str, Any]] = {
 #: Every attention item the operator console can show.
 ATTENTION: dict[str, dict[str, Any]] = {
     "invoice_escalated": _row(
-        "A policy check needs a human decision.", "Open the invoice, read the failing checks, acknowledge and approve."
+        "A policy check needs a human decision.",
+        "Open the invoice. First correct any record it says to correct. Then a reviewer can acknowledge the checks that remain.",
     ),
     "invoice_held": _row(
         "Held until a human links it or supplies evidence.", "Link the accounting payable, then re-evaluate."

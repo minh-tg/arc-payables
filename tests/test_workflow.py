@@ -813,3 +813,16 @@ def test_a_malformed_verified_wallet_asks_for_the_address_to_be_corrected(runtim
     missing = result["decision"]["missing_evidence"]
     assert any("not a valid address" in line for line in missing)
     assert not any("Verify the supplier wallet" in line for line in missing)
+
+
+def test_an_escalated_invoice_with_a_blocking_check_asks_for_the_correction_first(runtime):
+    """Its other failures are reviewable, but no approval releases it while the books disagree."""
+    evaluated = runtime["workflow"].evaluate(runtime["suspicious_id"])
+    failed = {check["code"] for check in evaluated["decision"]["policy_checks"] if not check["passed"]}
+    assert evaluated["decision"]["action"] == "ESCALATE"
+    assert {"accounting_invoice_match", "payee_mismatch", "payment_timing"} <= failed
+
+    (action,) = evaluated["next_actions"]
+
+    assert action["action"] == "resolve_blocking_evidence"
+    assert action["reason"].endswith(": accounting_invoice_match")

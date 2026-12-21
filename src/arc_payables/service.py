@@ -1327,7 +1327,14 @@ class APWorkflow:
                 for check in decision["policy_checks"]
                 if check.get("requires_human") and check.get("overridable") and not check.get("passed")
             )
-            if reviewable:
+            # An approval cannot release the invoice while one of these fails, so correcting it comes
+            # first. An invoice that is not due yet only waits, exactly as the policy treats it.
+            blocking = [
+                code
+                for code in failed
+                if code != "payment_timing" and not (checks[code].get("overridable") and code in OVERRIDABLE_CHECKS)
+            ]
+            if reviewable and not blocking:
                 return [
                     {
                         "action": "review",
@@ -1344,7 +1351,8 @@ class APWorkflow:
                     "action": "resolve_blocking_evidence",
                     "method": None,
                     "path": None,
-                    "reason": "Blocked by evidence that human approval cannot override: " + ", ".join(sorted(failed)),
+                    "reason": "Blocked by evidence that human approval cannot override: "
+                    + ", ".join(sorted(blocking or failed)),
                 }
             ]
         if decision["action"] == DecisionAction.WAIT.value:

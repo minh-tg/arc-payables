@@ -1252,7 +1252,7 @@ class DeterministicPolicy:
             reason = "Payment is held because the accounting record is duplicate or not payable."
         elif non_overridable_blockers and any(check.requires_human for check in non_overridable_blockers):
             action = DecisionAction.ESCALATE
-            reason = "Human review or missing configuration is required for a deterministic policy blocker."
+            reason = "A failed check cannot be cleared by approval. Correct the record or setting it names, then evaluate again."
         elif non_overridable_blockers:
             action = DecisionAction.HOLD
             reason = "Payment is blocked by a deterministic policy check that human approval cannot override."

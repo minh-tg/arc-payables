@@ -247,3 +247,23 @@ def test_a_check_that_can_fail_is_never_explained_as_passing():
     }
     wrong = sorted(code for code in two_way - failure_worded if not e.CHECKS[code]["plain"].startswith("Checks "))
     assert not wrong, f"these read as a pass beside a failed check: {wrong}"
+
+
+def test_what_to_do_about_an_escalation_never_starts_with_approving():
+    """An escalated invoice can also carry a check no reviewer may clear, so correcting comes first."""
+    from arc_payables import explain
+
+    for table, code in (
+        (explain.STATES, "ESCALATED"),
+        (explain.DECISIONS, "ESCALATE"),
+        (explain.ATTENTION, "invoice_escalated"),
+    ):
+        action = table[code]["action"]
+        assert action.index("correct any record") < action.index("reviewer can acknowledge")
+
+
+def test_the_action_for_a_failed_check_reads_as_an_instruction():
+    """The console shows it only beside a check that failed, so "If it fails" would be a riddle there."""
+    from arc_payables.explain import CHECKS
+
+    assert [code for code, row in CHECKS.items() if (row["action"] or "").startswith(("If it", "If this"))] == []
