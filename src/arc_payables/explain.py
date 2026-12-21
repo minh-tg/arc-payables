@@ -92,7 +92,7 @@ CHECKS: dict[str, dict[str, Any]] = {
     ),
     "invoice_line_total": _row(
         "Checks the line items add up to the billed total.",
-        "If it fails: correct the lines or the total in the accounting system.",
+        "If it fails: correct the lines or the total in the accounting system, or have a reviewer accept the difference.",
     ),
     "purchase_order_match": _row(
         "Checks a purchase order for the same supplier covers what was billed.",
