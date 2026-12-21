@@ -3,10 +3,13 @@ name: Docs
 # Builds the documentation site with mkdocs --strict, so a broken link or anchor fails the pull
 # request. On main it also deploys the site to GitHub Pages, once Pages is enabled for the
 # repository with GitHub Actions as its source; until then the deploy is skipped with a notice.
+#
+# Every pull request runs the build, with no path filter: docs pages link to files elsewhere in the
+# repository, so renaming one of those files breaks the docs without touching docs/.
 on:
   push:
     branches: [main]
-    paths: &paths
+    paths:
       - docs/**
       - mkdocs.yml
       - script/mkdocs_hooks.py
@@ -14,7 +17,6 @@ on:
       - uv.lock
       - .github/workflows/docs.yml
   pull_request:
-    paths: *paths
   workflow_dispatch:
 
 permissions:
