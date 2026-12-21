@@ -7,6 +7,7 @@
 <!-- Commands run and their results. Say plainly if something is unverified against a live system. -->
 
 - [ ] `uv run pytest -q`
+- [ ] `uv run ruff check . && uv run ruff format --check .`
 - [ ] `forge test`
 - [ ] `forge build && forge lint`
 
