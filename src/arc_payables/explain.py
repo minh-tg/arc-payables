@@ -99,7 +99,7 @@ CHECKS: dict[str, dict[str, Any]] = {
     ),
     "wallet_unverified": _row(
         "Nobody has verified the supplier wallet yet. Money stops here until they do; verification means a human confirmed the address belongs to the supplier.",
-        "Tick the wallet verified box in ERPNext. That is the one step the tooling never does for you.",
+        "Tick the wallet verified box in ERPNext. That is the one step the tooling never does for you, and a reviewer cannot accept an unverified wallet instead.",
     ),
     "address_screening": _row(
         "The counterparty cleared sanctions and watchlist screening.",
