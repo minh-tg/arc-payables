@@ -54,7 +54,7 @@ function caseCard(caseFile, blocked, approvalOn = true, approvable = true) {
   const reviewOnly = !blocked && approvable && allReview;
   const lead = open
     ? allReview && !reviewOnly
-      ? 'Each check below is one a reviewer can accept, but this invoice is held for another reason first. Your next action below says what clears it.'
+      ? 'Each check below is one a reviewer can accept, but this invoice is held for another reason first. Your next action above says what clears it.'
       : reviewOnly
       ? approvalOn
         ? 'This invoice needs a reviewer. Each check below is one a reviewer can accept; nothing needs correcting in the accounting system.'
@@ -154,9 +154,10 @@ async function renderInvoice(root, [invoiceId]) {
     h('div', {}, badge(detail.state, stateTone(detail.state)), plainWords('states', detail.state), h('p', { class: 'muted' }, `${invoice.supplier_id}${supplier?.name ? ` · ${supplier.name}` : ''} · Due ${formatDate(invoice.due_date)}`)),
     h('div', { class: 'invoice-amount' }, formatAmount(invoice.amount), h('span', { class: 'muted' }, ' USDC')),
   ));
-  root.append(h('ol', { class: 'payment-stages', 'aria-label': 'Payment lifecycle' },
+  const stages = h('ol', { class: 'payment-stages', 'aria-label': 'Payment lifecycle' },
     [['Evidence', Boolean(decision)], ['Authorized', Boolean(detail.payment)], ['Settled', detail.payment?.confirmation_status === 'CONFIRMED'], ['Ledger recorded', detail.state === 'ERP_RECORDED']].map(([label, complete]) => h('li', { class: complete ? 'done' : '' }, `${complete ? '✓ ' : ''}${label}`)),
-  ));
+  );
+  root.append(stages);
   const caseNodes = casePanel(caseResult, actions.blocking.length > 0, setup?.deployment?.approval !== 'off', actions.approve);
   root.append(...caseNodes);
   const addressesMatch = supplier?.wallet && invoice.invoice_payee_address && supplier.wallet.toLowerCase() === invoice.invoice_payee_address.toLowerCase();
@@ -198,17 +199,18 @@ async function renderInvoice(root, [invoiceId]) {
     h('p', { class: 'guide-note' }, `Linked payable: ${invoice.purchase_invoice_id || 'Not linked'}. Supplier wallet changes must be verified in the accounting system, not on this screen.`),
   ));
 
+  let linkPanel = null;
   if (!invoice.purchase_invoice_id && !detail.payment && can('operate')) {
     const payable = field('ERPNext Purchase Invoice', 'linked-payable', 'Purchase Invoice name');
     const reviewer = usesOIDC() ? null : field('Reviewer', 'link-reviewer', 'Your name');
-    root.append(panel('Link independent accounting evidence',
+    linkPanel = panel('Link independent accounting evidence',
       h('p', { class: 'muted' }, usesOIDC() ? 'Linking requires your verified operator identity; the invoice cannot choose its own payable.' : 'A captured invoice is not payable until it matches an accounting payable. Linking requires a human approval token.'),
       h('div', { class: 'review-fields' }, payable.node, reviewer?.node),
       actionButton('Link to ERP payable', async () => {
         if (!payable.input.reportValidity() || (reviewer && !reviewer.input.reportValidity())) return;
         await mutate(`${base}/link`, { approval: true, body: { purchase_invoice_id: payable.input.value.trim(), ...(reviewer ? { reviewer: reviewer.input.value.trim() } : {}) } });
       }, feedback),
-    ));
+    );
   }
 
   const next = panel('Your next action',
@@ -234,7 +236,10 @@ async function renderInvoice(root, [invoiceId]) {
   if (actions.reconcile && can('pay')) controls.append(actionButton('Reconcile existing payment', () => mutate(`${base}/payment/reconcile`), feedback));
   if (detail.payment) controls.append(h('a', { class: 'btn', href: `#/payments/${encodeURIComponent(invoice.id)}` }, 'Open settlement report'));
   next.append(controls, feedback);
-  root.append(next);
+  // What to do comes before the evidence for it: a held invoice can list a dozen checks.
+  stages.after(next, ...(linkPanel ? [linkPanel] : []));
+  // The approval form answers the case, so it sits directly under it.
+  const placeReview = (node) => (caseNodes.at(-1) || linkPanel || next).after(node);
 
   if (decision) {
     const ADVISORY_CHECKS = new Set(['duplicate_number_other_supplier', 'similar_amount_recent', 'history_insufficient']);
@@ -279,7 +284,7 @@ async function renderInvoice(root, [invoiceId]) {
       })),
     ));
     if (actions.approve && setup?.deployment?.approval === 'off') {
-      root.append(panel('Human approval is off',
+      placeReview(panel('Human approval is off',
         h('p', {}, 'A reviewer could accept these exceptions, but this deployment has no approval credential, so the console does not offer the form. Set APPROVAL_TOKEN, or sign approvers in with OIDC, to turn approval on.'),
       ));
     } else if (actions.approve && can('approve')) {
@@ -292,7 +297,8 @@ async function renderInvoice(root, [invoiceId]) {
           h('span', { class: 'muted' }, ` · ${check.detail}`),
         ),
       ));
-      root.append(panel('Acknowledge reviewable exceptions',
+      const reviewFeedback = h('div', { role: 'status', 'aria-live': 'polite' });
+      placeReview(panel('Acknowledge reviewable exceptions',
         h('p', { class: 'muted' }, usesOIDC() ? 'Your verified approver identity will be recorded. Acknowledge every listed exception; amount and destination cannot change.' : 'A separate approval token is required. Acknowledge every listed exception and explain your judgement. Amount and destination cannot change.'),
         !usesOIDC() && !approvalToken() ? h('p', { class: 'warn-text' }, 'Add your approval token in the navigation credentials section. Do not paste it into a decision note.') : null,
         h('div', { class: 'checks' }, boxes), h('div', { class: 'review-fields' }, reviewer?.node, note.node),
@@ -301,7 +307,7 @@ async function renderInvoice(root, [invoiceId]) {
           const acknowledged = boxes.filter((box) => box.querySelector('input').checked).map((box) => box.querySelector('input').value);
           if (acknowledged.length !== boxes.length) throw new Error('Acknowledge every listed exception before recording approval.');
           await mutate(`${base}/approval`, { approval: true, body: { ...(reviewer ? { reviewer: reviewer.input.value.trim() } : {}), approved: true, note: note.input.value.trim(), acknowledged_checks: acknowledged } });
-        }, feedback, { 'data-action': 'record-approval' }),
+        }, reviewFeedback, { 'data-action': 'record-approval' }), reviewFeedback,
       ));
     }
     root.append(h('details', { class: 'card' }, h('summary', {}, 'Automated decision evaluation'),

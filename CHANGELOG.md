@@ -31,6 +31,9 @@ a release renames that section to the new version.
 - `GET /plan` and `GET /forecast` read the invoice history once instead of once per invoice, so the
   overview and the payment queue open faster on a long ledger. The checks and their results are the
   same, and evaluating or paying an invoice still reads the history at that moment.
+- The invoice page puts your next action at the top, above the case and the evidence, and the
+  approval form directly under the case it answers. An empty payment queue explains how invoices
+  arrive instead of showing three empty tables.
 - The console is named Arc Payables, like the package, the image and the docs. It was called
   Tameion, after the hackathon it started in. The settlements export is now
   `arc-payables-settlements.csv`.
@@ -41,6 +44,11 @@ a release renames that section to the new version.
 
 ### Fixed
 
+- The queue, the Exceptions screen and `next_actions` told a reviewer to acknowledge and approve an
+  invoice that also had a check no approval can clear. They now ask for the correction first, and
+  `next_actions` answers `resolve_blocking_evidence` with only the blocking checks.
+- The forecast called the total of unpayable invoices a shortfall, as if that much cash were
+  missing. The console now says what those invoices are worth. The API field is unchanged.
 - One held, escalated, failed or unreconciled invoice with cents in its amount made `GET /attention`
   answer 500, and the console's Overview and Exceptions screens showed only an error.
 - With no approval credential set, the invoice page offered an approval form that could never
