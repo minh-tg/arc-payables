@@ -1,0 +1,81 @@
+site_name: Arc Payables
+site_description: Self-hosted accounts payable agent that pays supplier invoices in USDC on Arc
+site_url: https://minh-tg.github.io/arc-payables/
+repo_url: https://github.com/minh-tg/arc-payables
+repo_name: minh-tg/arc-payables
+edit_uri: edit/main/docs/
+copyright: MIT License
+
+theme:
+  name: material
+  features:
+    - navigation.sections
+    - navigation.top
+    - content.code.copy
+    - search.highlight
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      toggle:
+        icon: material/weather-night
+        name: Dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      toggle:
+        icon: material/weather-sunny
+        name: Light mode
+
+# Links from docs/ to other files in the repository become links to those files on GitHub.
+hooks:
+  - script/mkdocs_hooks.py
+
+# Local working notes that are not in the repository.
+exclude_docs: |
+  submission-draft.md
+
+validation:
+  links:
+    anchors: warn
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - tables
+  - toc:
+      permalink: true
+  - pymdownx.highlight
+  - pymdownx.superfences
+
+nav:
+  - Home: index.md
+  - Try it:
+      - Run the demo locally: demo.md
+      - Try it in 15 minutes: try-it.md
+      - Hosted mock console: hosted-demo.md
+      - Operator console: console.md
+  - How it works:
+      - Checks and states: how-it-works.md
+      - Decision layers: decision-layers.md
+      - Policy after the model: policy-after-the-model.md
+      - Audit-chain anchor: audit-anchor.md
+  - Run it:
+      - Paying on Arc Testnet: testnet.md
+      - Arc mainnet: mainnet.md
+      - ERPNext connector: erpnext.md
+      - Accounting connectors: connectors.md
+      - Accounting and fees: accounting.md
+      - Identity and approval roles: identity.md
+      - Policy signing: signing.md
+      - Circle webhook: circle-webhook.md
+      - Running unattended: worker.md
+      - Operations: operations.md
+      - Production settlement: production-settlement.md
+  - Limitations: limitations.md
+  - Project history:
+      - Hackathon submission: hackathon.md
+      - Submission evidence: submission-evidence.md
+      - Live ERPNext payment: live-erpnext-payment.md
+      - Decision layer run: decision-layer-evidence.md
+      - ERPNext use case: erpnext-use-case.md
+      - Pilot plan: pilot-plan.md
+      - Manual readiness: manual-readiness.md

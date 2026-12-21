@@ -65,3 +65,7 @@ testpaths = ["tests"]
 dev = [
     "pytest>=8.3",
 ]
+# The documentation site: uv run --only-group docs mkdocs serve
+docs = [
+    "mkdocs-material>=9.8,<10",
+]
