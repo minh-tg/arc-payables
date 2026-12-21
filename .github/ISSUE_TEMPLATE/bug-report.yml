@@ -1,0 +1,68 @@
+name: Bug report
+description: Something did not work as the documentation says it should
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This issue is public. Do not paste API keys, Circle entity secrets, signing keys, `.env`
+        content or real supplier details. If the bug could let a payment through that the policy
+        should stop, or could expose a key, report it as a
+        [security advisory](https://github.com/minh-tg/arc-payables/security/advisories/new) instead.
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: The image tag, or `info.version` from `/openapi.json`.
+      placeholder: "0.2.0"
+    validations:
+      required: true
+  - type: dropdown
+    id: install
+    attributes:
+      label: How you run it
+      options:
+        - Container image from ghcr.io
+        - Docker or Podman Compose from deploy/
+        - From a git checkout with uv
+        - Other
+    validations:
+      required: true
+  - type: dropdown
+    id: network
+    attributes:
+      label: Network and providers
+      options:
+        - Mock (no network)
+        - Arc Testnet
+        - Arc mainnet
+    validations:
+      required: true
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: Include the invoice state, the screen or endpoint, and any error code the service returned.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Against the mock deployment if you can, so someone else can run them.
+      placeholder: |
+        1. uv run uvicorn arc_payables.api:app
+        2. Load demo invoices
+        3. ...
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: The relevant lines only. Check them for keys and addresses you do not want public.
+      render: text

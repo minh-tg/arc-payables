@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Security vulnerability
+    url: https://github.com/minh-tg/arc-payables/security/advisories/new
+    about: Anything that could move money wrongly or expose a key. Report it privately, not as an issue.
+  - name: Documentation
+    url: https://github.com/minh-tg/arc-payables#documentation
+    about: Setup, configuration and how each check works.

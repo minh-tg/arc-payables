@@ -1,0 +1,33 @@
+name: Accounting connector
+description: Ask for, or offer to write, a connector for another ledger
+title: "Connector: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Connectors are Python packages that plug in without changes to this repository.
+        [docs/connectors.md](https://github.com/minh-tg/arc-payables/blob/main/docs/connectors.md)
+        describes the interface and the conformance tests a connector must pass.
+  - type: input
+    id: ledger
+    attributes:
+      label: Ledger or ERP
+      placeholder: "Xero, QuickBooks Online, Odoo, ..."
+    validations:
+      required: true
+  - type: textarea
+    id: api
+    attributes:
+      label: Its API
+      description: Links to the API documentation for bills, suppliers, purchase orders and payments, and whether a free sandbox exists.
+  - type: dropdown
+    id: help
+    attributes:
+      label: Will you help
+      options:
+        - I would write the connector
+        - I can test it against a sandbox or a real ledger
+        - I am asking for it
+    validations:
+      required: true
