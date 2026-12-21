@@ -28,6 +28,7 @@ function panel(title, ...content) { return h('section', { class: 'card' }, h('h2
 function table(headers, rows) { return h('div', { class: 'table-wrapper responsive-table' }, h('table', {}, rows)); }
 function badge(text, kind) { return h('span', { class: 'badge' }, text); }
 function formatTimestamp(value) { return String(value); }
+function explainAction(kind, code) { return code === 'receipt_match' ? 'If it fails: record the missing receipt.' : ''; }
 function collect(node, tags = [], texts = []) {
   if (typeof node === 'string') { texts.push(node); return { tags, texts }; }
   if (!node || !node.tag) return { tags, texts };

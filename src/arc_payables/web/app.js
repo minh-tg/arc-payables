@@ -50,8 +50,9 @@ export async function initializeIdentity() {
         } else root.append(h('p', { class: 'muted' }, 'Sign in with your individual identity. MFA and assigned roles are required.'), h('a', { class: 'btn', href: '/auth/login', id: 'identity-login' }, 'Sign in with SSO'));
       }
     } else if (root) {
-      root.replaceChildren(h('p', { class: 'muted' }, config.mode === 'demo' ? 'Demo credentials · not production identity'
-        : config.mode === 'testnet_tokens' ? 'Shared testnet tokens · not production identity' : 'Individual identity must be configured before external-provider access.'));
+      // In demo mode the header already says so; the sidebar only speaks when there is something to know.
+      root.replaceChildren(config.mode === 'demo' ? ''
+        : h('p', { class: 'muted' }, config.mode === 'testnet_tokens' ? 'Shared testnet tokens · not production identity' : 'Individual identity must be configured before external-provider access.'));
     }
   } catch (error) {
     staffSession = { mode: 'unavailable', permissions: [], csrf: null, identity: null };
@@ -680,6 +681,12 @@ export function panel(title, ...content) {
   return h('section', { class: 'card' }, h('h2', {}, title), ...content);
 }
 
+// A panel that starts closed. For detail a reader reaches for occasionally, so the screen leads with
+// what needs doing.
+export function collapsible(title, ...content) {
+  return h('details', { class: 'card' }, h('summary', {}, title), ...content);
+}
+
 export function errorPanel(error) {
   return h('div', { class: 'error', role: 'alert' }, h('strong', {}, 'Request failed'), h('div', {}, String(error.message || error)));
 }
@@ -895,7 +902,7 @@ async function route() {
   hideTip(); // the term a reader was pointing at is about to be replaced
   root.replaceChildren(h('p', { class: 'muted' }, 'Loading…'));
   status.replaceChildren(
-    apiKey() ? h('span', { class: 'muted' }, 'API key set') : h('span', { class: 'muted' }, 'No key supplied · demo works without one'),
+    apiKey() ? h('span', { class: 'muted' }, 'API key set') : '',
   );
   for (const link of document.querySelectorAll('nav a')) {
     const active = link.getAttribute('href') === `#/${name === 'invoice' ? 'queue' : name}`;
