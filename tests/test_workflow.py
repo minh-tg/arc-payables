@@ -801,3 +801,15 @@ def test_a_failed_fee_expense_leaves_the_payment_recorded_and_retryable(runtime)
     assert len(runtime["accounting"].entries) == 1
     assert len(runtime["accounting"].fee_entries) == 1
     assert runtime["store"].get_state(runtime["legitimate_id"]) == WorkflowState.ERP_RECORDED.value
+
+
+def test_a_malformed_verified_wallet_asks_for_the_address_to_be_corrected(runtime):
+    supplier = runtime["store"].get_supplier_fixture(SUPPLIER_ID)
+    supplier["wallet_verified"] = True
+    supplier["approved_wallet"] = "0x123"
+    runtime["store"].seed_fixture("supplier", SUPPLIER_ID, supplier)
+    result = runtime["workflow"].evaluate(runtime["legitimate_id"])
+    assert result["decision"]["action"] == DecisionAction.HOLD.value
+    missing = result["decision"]["missing_evidence"]
+    assert any("not a valid address" in line for line in missing)
+    assert not any("Verify the supplier wallet" in line for line in missing)

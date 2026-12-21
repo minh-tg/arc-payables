@@ -751,7 +751,11 @@ class DeterministicPolicy:
             )
             if not supplier.approved_wallet:
                 missing.append("Verified approved supplier wallet address.")
-            elif not wallet_ok:
+            elif not wallet_address_valid:
+                missing.append(
+                    "Correct the supplier wallet address in the accounting system; it is not a valid address."
+                )
+            elif not supplier.wallet_verified:
                 missing.append("Verify the supplier wallet in the accounting system. A reviewer cannot accept it here.")
             if history is not None:
                 wallet_changed = _supplier_wallet_changed_check(supplier, history, current_approval, wallet_ref)
