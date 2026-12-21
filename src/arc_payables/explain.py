@@ -35,7 +35,7 @@ STATES: dict[str, dict[str, Any]] = {
     ),
     "ESCALATED": _row(
         "Stopped for a human. One or more checks need a person to clear them.",
-        "First correct any record it says to correct. Then a reviewer can acknowledge the checks that remain.",
+        "Follow the next action on the invoice. A reviewer can acknowledge checks only when nothing else blocks it.",
     ),
     "AUTHORIZED": _row("The permit is signed and the payment is authorised, but not yet sent."),
     "SUBMITTED": _row("Sent to the payment provider and waiting for confirmation."),
@@ -62,7 +62,7 @@ DECISIONS: dict[str, dict[str, Any]] = {
     ),
     "ESCALATE": _row(
         "Needs a human before anything else happens.",
-        "Open the invoice. First correct any record it says to correct. Then a reviewer can acknowledge the checks that remain.",
+        "Open the invoice and follow its next action. A reviewer can acknowledge checks only when nothing else blocks it.",
     ),
 }
 
@@ -125,6 +125,18 @@ CHECKS: dict[str, dict[str, Any]] = {
     "address_screening": _row(
         "Checks the counterparty against sanctions and watchlist screening.",
         "The risk tier shrinks what may be paid, or a human reviews.",
+    ),
+    "screening_flagged": _row(
+        "A sanctions or watchlist list names this counterparty.",
+        "Do not pay. Investigate against the original source list.",
+    ),
+    "screening_ambiguous": _row(
+        "Screening could not decide whether this counterparty is on a list.",
+        "Look at the possible match, then have a reviewer decide.",
+    ),
+    "screening_unavailable": _row(
+        "Screening never ran for this counterparty, so nobody can say it cleared.",
+        "Configure a screening provider, or have a reviewer decide.",
     ),
     "amount_limit": _row(
         "Checks the amount is within the automatic limit for this counterparty's risk tier. Above it, a person decides.",
@@ -189,7 +201,7 @@ SCREENING: dict[str, dict[str, Any]] = {
 ATTENTION: dict[str, dict[str, Any]] = {
     "invoice_escalated": _row(
         "A policy check needs a human decision.",
-        "Open the invoice. First correct any record it says to correct. Then a reviewer can acknowledge the checks that remain.",
+        "Open the invoice and follow its next action. A reviewer can acknowledge checks only when nothing else blocks it.",
     ),
     "invoice_held": _row(
         "Held until a human links it or supplies evidence.", "Link the accounting payable, then re-evaluate."

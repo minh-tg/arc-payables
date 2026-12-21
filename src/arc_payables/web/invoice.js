@@ -37,6 +37,7 @@ function caseRecord(item, blocked, approvalOn = true, approvable = true) {
     if (!approvable) return 'A reviewer decides, once the rest of this invoice is cleared';
     return approvalOn ? 'A reviewer decides on this page' : 'A reviewer decides, once human approval is turned on';
   }
+  if (item.check_code === 'screening_flagged') return 'Nothing to correct. Investigate the match.';
   if (!item.source_id) {
     return item.source_type === 'Treasury balance' ? item.source_type : 'No record found. Create or link one.';
   }
@@ -52,7 +53,11 @@ function caseCard(caseFile, blocked, approvalOn = true, approvable = true) {
   // approvable is the console's own approve decision (invoiceActions), the same one that shows the form.
   const allReview = (caseFile.items || []).length > 0 && caseFile.items.every((item) => item.fix === 'human_review');
   const reviewOnly = !blocked && approvable && allReview;
-  const lead = open
+  // A sanctions match is not a record to correct, so nothing here may suggest fixing it and retrying.
+  const flagged = (caseFile.items || []).some((item) => item.check_code === 'screening_flagged' && item.fix !== 'human_review');
+  const lead = open && flagged
+    ? 'Do not pay this invoice. Screening flagged the supplier, and no approval can clear that. Investigate the match first.'
+    : open
     ? allReview && !reviewOnly
       ? 'Each check below is one a reviewer can accept, but this invoice is held for another reason first. Your next action above says what clears it.'
       : reviewOnly
@@ -216,6 +221,7 @@ async function renderInvoice(root, [invoiceId]) {
   const next = panel('Your next action',
     h('p', { class: 'muted' }, deploymentLabel(setup?.deployment)),
     h('p', {}, detail.state === 'ERP_RECORDED' ? 'Settlement and ledger writeback are complete. You can inspect the entries and verify the history below.'
+      : actions.blocking.some((check) => check.code === 'screening_flagged') ? 'Do not pay. Screening flagged this supplier. Investigate the match against the original list; approval cannot override it.'
       : actions.blocking.length ? 'Correct the conflicting or missing evidence before payment. Human approval cannot override these blocks.'
         : actions.writeback ? 'The payment settled. Retry only the ledger writeback; this cannot send funds again.'
           : actions.reconcile ? 'The payment outcome is uncertain. Reconcile the existing attempt before doing anything else.'

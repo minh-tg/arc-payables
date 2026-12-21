@@ -101,6 +101,23 @@ assert.ok(texts.some((text) => String(text).includes('never approves or waives')
     )
 
 
+@pytest.mark.skipif(NODE is None, reason="node is required for console behavior checks")
+def test_a_sanctions_match_is_never_described_as_a_record_to_correct(tmp_path):
+    _run(
+        tmp_path,
+        _case_card_harness("""
+const flagged = (fix) => collect(caseCard({
+  invoice_id: 'inv-1', status: 'open', last_checked_at: null, events: [],
+  items: [{check_code: 'screening_flagged', detail: 'Listed', fix, source_type: 'Screening result', source_id: null, owner_role: 'Compliance'}],
+}, fix !== 'human_review')).texts.join(' ');
+assert.ok(flagged('source_record').includes('Do not pay this invoice'));
+assert.ok(!/correct the records/i.test(flagged('source_record')));
+assert.ok(!flagged('source_record').includes('Create or link one'));
+assert.ok(!flagged('human_review').includes('no approval can clear'), 'a deployment may let a reviewer decide');
+"""),
+    )
+
+
 @pytest.mark.skipif(NODE is None, reason="node is required for console behavior tests")
 def test_a_cleared_case_is_neutral_and_says_it_is_not_an_approval(tmp_path):
     _run(

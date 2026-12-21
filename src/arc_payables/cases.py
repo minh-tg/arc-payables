@@ -189,7 +189,11 @@ def draft_item(items: list[dict[str, Any]]) -> dict[str, Any] | None:
 
     A case whose failing checks are all human-review items has no record to name, so it has no
     draft. That keeps the note pointing at an accounting record rather than at a decision.
+    A sanctions match has none either: asking anyone to correct records so the invoice passes its
+    next check is the wrong request while the supplier is flagged.
     """
+    if any(item.get("check_code") == "screening_flagged" for item in items):
+        return None
     for item in items:
         if item.get("fix") == SOURCE_RECORD:
             return item
