@@ -96,3 +96,13 @@ def test_the_plan_names_invoices_nobody_has_evaluated(runtime):
     assert legitimate in client.get("/plan").json()["unevaluated"]
     client.post(f"/invoices/{legitimate}/evaluate")
     assert legitimate not in client.get("/plan").json()["unevaluated"]
+
+
+def test_a_cursor_past_the_sqlite_integer_range_is_refused_not_a_crash(runtime):
+    import base64
+    import json
+
+    cursor = base64.urlsafe_b64encode(json.dumps([10**20]).encode()).decode().rstrip("=")
+    response = runtime["client"].get(f"/invoices?limit=5&cursor={cursor}")
+    assert response.status_code == 400
+    assert response.json()["detail"]["code"] == "invalid_cursor"

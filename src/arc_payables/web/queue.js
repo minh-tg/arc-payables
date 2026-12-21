@@ -46,10 +46,14 @@ function addPayablePanel() {
   );
 }
 
+// How many invoices the queue showed last, so a re-render after Evaluate keeps the rows that were
+// loaded with Show more. The API serves at most 500 in one page.
+let queueShown = 50;
+
 async function renderQueue(root) {
-  // The invoice list is paged: the first 50, newest change first, and more on request.
+  // The invoice list is paged: 50 at a time, newest first, and more on request.
   const PAGE = 50;
-  const [plan, first, history] = await Promise.all([api('/plan'), apiPage(`/invoices?limit=${PAGE}`), api('/plans')]);
+  const [plan, first, history] = await Promise.all([api('/plan'), apiPage(`/invoices?limit=${Math.min(queueShown, 500)}`), api('/plans')]);
   const invoices = [...first.items];
   let nextCursor = first.next;
   const total = first.total ?? invoices.length;
@@ -80,7 +84,10 @@ async function renderQueue(root) {
   const feedback = h('div', { role: 'status', 'aria-live': 'polite' });
   const evaluate = async (invoiceId) => {
     await api(`/invoices/${encodeURIComponent(invoiceId)}/evaluate`, { method: 'POST' });
+    // The whole view re-renders so the pay order reflects the new decision; keep the reader's place.
+    const y = window.scrollY;
     await refresh();
+    window.scrollTo(0, y);
   };
 
   const invoiceRow = ({ invoice, state, payment }) =>
@@ -121,6 +128,7 @@ async function renderQueue(root) {
         const page = await apiPage(`/invoices?limit=${PAGE}&cursor=${encodeURIComponent(nextCursor)}`);
         invoices.push(...page.items);
         nextCursor = page.next;
+        queueShown = invoices.length;
         // Only the new rows are built; table() labels their cells for the narrow layout, and they
         // move into the existing body so the rows already shown keep their filled-in names.
         const added = table(headers, page.items.map(invoiceRow));

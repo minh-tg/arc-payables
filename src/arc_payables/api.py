@@ -600,7 +600,8 @@ def create_app(
     def decode_cursor(raw: str) -> int:
         try:
             key = json.loads(base64.urlsafe_b64decode(raw + "=" * (-len(raw) % 4)))
-            if not (isinstance(key, list) and len(key) == 1 and type(key[0]) is int and key[0] > 0):
+            # SQLite integers are signed 64-bit; a larger position cannot be one this API issued.
+            if not (isinstance(key, list) and len(key) == 1 and type(key[0]) is int and 0 < key[0] < 2**63):
                 raise ValueError(raw)
         except ValueError:
             raise HTTPException(
