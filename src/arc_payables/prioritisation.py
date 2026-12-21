@@ -30,6 +30,7 @@ from typing import Any
 
 from .agent import EvidenceDecisionAgent
 from .domain import USDC_SCALE, DecisionAction, InvoiceRecord, WorkflowState, units_to_usdc
+from .policy import read_recorded_invoices
 from .service import WorkflowError, invoice_fingerprint
 
 #: Codes recorded for invoices that are visible in a plan but not payable.
@@ -207,6 +208,10 @@ class PaymentPrioritiser:
         approvals = approvals or {}
         eligible: list[dict] = []
         blocked: list[dict] = []
+        # Read once and shared by every invoice below. Reading it per invoice made the plan's cost
+        # grow with the square of the ledger. The plan is advice: paying evaluates again, from a
+        # fresh read.
+        recorded = read_recorded_invoices(self.workflow.store, self.workflow.policy.converter)
         for invoice, state in self.workflow.store.list_invoices():
             # Advice cannot rank an already-authorized payment as a new obligation. The worker
             # also cannot promote a received, held or human-escalated invoice by planning it.
@@ -249,7 +254,7 @@ class PaymentPrioritiser:
             approval = (
                 approvals.get(invoice.id) if invoice.id in approvals else self.workflow.store.get_approval(invoice.id)
             )
-            decision = self.workflow._decide(invoice, context, recommendation, approval)
+            decision = self.workflow._decide(invoice, context, recommendation, approval, recorded)
             if decision.action != DecisionAction.PAY_NOW:
                 blocked.append(
                     {

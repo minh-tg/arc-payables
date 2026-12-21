@@ -185,7 +185,7 @@ def test_a_reviewer_acknowledgement_cannot_clear_the_duplicate_hold(runtime):
 
 def test_load_invoice_history_carries_the_stored_workflow_state(runtime):
     earlier = replace(runtime["invoice"], id="earlier-cancelled")
-    store = SimpleNamespace(list_invoices=lambda: [(earlier, "CANCELLED")], get_payment=lambda _id: None)
+    store = SimpleNamespace(invoices_with_payments=lambda: [(earlier, "CANCELLED", None)])
 
     history = load_invoice_history(store, runtime["invoice"], USDCOnlyConverter("USD"))
 

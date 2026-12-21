@@ -16,11 +16,12 @@ from pathlib import Path
 
 import httpx
 
+from arc_payables.agent import EvidenceDecisionAgent
 from arc_payables.currency import USDCOnlyConverter
 from arc_payables.deliberation import DeliberatingPlanner, build_order_planner
 from arc_payables.domain import USDC_SCALE, DecisionAction
 from arc_payables.mock_adapters import MockAccountingConnector, MockPaymentProvider
-from arc_payables.policy import DeterministicPolicy
+from arc_payables.policy import DeterministicPolicy, read_recorded_invoices
 from arc_payables.prioritisation import EXCLUDED_BELOW_RESERVE, EXCLUDED_NOT_ELIGIBLE, PaymentPrioritiser, plan_digest
 from arc_payables.seed import seed_demo
 from arc_payables.service import APWorkflow
@@ -210,6 +211,78 @@ def test_building_a_plan_does_not_mutate_workflow_state(tmp_path):
     assert store.get_state(invoice.id) == before_state
     assert len(workflow.events(invoice.id)) == before_events
     assert store.get_payment(invoice.id) is None
+
+
+def _ledger_with_history(workflow, store) -> list:
+    """Five paid invoices, then one of each case the history checks look for."""
+    for index in range(5):
+        paid = _add_invoice(workflow, store, amount=10 * USDC_SCALE, due_in_days=0, number=f"PAID-{index}")
+        assert workflow.evaluate(paid.id)["decision"]["action"] == DecisionAction.PAY_NOW.value
+        workflow.submit_payment(paid.id)
+    return [
+        _add_invoice(workflow, store, amount=11 * USDC_SCALE, due_in_days=0, number="OPEN-ORDINARY"),
+        _add_invoice(workflow, store, amount=400 * USDC_SCALE, due_in_days=0, number="OPEN-OUTLIER"),
+        _add_invoice(workflow, store, amount=12 * USDC_SCALE, due_in_days=0, number="paid 0001"),
+    ]
+
+
+def test_a_plan_decides_each_invoice_exactly_as_a_fresh_read_of_the_history_does(tmp_path):
+    _, store, workflow, _ = _workspace(tmp_path, balance_units=5_000 * USDC_SCALE, reserve=Decimal("0"))
+    open_invoices = _ledger_with_history(workflow, store)
+    recorded = read_recorded_invoices(store, workflow.policy.converter)
+
+    failed: dict[str, set[str]] = {}
+    for invoice in [*open_invoices, store.get_invoice("demo-invoice-legitimate")]:
+        context = workflow._load_context(invoice)
+        advice = EvidenceDecisionAgent().recommend(workflow._agent_context(invoice, context))
+        fresh = workflow._decide(invoice, context, advice, None)
+        shared = workflow._decide(invoice, context, advice, None, recorded)
+        assert (shared.action, shared.reason, shared.checks) == (fresh.action, fresh.reason, fresh.checks)
+        failed[invoice.invoice_number] = {check.code for check in fresh.checks if not check.passed}
+
+    # The history really decided something here, so the comparison above is not between two empty reads.
+    assert failed["OPEN-ORDINARY"] == set()
+    assert "amount_outlier" in failed["OPEN-OUTLIER"]
+    assert "amount_outlier" in failed["ACME-INV-2026-001"], "250 USDC, after five payments of 10"
+    assert "duplicate_number_same_supplier" in failed["paid 0001"]
+    planned = {item["invoice"].id for item in PaymentPrioritiser(workflow).candidates() if item["eligible"]}
+    assert planned == {open_invoices[0].id}
+
+
+def test_a_plan_reads_the_history_once_however_many_invoices_it_ranks(tmp_path, monkeypatch):
+    _, store, workflow, _ = _workspace(tmp_path, balance_units=5_000 * USDC_SCALE, reserve=Decimal("0"))
+    for index in range(6):
+        _add_invoice(workflow, store, amount=USDC_SCALE, due_in_days=0, number=f"MANY-{index}")
+    reads = []
+    read = store.invoices_with_payments
+    monkeypatch.setattr(store, "invoices_with_payments", lambda: reads.append(1) or read())
+
+    PaymentPrioritiser(workflow).plan()
+
+    assert len(reads) == 1
+
+
+def test_a_recorded_decision_reads_the_history_at_that_moment(tmp_path):
+    """Sharing one read is for advice only. An invoice recorded after a plan still counts here."""
+    _, store, workflow, _ = _workspace(tmp_path, balance_units=5_000 * USDC_SCALE, reserve=Decimal("0"))
+    first = _add_invoice(workflow, store, amount=USDC_SCALE, due_in_days=0, number="LATE-1")
+    assert workflow.evaluate(first.id)["decision"]["action"] == DecisionAction.PAY_NOW.value
+    PaymentPrioritiser(workflow).plan()
+    second = _add_invoice(workflow, store, amount=USDC_SCALE, due_in_days=0, number="late 01")
+
+    checks = workflow.evaluate(second.id)["decision"]["policy_checks"]
+
+    assert any(check["code"] == "duplicate_number_same_supplier" and not check["passed"] for check in checks)
+
+
+def test_invoices_with_payments_matches_the_two_reads_it_replaces(tmp_path):
+    _, store, workflow, _ = _workspace(tmp_path, balance_units=5_000 * USDC_SCALE, reserve=Decimal("0"))
+    _ledger_with_history(workflow, store)
+
+    joined = store.invoices_with_payments()
+
+    assert joined == [(invoice, state, store.get_payment(invoice.id)) for invoice, state in store.list_invoices()]
+    assert sum(payment is not None for _, _, payment in joined) == 5
 
 
 def test_the_plan_is_stable_and_digestible(tmp_path):

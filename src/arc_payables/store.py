@@ -349,6 +349,22 @@ class SQLiteEvidenceStore:
             ).fetchall()
         return [(invoice_from_dict(json.loads(row["data_json"])), row["state"]) for row in rows]
 
+    def invoices_with_payments(self) -> list[tuple[InvoiceRecord, str, dict | None]]:
+        """Every invoice with its state and live payment, in list_invoices order, from one query."""
+        with self._connect() as connection:
+            rows = connection.execute(
+                "SELECT i.data_json,i.state,p.record_json FROM invoices i "
+                "LEFT JOIN payments p ON p.invoice_id=i.id ORDER BY i.updated_at DESC,i.id DESC"
+            ).fetchall()
+        return [
+            (
+                invoice_from_dict(json.loads(row["data_json"])),
+                row["state"],
+                json.loads(row["record_json"]) if row["record_json"] else None,
+            )
+            for row in rows
+        ]
+
     def invoice_page(self, limit: int, after: int | None = None) -> tuple[list[str], int | None, int]:
         """One page of invoice ids, newest first, and the position the next page starts after.
 

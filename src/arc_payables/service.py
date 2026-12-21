@@ -26,7 +26,14 @@ from .domain import (
     units_to_usdc,
     utcnow,
 )
-from .policy import OVERRIDABLE_CHECKS, DeterministicPolicy, accounting_source_consistency, load_invoice_history
+from .policy import (
+    OVERRIDABLE_CHECKS,
+    DeterministicPolicy,
+    RecordedInvoice,
+    accounting_source_consistency,
+    invoice_history,
+    load_invoice_history,
+)
 from .ports import AccountingConnector, AgentRecommendation, DecisionAgent, PaymentProvider, PermitSigner, Settlement
 from .screening import FixtureScreeningProvider, ScreeningResult
 from .settings import Settings
@@ -1455,7 +1462,14 @@ class APWorkflow:
         context: dict[str, Any],
         recommendation: AgentRecommendation,
         approval: list | None,
+        recorded: tuple[RecordedInvoice, ...] | None = None,
     ) -> Decision:
+        """Evaluate one invoice. `recorded` lets a plan share one read of the history between invoices;
+        without it the history is read now, which is what every recorded decision and payment does."""
+        if recorded is None:
+            history = load_invoice_history(self.store, invoice, self.policy.converter)
+        else:
+            history = invoice_history(recorded, invoice.id)
         return self.policy.evaluate(
             invoice,
             context["accounting"],
@@ -1463,7 +1477,7 @@ class APWorkflow:
             context["screening"],
             recommendation,
             approval,
-            history=load_invoice_history(self.store, invoice, self.policy.converter),
+            history=history,
         )
 
     @staticmethod

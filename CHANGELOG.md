@@ -28,6 +28,9 @@ a release renames that section to the new version.
 
 ### Changed
 
+- `GET /plan` and `GET /forecast` read the invoice history once instead of once per invoice, so the
+  overview and the payment queue open faster on a long ledger. The checks and their results are the
+  same, and evaluating or paying an invoice still reads the history at that moment.
 - The console is named Arc Payables, like the package, the image and the docs. It was called
   Tameion, after the hackathon it started in. The settlements export is now
   `arc-payables-settlements.csv`.
