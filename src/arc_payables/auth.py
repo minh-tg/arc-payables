@@ -293,13 +293,16 @@ class OIDCAuth:
         if method not in metadata.get("token_endpoint_auth_methods_supported", ["client_secret_basic"]):
             raise fail(503, "oidc_unavailable")
         try:
-            response = self.client.post(
+            # httpx.Auth() sends no credentials, which is what auth=None meant here.
+            token_response = self.client.post(
                 metadata["token_endpoint"],
                 data=data,
-                auth=httpx.BasicAuth(quote_plus(self.settings.oidc_client_id), quote_plus(secret)) if secret else None,
+                auth=httpx.BasicAuth(quote_plus(self.settings.oidc_client_id), quote_plus(secret))
+                if secret
+                else httpx.Auth(),
             )
-            response.raise_for_status()
-            tokens = response.json()
+            token_response.raise_for_status()
+            tokens = token_response.json()
             token = tokens["id_token"]
             if not isinstance(token, str) or len(token) > 32768:
                 raise ValueError("Invalid ID token")

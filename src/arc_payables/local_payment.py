@@ -37,6 +37,7 @@ from .domain import (
     PaymentPermit,
     PaymentStatus,
     PaymentSubmission,
+    ScreeningStatus,
     TreasurySnapshot,
     add_operation_fee,
     utcnow,
@@ -170,9 +171,7 @@ class LocalKeyPaymentProvider:
     def native_gas_balance(self) -> int:
         return int(self._rpc("eth_getBalance", [self.payer_address, "latest"]), 16)
 
-    def screen_address(self, address: str | None) -> str:  # pragma: no cover - mirrors Circle adapter
-        from .domain import ScreeningStatus
-
+    def screen_address(self, address: str | None) -> ScreeningStatus:  # pragma: no cover - mirrors Circle adapter
         # No independent screening integration is configured here either; fail closed to review.
         return ScreeningStatus.UNAVAILABLE
 

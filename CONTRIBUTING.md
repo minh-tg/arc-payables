@@ -22,6 +22,7 @@ uv run pytest -q            # Python suite
 uv run pytest -q --cov      # with coverage; CI fails below fail_under in pyproject.toml
 uv run ruff check .         # lint; CI fails on any finding
 uv run ruff format .        # format; CI checks it with ruff format --check
+uv run mypy                 # type check src/arc_payables; CI fails on any error
 forge test                  # Solidity suite
 forge build && forge lint   # contracts must build and lint clean
 uv run arc-payables-verify-arc   # read-only Arc Testnet facts; needs no credentials

@@ -457,8 +457,8 @@ def reconcile(
     records = _records(store)
 
     by_payment_id: dict[str, list[Observation]] = {}
-    for observed in observations:
-        by_payment_id.setdefault(observed.payment_id, []).append(observed)
+    for observation in observations:
+        by_payment_id.setdefault(observation.payment_id, []).append(observation)
 
     # Reverse direction: money the chain says moved. Safe regardless of the scan range,
     # because these are events that were actually seen.
@@ -531,7 +531,7 @@ def reconcile(
         findings.extend(_check_deployment(record, guard, settings.network.chain_id))
 
         group = by_payment_id.get(payment_id, [])
-        observed = group[0] if group else None
+        observed: Observation | None = group[0] if group else None
 
         if observed is None and record.get("transaction_hash"):
             # An exact transaction is better evidence than a window, and needs no range. When it

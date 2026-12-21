@@ -210,7 +210,7 @@ def _initialize(loader: Any) -> None:
     )
 
 
-def _template(entries: list[tuple[int, bytes | None]]) -> tuple[list, list]:
+def _template(entries: list[tuple[int, bytes | None]]) -> tuple[list, ctypes.Array]:
     """Build a CK_ATTRIBUTE array. None means query-only (length unknown)."""
     kept: list = []
     attrs: list = []

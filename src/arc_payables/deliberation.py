@@ -31,7 +31,6 @@ from __future__ import annotations
 import hashlib
 import json
 import time
-from collections.abc import Callable
 from dataclasses import replace
 from typing import Any
 
@@ -39,7 +38,7 @@ import httpx
 
 from .agent import EvidenceDecisionAgent
 from .domain import DecisionAction, units_to_usdc
-from .ports import AgentRecommendation
+from .ports import AgentRecommendation, DecisionAgent
 
 ALLOWED_PLANNER_ACTIONS = {DecisionAction.PAY_NOW.value, DecisionAction.WAIT.value, DecisionAction.ESCALATE.value}
 MAX_REASON_CHARS = 400
@@ -149,7 +148,7 @@ class DeliberatingPlanner:
         trace["response_sha256"] = hashlib.sha256(content.encode()).hexdigest()
 
         parsed, problem = parse_recommendation(content)
-        if problem:
+        if problem or parsed is None:
             trace["outcome"] = f"rejected:{problem}"
             return None, trace
         trace["outcome"] = "used"
@@ -487,7 +486,7 @@ def build_case_draft_planner(settings, *, client: httpx.Client | None = None) ->
     return planner
 
 
-def build_decision_agent(settings, *, client: httpx.Client | None = None) -> Callable[[dict], AgentRecommendation]:
+def build_decision_agent(settings, *, client: httpx.Client | None = None) -> DecisionAgent:
     """Construct the configured advisory layer. Pure policy when none is selected."""
     layer = str(getattr(settings, "decision_layer", "heuristics") or "heuristics").lower()
     if layer == "policy":

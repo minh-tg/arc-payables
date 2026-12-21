@@ -83,8 +83,8 @@ def _read_only(path: Path) -> sqlite3.Connection:
     return connection
 
 
-def _table_counts(connection: sqlite3.Connection) -> dict[str, int]:
-    counts: dict[str, int] = {}
+def _table_counts(connection: sqlite3.Connection) -> dict[str, int | None]:
+    counts: dict[str, int | None] = {}
     for table in COUNTED_TABLES:
         try:
             counts[table] = int(connection.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0])
@@ -244,7 +244,7 @@ def create_backup(
         raise
     elapsed = time.monotonic() - started
 
-    manifest = {
+    manifest: dict[str, Any] = {
         "created_at": moment.astimezone(UTC).isoformat(),
         "source": str(source),
         "backup": final_path.name,
@@ -323,7 +323,8 @@ def list_backups(directory: Path | str) -> list[dict[str, Any]]:
         except (OSError, ValueError):
             manifest = None
         manifest = manifest if isinstance(manifest, dict) else {}
-        database = manifest.get("database") if isinstance(manifest.get("database"), dict) else {}
+        recorded = manifest.get("database")
+        database: dict = recorded if isinstance(recorded, dict) else {}
         rows.append(
             {
                 "name": path.name,

@@ -111,7 +111,7 @@ def _row(invoice: Any, state: str, payment: dict | None, *, simulated: bool = Fa
         # page for a transaction that does not exist. The hash stays visible: the audit trail uses it.
         "explorer_url": None if simulated else explorer_tx_url(permit.get("chain_id"), transaction_hash),
         "fee_units": (payment or {}).get("fee_units"),
-        "fee_usdc": units_to_usdc((payment or {}).get("fee_units")) if (payment or {}).get("fee_units") else None,
+        "fee_usdc": units_to_usdc(fee_units) if (fee_units := (payment or {}).get("fee_units")) else None,
         "erp_entry_id": (payment or {}).get("erp_entry_id"),
         "erp_fee_entry_id": (payment or {}).get("erp_fee_entry_id"),
         "settled_at": (payment or {}).get("settled_at"),

@@ -93,7 +93,7 @@ def provider_view(settings: Settings) -> ProviderView:
         ]
         return ProviderView(
             "local",
-            settings.local_payment_rpc_url,
+            settings.local_payment_rpc_url or settings.network.rpc_url,
             settings.local_payment_guard_address,
             wallet,
             settings.local_payment_ready,
@@ -101,7 +101,7 @@ def provider_view(settings: Settings) -> ProviderView:
         )
     view = ProviderView(
         "circle" if settings.payment_provider == "circle" else "mock",
-        settings.circle_rpc_url,
+        settings.circle_rpc_url or settings.network.rpc_url,
         settings.circle_guard_address,
         settings.circle_wallet_address,
         settings.circle_ready if settings.payment_provider == "circle" else True,

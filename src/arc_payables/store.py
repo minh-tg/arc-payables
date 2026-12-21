@@ -5,7 +5,7 @@ import json
 import sqlite3
 import time
 import uuid
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import asdict
 from datetime import UTC, date, datetime
@@ -512,7 +512,7 @@ class SQLiteEvidenceStore:
                 connection.rollback()
                 raise
 
-    def get_approval(self, invoice_id: str) -> dict | None:
+    def get_approval(self, invoice_id: str) -> list | None:
         with self._connect() as connection:
             row = connection.execute("SELECT approval_json FROM invoices WHERE id=?", (invoice_id,)).fetchone()
         return json.loads(row["approval_json"]) if row and row["approval_json"] else None
@@ -1068,7 +1068,7 @@ class SQLiteEvidenceStore:
         return (row["event_hash"] if row and row["event_hash"] else GENESIS_HASH) or GENESIS_HASH
 
     @staticmethod
-    def _chain_problem(row: sqlite3.Row, expected_prev: str) -> str | None:
+    def _chain_problem(row: Mapping[str, Any], expected_prev: str) -> str | None:
         if row["prev_hash"] != expected_prev:
             return "prev_hash_does_not_match_the_previous_entry"
         digest = _event_digest(
@@ -1431,7 +1431,7 @@ class SQLiteEvidenceStore:
         Re-ingestion must not duplicate a receipt the forecast already counts, so the
         external id is the identity and a re-import replaces the row.
         """
-        row = {
+        row: dict[str, Any] = {
             "external_id": str(receivable["external_id"]),
             "customer": str(receivable.get("customer") or ""),
             "reference": str(receivable.get("reference") or receivable["external_id"]),

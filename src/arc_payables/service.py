@@ -9,7 +9,6 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
-from .agent import EvidenceDecisionAgent
 from .cases import CLEARED, OPEN, case_items, draft_item, template_draft, validate_draft
 from .deliberation import build_case_draft_planner, build_decision_agent
 from .domain import (
@@ -28,7 +27,7 @@ from .domain import (
     utcnow,
 )
 from .policy import OVERRIDABLE_CHECKS, DeterministicPolicy, accounting_source_consistency, load_invoice_history
-from .ports import AccountingConnector, AgentRecommendation, PaymentProvider, PermitSigner, Settlement
+from .ports import AccountingConnector, AgentRecommendation, DecisionAgent, PaymentProvider, PermitSigner, Settlement
 from .screening import FixtureScreeningProvider, ScreeningResult
 from .settings import Settings
 from .store import (
@@ -108,7 +107,7 @@ class APWorkflow:
         signer: PermitSigner,
         policy: DeterministicPolicy,
         settings: Settings,
-        agent: EvidenceDecisionAgent | None = None,
+        agent: DecisionAgent | None = None,
         screener=None,
         draft_planner=None,
     ):
@@ -304,7 +303,7 @@ class APWorkflow:
             if (
                 actor.get("issuer") == self.settings.oidc_issuer
                 and actor.get("mfa_verified") is True
-                and "approver" in self.settings.oidc_subject_roles.get(actor.get("subject"), ())
+                and "approver" in self.settings.oidc_subject_roles.get(actor.get("subject") or "", ())
                 and not self.store.auth_subject_revoked(actor["issuer"], actor["subject"])
             ):
                 active.append(record)
@@ -377,8 +376,8 @@ class APWorkflow:
         the deterministic policy result.
         """
         invoice = self._invoice_or_404(invoice_id)
-        existing = self.store.get_payment(invoice_id)
-        if existing and existing.get("state") != WorkflowState.FAILED.value:
+        existing_payment = self.store.get_payment(invoice_id)
+        if existing_payment and existing_payment.get("state") != WorkflowState.FAILED.value:
             # A failed payment leaves the invoice owed, and correcting its link is part of fixing it.
             raise WorkflowError(
                 409, "invoice_already_settled", "This invoice already has an authorization and cannot be relinked."
@@ -1160,7 +1159,10 @@ class APWorkflow:
         error_code = getattr(exc, "status_code", None) or getattr(exc, "code", None) or type(exc).__name__
         uncertain = bool(getattr(exc, "uncertain", False))
         attempts = int(payment.get("erp_attempts") or 0)
-        updates = {status_field: "UNKNOWN" if uncertain else "PENDING", "erp_error_code": str(error_code)}
+        updates: dict[str, Any] = {
+            status_field: "UNKNOWN" if uncertain else "PENDING",
+            "erp_error_code": str(error_code),
+        }
         if uncertain:
             # The write may have committed and the remote may still be working. Keep the claim, and
             # come back when it expires rather than racing the call whose outcome is unknown.
@@ -1447,7 +1449,7 @@ class APWorkflow:
         invoice: InvoiceRecord,
         context: dict[str, Any],
         recommendation: AgentRecommendation,
-        approval: dict | None,
+        approval: list | None,
     ) -> Decision:
         return self.policy.evaluate(
             invoice,
