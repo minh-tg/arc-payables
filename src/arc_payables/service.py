@@ -27,12 +27,14 @@ from .domain import (
     utcnow,
 )
 from .policy import (
+    FLAGGED_REASON,
     OVERRIDABLE_CHECKS,
     DeterministicPolicy,
     RecordedInvoice,
     accounting_source_consistency,
     invoice_history,
     load_invoice_history,
+    reviewer_may_clear,
 )
 from .ports import AccountingConnector, AgentRecommendation, DecisionAgent, PaymentProvider, PermitSigner, Settlement
 from .screening import FixtureScreeningProvider, ScreeningResult
@@ -103,6 +105,17 @@ def invoice_fingerprint(invoice: InvoiceRecord) -> str:
     raw.pop("created_at", None)
     raw.pop("id", None)
     return hashlib.sha256(canonical_json(raw).encode()).hexdigest()
+
+
+def _served_decision(decision: dict[str, Any] | None) -> dict[str, Any] | None:
+    """A stored decision as readers see it, marking as overridable only what approve() accepts today."""
+    if not decision:
+        return decision
+    checks = [
+        {**check, "overridable": reviewer_may_clear(check)} if "overridable" in check else check
+        for check in decision.get("policy_checks", [])
+    ]
+    return {**decision, "policy_checks": checks}
 
 
 class APWorkflow:
@@ -1234,7 +1247,7 @@ class APWorkflow:
                 "source_text_hash": invoice.source_text_hash,
             },
             "state": state,
-            "decision": self.store.get_decision(invoice_id),
+            "decision": _served_decision(self.store.get_decision(invoice_id)),
             "evidence": self.store.get_evidence_snapshot(invoice_id),
             "approvals": self.store.get_approval(invoice_id) or [],
             "payment": self._public_payment(self.store.get_payment(invoice_id)),
@@ -1301,6 +1314,15 @@ class APWorkflow:
             ]
 
         failed = [code for code, check in checks.items() if not check.get("passed")]
+        if "screening_flagged" in failed and not reviewer_may_clear(checks["screening_flagged"]):
+            return [
+                {
+                    "action": "resolve_blocking_evidence",
+                    "method": None,
+                    "path": None,
+                    "reason": FLAGGED_REASON,
+                }
+            ]
         if "erp_link_required" in failed:
             return [
                 {
@@ -1329,11 +1351,7 @@ class APWorkflow:
             )
             # An approval cannot release the invoice while one of these fails, so correcting it comes
             # first. An invoice that is not due yet only waits, exactly as the policy treats it.
-            blocking = [
-                code
-                for code in failed
-                if code != "payment_timing" and not (checks[code].get("overridable") and code in OVERRIDABLE_CHECKS)
-            ]
+            blocking = [code for code in failed if code != "payment_timing" and not reviewer_may_clear(checks[code])]
             if reviewable and not blocking:
                 return [
                     {

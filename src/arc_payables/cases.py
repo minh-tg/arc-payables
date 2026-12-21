@@ -20,6 +20,7 @@ from typing import Any
 
 from .alerting import WARNING, Alert
 from .domain import InvoiceRecord
+from .policy import OVERRIDABLE_CHECKS
 
 OPEN = "open"
 CLEARED = "cleared"
@@ -172,7 +173,7 @@ def case_payload(row: dict[str, Any], items: list[dict[str, Any]], events: list[
             {
                 "check_code": item["check_code"],
                 "detail": item["detail"],
-                "fix": item["fix"],
+                "fix": _fix(item),
                 "source_type": item["source_type"],
                 "source_id": item["source_id"],
                 "owner_role": item["owner_role"],
@@ -190,13 +191,18 @@ def _screening_flagged(items: list[dict[str, Any]]) -> bool:
     return any(item["check_code"] == "screening_flagged" for item in items)
 
 
+def _fix(item: dict[str, Any]) -> str:
+    """Who can act on a stored item, by today's rule rather than the one it was stored under."""
+    return HUMAN_REVIEW if item["fix"] == HUMAN_REVIEW and item["check_code"] in OVERRIDABLE_CHECKS else SOURCE_RECORD
+
+
 def _split(items: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
     """Records to correct, reviews to acknowledge, and screening matches nobody may approve.
 
     A match is not a record to correct. Where a deployment lets a reviewer accept one, it is a review.
     """
-    reviews = [item for item in items if item["fix"] == HUMAN_REVIEW]
-    rest = [item for item in items if item["fix"] == SOURCE_RECORD]
+    reviews = [item for item in items if _fix(item) == HUMAN_REVIEW]
+    rest = [item for item in items if _fix(item) == SOURCE_RECORD]
     matches = [item for item in rest if item["check_code"] == "screening_flagged"]
     return [item for item in rest if item not in matches], reviews, matches
 
