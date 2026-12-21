@@ -1,0 +1,198 @@
+name: Release
+
+# Pushing a tag such as v0.2.0 publishes that version: the wheel and source archive on a GitHub
+# release whose notes are the CHANGELOG section, and the container image on ghcr.io. Nothing is
+# published unless the tag equals v plus the pyproject version and the CHANGELOG has a dated section
+# for it. CONTRIBUTING.md describes how to cut a release.
+#
+# A pull request that changes this workflow or the Dockerfile runs it as a dry run: the checks, the
+# archives, the image build and its start-up check on both platforms all run, against the version in pyproject.toml, and
+# nothing is pushed or released.
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - deploy/arc-payables/Dockerfile
+      - script/release-notes.py
+      - script/container-smoke.sh
+
+permissions:
+  contents: read
+
+# Tag runs share one group so they run one at a time: each decides whether it is the highest tag,
+# and two in parallel could finish in the wrong order and leave latest on the older version. A
+# pending run is replaced if a third tag arrives, so push one release tag at a time.
+concurrency:
+  group: ${{ github.event_name == 'push' && 'release-tags' || format('release-{0}', github.ref) }}
+  cancel-in-progress: false
+
+jobs:
+  notes:
+    name: Check the tag and read the release notes
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0  # every branch, to check the tagged commit is on main or a release branch
+      # main carries new versions; release/X.Y carries patches for an older line once main has
+      # moved on.
+      - name: Refuse a tag on a commit that is not on main or a release branch
+        if: github.event_name == 'push'
+        run: |
+          for branch in origin/main $(git branch -r --list 'origin/release/*'); do
+            if git merge-base --is-ancestor "$GITHUB_SHA" "$branch"; then
+              echo "$GITHUB_REF_NAME is on $branch"
+              exit 0
+            fi
+          done
+          echo "::error::$GITHUB_REF_NAME points at $GITHUB_SHA, which is not on main or a release/* branch"
+          exit 1
+      - name: Refuse a tag that does not match the package and a dated changelog section
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            tag="$GITHUB_REF_NAME"
+          else
+            tag="v$(python3 -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')"
+          fi
+          python3 script/release-notes.py "$tag" > release-notes.md
+          cat release-notes.md
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-notes
+          path: release-notes.md
+          if-no-files-found: error
+
+  package:
+    name: Build and check the Python archives
+    needs: notes
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+      # The same archive check CI runs: no private files, and the extracted wheel starts on its own.
+      - name: Check the archives
+        run: uv run --frozen python script/check-package.py
+      - name: Build the archives to publish
+        run: uv build --out-dir dist
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+
+  image:
+    name: Publish the container image
+    # After the archive check, so a release whose archives fail publishes no image either.
+    needs: [notes, package]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      latest: ${{ steps.latest.outputs.enable }}
+    steps:
+      - uses: actions/checkout@v7
+      # latest, on the image and on the GitHub release, moves only to the highest version, so a
+      # patch on an older line (v0.2.1 after v0.3.0) does not move latest back across a migration.
+      # The comparison is with versions that have a published release, not with every tag: a
+      # refused or failed tag has no release and must not hold latest back.
+      - id: latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          enable=false
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            released="$(gh release list --repo "$GITHUB_REPOSITORY" --limit 1000 \
+              --exclude-drafts --exclude-pre-releases --json tagName --jq '.[].tagName')"
+            highest="$(printf '%s\n%s\n' "$released" "$GITHUB_REF_NAME" \
+              | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -rV | head -n 1 || true)"
+            if [ "$GITHUB_REF_NAME" = "$highest" ]; then
+              enable=true
+            fi
+            echo "this tag: $GITHUB_REF_NAME, highest of it and the released versions: $highest"
+          fi
+          echo "enable=$enable" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-qemu-action@v4
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        if: github.event_name == 'push'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      # Tags 0.2.0 and 0.2 for v0.2.0, plus latest when it is the highest released version.
+      - id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ghcr.io/${{ github.repository }}
+          flavor: |
+            latest=false
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=raw,value=latest,enable=${{ steps.latest.outputs.enable }}
+          labels: |
+            org.opencontainers.image.title=Arc Payables
+            org.opencontainers.image.description=Self-hosted accounts payable agent that pays supplier invoices in USDC on Arc
+            org.opencontainers.image.licenses=MIT
+      # Build each platform into the local engine and start it before anything is pushed. The
+      # push below reuses these layers from the builder's cache.
+      - name: Build amd64 for the start-up check
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: deploy/arc-payables/Dockerfile
+          platforms: linux/amd64
+          load: true
+          tags: arc-payables:smoke-amd64
+      - name: Check the amd64 image starts
+        run: bash script/container-smoke.sh arc-payables:smoke-amd64 linux/amd64
+      - name: Build arm64 for the start-up check
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: deploy/arc-payables/Dockerfile
+          platforms: linux/arm64
+          load: true
+          tags: arc-payables:smoke-arm64
+      - name: Check the arm64 image starts under emulation
+        run: bash script/container-smoke.sh arc-payables:smoke-arm64 linux/arm64
+      - name: Build both platforms and push
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: deploy/arc-payables/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: ${{ github.event_name == 'push' }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+
+  release:
+    name: Create the GitHub release
+    needs: [notes, package, image]
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: release-notes
+      - uses: actions/download-artifact@v8
+        with:
+          name: dist
+          path: dist
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          # Without --latest, GitHub marks every new release as Latest, an older-line patch included.
+          LATEST: ${{ needs.image.outputs.latest }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "Arc Payables $GITHUB_REF_NAME" \
+            --notes-file release-notes.md \
+            --latest="$LATEST" \
+            --verify-tag

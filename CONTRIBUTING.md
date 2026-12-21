@@ -37,6 +37,35 @@ a changed default) under **Upgrading**, and write it for someone running the ser
 reviewer of the diff. Tests, refactors and internal tooling need no entry. A release renames
 **Unreleased** to the version number and date.
 
+## Releasing
+
+A maintainer cuts a release from `main`:
+
+1. Open a pull request that sets `version` in `pyproject.toml` to the new X.Y.Z, runs `uv lock`, and
+   renames **Unreleased** in `CHANGELOG.md` to `[X.Y.Z] - YYYY-MM-DD` with a new empty
+   **Unreleased** above it. Merge it.
+2. Tag the merge commit and push the tag: `git tag vX.Y.Z && git push origin vX.Y.Z`. Push one
+   release tag at a time.
+
+A patch for an older line, once `main` has moved to a newer version, is cut the same way on a
+`release/X.Y` branch made from that line's last tag.
+
+The tag starts `.github/workflows/release.yml`, which runs one tag at a time. It publishes nothing
+unless the tag equals `v` plus the pyproject version, the changelog section is dated, the version is
+plain X.Y.Z, and the tagged commit is on `main` or a `release/*` branch. It then checks the Python
+archives, starts the image on amd64 and arm64, pushes `ghcr.io/minh-tg/arc-payables:X.Y.Z` and
+`:X.Y`, and creates the GitHub release with the changelog section as its notes and the wheel and
+source archive attached. When the version is higher than every published release, the image also
+gets `:latest` and the GitHub release is marked Latest. A patch on an older line gets neither.
+
+A failed run publishes what finished before the failure. Fix the cause, delete the release and the
+tag if they were created, and push the tag again. A refused tag publishes nothing and does not
+affect `:latest`. Delete it anyway, so every version tag has a release.
+
+After the first release, check that the package at
+<https://github.com/users/minh-tg/packages/container/package/arc-payables> is public. GitHub may
+create it private, and then `docker pull` fails for everyone else.
+
 ## Testing it by hand
 
 Three commands, no credentials, and nothing leaves the machine. The demo adapters are used unless a

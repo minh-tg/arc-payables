@@ -34,6 +34,18 @@ chmod 600 .secret
 
 Edit `.secret` for the target environment. It is git-ignored and excluded from the image build context. Do not put credentials in the Compose file or the Prometheus configuration. Keep `WORKER_AUTOPAY=false` unless unattended payment is an explicit operating decision. A command-line `--autopay` enables it for one worker process. `--no-autopay` disables it even when the environment setting is true.
 
+Each release publishes the image at `ghcr.io/minh-tg/arc-payables` with tags `X.Y.Z`, `X.Y` and
+`latest`. To run a release instead of building from your checkout:
+
+1. In `docker-compose.yml`, set `image:` on both services to a pinned tag such as
+   `ghcr.io/minh-tg/arc-payables:0.2.0`, and delete the `build:` block from the `api` service.
+   Otherwise Compose builds your checkout and labels the result with the release tag.
+2. Pull it: `podman-compose -f deploy/arc-payables/docker-compose.yml pull`.
+3. Start the stack below with `--no-build` in place of `--build`.
+
+Pin a full version, not `latest`, so an upgrade happens when you change the tag and after you have
+read the changelog's **Upgrading** section.
+
 Validate and start the stack:
 
 ```sh

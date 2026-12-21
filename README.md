@@ -50,12 +50,15 @@ uv run uvicorn arc_payables.api:app
 Open <http://127.0.0.1:8000/console/> and choose **Load demo invoices**. One invoice is clean and
 pays; the other has a payee that disagrees with the supplier record and is held.
 
-**In a container**, with Podman or Docker Compose:
+**In a container**, from the published image (amd64 and arm64):
 
 ```sh
-podman-compose -f deploy/arc-payables/docker-compose.demo.yml up --build
-# open http://127.0.0.1:8099/console/
+docker run --rm -p 127.0.0.1:8000:8000 ghcr.io/minh-tg/arc-payables:latest
+# open http://127.0.0.1:8000/console/
 ```
+
+With no settings the container runs the same mock deployment, and its data is lost when it stops.
+`deploy/arc-payables/docker-compose.demo.yml` builds the image from source instead.
 
 [docs/demo.md](docs/demo.md) walks through the same flow with curl, and
 [docs/try-it.md](docs/try-it.md) is a 15-minute trial with a feedback form at the end.

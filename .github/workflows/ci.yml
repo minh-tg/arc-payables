@@ -113,3 +113,15 @@ jobs:
         run: forge lint
       - name: Prove invariant checks detect broken controls
         run: python3 script/check-guard-invariant-mutations.py
+
+  image:
+    name: Container image
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build the image the release publishes
+        run: docker build -f deploy/arc-payables/Dockerfile -t arc-payables:ci .
+      # The same read-only, non-root container a user pulls, started with no settings at all: the
+      # defaults must give a working mock deployment reporting the package's version.
+      - name: Start it with default settings and check it answers
+        run: bash script/container-smoke.sh arc-payables:ci
