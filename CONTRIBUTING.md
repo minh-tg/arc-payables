@@ -28,6 +28,22 @@ Trunk-based: branch from `main` with a short, descriptive name (`feat/operator-c
 `fix/budget-rollover`), keep it short-lived, and open a pull request. CI must be green before
 merge.
 
+## Documentation
+
+The pages under `docs/` are also built into a site with MkDocs. Preview it while you edit:
+
+```bash
+uv run --only-group docs mkdocs serve   # http://127.0.0.1:8000/
+```
+
+Add a new page to `nav` in `mkdocs.yml`. CI builds the site with `--strict`, so a link to a missing
+page or heading fails the pull request. A link from `docs/` to another file in the repository, such
+as `../deploy/arc-payables/README.md`, becomes a link to that file on GitHub in the site.
+
+Each push to `main` that changes the docs deploys the site to GitHub Pages, once Pages is enabled in
+the repository settings with **GitHub Actions** as its source. After enabling it, run the **Docs**
+workflow by hand once to publish the current pages.
+
 ## Changelog
 
 Every pull request that changes what an operator sees or must do adds its lines to
