@@ -41,7 +41,6 @@ SCREENING_CHECK_CODES = {
 
 OVERRIDABLE_CHECKS = {
     "payee_mismatch",
-    "wallet_unverified",
     "screening_unavailable",
     "screening_flagged",
     "screening_ambiguous",
@@ -734,33 +733,30 @@ class DeterministicPolicy:
                 missing.append("Clear the supplier's hold or disabled state in the accounting system.")
             recipient = supplier.approved_wallet
             wallet_address_valid = is_evm_address(supplier.approved_wallet)
+            # Verification in the accounting system is the defence against a redirected payment, so
+            # no reviewer can stand in for it: an unverified wallet holds the invoice until the
+            # supplier record is verified, exactly as a supplier blocked in the books does.
             wallet_ok = wallet_address_valid and supplier.wallet_verified
-            wallet_human = wallet_address_valid and not supplier.wallet_verified
-            wallet_acknowledged = wallet_human and _human_ack(current_approval, "wallet_unverified")
-            wallet_detail = (
-                "Approved supplier wallet is verified."
-                if wallet_ok
-                else (
-                    "A reviewer acknowledged that the supplier record's wallet is unverified; the destination"
-                    " is still that record's wallet and nothing else."
-                    if wallet_acknowledged
-                    else "Approved supplier wallet is missing, invalid, or unverified."
-                )
-            )
             checks.append(
                 PolicyCheck(
                     "wallet_unverified",
-                    wallet_ok or wallet_acknowledged,
-                    wallet_detail,
+                    wallet_ok,
+                    "Approved supplier wallet is verified."
+                    if wallet_ok
+                    else "Approved supplier wallet is missing, invalid, or unverified.",
                     (wallet_ref,),
-                    wallet_human or not wallet_address_valid,
-                    wallet_human,
+                    False,
+                    False,
                 )
             )
             if not supplier.approved_wallet:
                 missing.append("Verified approved supplier wallet address.")
-            elif not supplier.wallet_verified and not _human_ack(current_approval, "wallet_unverified"):
-                missing.append("Human confirmation that the existing supplier-record wallet is the approved payee.")
+            elif not wallet_address_valid:
+                missing.append(
+                    "Correct the supplier wallet address in the accounting system; it is not a valid address."
+                )
+            elif not supplier.wallet_verified:
+                missing.append("Verify the supplier wallet in the accounting system. A reviewer cannot accept it here.")
             if history is not None:
                 wallet_changed = _supplier_wallet_changed_check(supplier, history, current_approval, wallet_ref)
                 if wallet_changed is not None:

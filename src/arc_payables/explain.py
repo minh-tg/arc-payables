@@ -30,8 +30,8 @@ STATES: dict[str, dict[str, Any]] = {
     "ELIGIBLE": _row("Cleared for payment. Nothing is blocking it.", "Pay it, or let the worker pay it."),
     "WAITING": _row("Not due yet, or only worth paying later. Waiting is a decision, not an oversight."),
     "HELD": _row(
-        "Paused by a human. The agent will not touch it until someone releases it.",
-        "A person with the approval token can release it or keep it held.",
+        "Held: a check failed that no approval can clear, or a reviewer rejected it. The agent will not pay it.",
+        "Correct the records the failed checks name, then evaluate it again. Approval does not release a hold.",
     ),
     "ESCALATED": _row(
         "Stopped for a human. One or more checks need a person to clear them.",
@@ -57,8 +57,8 @@ DECISIONS: dict[str, dict[str, Any]] = {
     "PAY_NOW": _row("Pay this. Every check passed.", "Pay it, or let the autopay worker pay it."),
     "WAIT": _row("Do nothing yet. It is not due, or paying early is not worth it."),
     "HOLD": _row(
-        "Keep it held. The agent must not act on it.",
-        "A person with the approval token decides when to release it.",
+        "Hold it. A check failed that approval cannot clear, so the agent must not pay it.",
+        "Correct the records the failed checks name, then evaluate it again. Approval does not release a hold.",
     ),
     "ESCALATE": _row(
         "Needs a human before anything else happens.",
@@ -120,7 +120,7 @@ CHECKS: dict[str, dict[str, Any]] = {
     ),
     "wallet_unverified": _row(
         "Nobody has verified the supplier wallet yet. Money stops here until they do; verification means a human confirmed the address belongs to the supplier.",
-        "Tick the wallet verified box in ERPNext. That is the one step the tooling never does for you.",
+        "Tick the wallet verified box in ERPNext. That is the one step the tooling never does for you, and a reviewer cannot accept an unverified wallet instead.",
     ),
     "address_screening": _row(
         "Checks the counterparty against sanctions and watchlist screening.",

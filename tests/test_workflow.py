@@ -427,30 +427,57 @@ def test_human_approval_is_invalidated_when_trusted_supplier_evidence_changes(ru
     assert runtime["payment"].submission_calls == 0
 
 
-def test_unverified_supplier_wallet_requires_human_review(runtime):
+def test_an_unverified_supplier_wallet_holds_and_no_reviewer_can_release_it(runtime):
+    """Verifying the wallet in the accounting system is the defence against a redirected payment.
+
+    A reviewer could once acknowledge wallet_unverified, after which the policy said PAY_NOW and the
+    worker could pay the unverified wallet unattended. Now only verification releases the invoice.
+    """
     supplier = runtime["store"].get_supplier_fixture(SUPPLIER_ID)
     supplier["wallet_verified"] = False
     runtime["store"].seed_fixture("supplier", SUPPLIER_ID, supplier)
     result = runtime["workflow"].evaluate(runtime["legitimate_id"])
-    assert result["decision"]["action"] == DecisionAction.ESCALATE.value
+    assert result["decision"]["action"] == DecisionAction.HOLD.value
     check = next(item for item in result["decision"]["policy_checks"] if item["code"] == "wallet_unverified")
-    assert check["requires_human"] and not check["passed"]
+    assert not check["passed"] and not check["overridable"] and not check["requires_human"]
     with pytest.raises(WorkflowError):
         runtime["workflow"].submit_payment(runtime["legitimate_id"])
 
-    # The acknowledgement must be the name the check reports, and it must actually work. It was
-    # once accepted by the approval gate under a different name and then ignored by the policy, so
-    # a reviewer could acknowledge an unverified wallet and watch nothing change.
-    approved = runtime["workflow"].approve(
+    with pytest.raises(WorkflowError) as refused:
+        runtime["workflow"].approve(
+            runtime["legitimate_id"],
+            {
+                "reviewer": "ap",
+                "approved": True,
+                "note": "wallet confirmed with the supplier out of band",
+                "acknowledged_checks": ["wallet_unverified"],
+            },
+        )
+    assert (refused.value.status_code, refused.value.code) == (409, "not_escalated")
+
+    supplier["wallet_verified"] = True
+    runtime["store"].seed_fixture("supplier", SUPPLIER_ID, supplier)
+    released = runtime["workflow"].evaluate(runtime["legitimate_id"])
+    assert released["decision"]["action"] == DecisionAction.PAY_NOW.value
+
+
+def test_an_old_acknowledgement_of_an_unverified_wallet_no_longer_counts(runtime):
+    """An approval recorded before the upgrade must not release an unverified wallet afterwards."""
+    supplier = runtime["store"].get_supplier_fixture(SUPPLIER_ID)
+    supplier["wallet_verified"] = False
+    runtime["store"].seed_fixture("supplier", SUPPLIER_ID, supplier)
+    runtime["workflow"].evaluate(runtime["legitimate_id"])
+    runtime["store"].record_approval(
         runtime["legitimate_id"],
         {
             "reviewer": "ap",
             "approved": True,
-            "note": "wallet confirmed with the supplier out of band",
+            "note": "before the upgrade",
             "acknowledged_checks": ["wallet_unverified"],
         },
     )
-    assert approved["decision"]["action"] == DecisionAction.PAY_NOW.value
+    result = runtime["workflow"].evaluate(runtime["legitimate_id"])
+    assert result["decision"]["action"] == DecisionAction.HOLD.value
 
 
 def test_address_screening_unavailable_requires_review(runtime):
@@ -774,3 +801,15 @@ def test_a_failed_fee_expense_leaves_the_payment_recorded_and_retryable(runtime)
     assert len(runtime["accounting"].entries) == 1
     assert len(runtime["accounting"].fee_entries) == 1
     assert runtime["store"].get_state(runtime["legitimate_id"]) == WorkflowState.ERP_RECORDED.value
+
+
+def test_a_malformed_verified_wallet_asks_for_the_address_to_be_corrected(runtime):
+    supplier = runtime["store"].get_supplier_fixture(SUPPLIER_ID)
+    supplier["wallet_verified"] = True
+    supplier["approved_wallet"] = "0x123"
+    runtime["store"].seed_fixture("supplier", SUPPLIER_ID, supplier)
+    result = runtime["workflow"].evaluate(runtime["legitimate_id"])
+    assert result["decision"]["action"] == DecisionAction.HOLD.value
+    missing = result["decision"]["missing_evidence"]
+    assert any("not a valid address" in line for line in missing)
+    assert not any("Verify the supplier wallet" in line for line in missing)
