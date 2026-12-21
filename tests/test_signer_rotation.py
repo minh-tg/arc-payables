@@ -11,6 +11,7 @@ here.
 from __future__ import annotations
 
 import sqlite3
+from contextlib import closing
 from pathlib import Path
 
 import pytest
@@ -106,7 +107,7 @@ def test_retired_addresses_do_not_admit_an_unlisted_key(tmp_path):
     assert rotated.verify_audit_chain()["ok"] is True
 
     # The attacker holds a key that is neither in use nor retired.
-    with sqlite3.connect(store.path) as connection:
+    with closing(sqlite3.connect(store.path)) as connection, connection:
         connection.row_factory = sqlite3.Row
         rows = connection.execute("SELECT id,event_hash FROM audit_events ORDER BY id").fetchall()
         assert rows, "the fixture must have produced signed entries"

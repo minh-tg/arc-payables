@@ -14,6 +14,7 @@ import os
 import sqlite3
 import threading
 import time
+from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -149,7 +150,7 @@ def test_the_drill_refuses_a_backup_whose_contents_changed_after_it_was_written(
     store, _ = _live_database(tmp_path)
     result = create_backup(store.path, tmp_path / "backups")
 
-    with sqlite3.connect(result.path) as connection:
+    with closing(sqlite3.connect(result.path)) as connection, connection:
         connection.execute("UPDATE audit_events SET payload_json='{}' WHERE id=1")
         connection.commit()
 
@@ -162,7 +163,7 @@ def test_a_tampered_chain_is_detected_inside_the_backup_itself(tmp_path):
     store, _ = _live_database(tmp_path)
     result = create_backup(store.path, tmp_path / "backups")
 
-    with sqlite3.connect(result.path) as connection:
+    with closing(sqlite3.connect(result.path)) as connection, connection:
         connection.execute("UPDATE audit_events SET event_hash=? WHERE id=1", ("0x" + "77" * 32,))
         connection.commit()
 
@@ -251,7 +252,7 @@ def test_a_table_that_does_not_exist_is_absent_not_empty(tmp_path):
     assert counts["invoices"] >= 2
     assert counts["payments"] == 1
     assert counts["audit_events"] > 0
-    with sqlite3.connect(store.path) as connection:
+    with closing(sqlite3.connect(store.path)) as connection, connection:
         connection.execute("DROP TABLE IF EXISTS payment_plans")
         connection.commit()
     dropped = create_backup(

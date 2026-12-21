@@ -67,6 +67,7 @@ markers = [
 [dependency-groups]
 dev = [
     "pytest>=8.3",
+    "pytest-cov>=7",
     # Pinned exactly: a ruff release can change formatting, and CI checks the format.
     "ruff==0.17.8",
 ]
@@ -82,3 +83,14 @@ target-version = "py311"
 [tool.ruff.lint]
 # pyflakes, pycodestyle errors, import order, bugbear and pyupgrade. Line length is the formatter's.
 select = ["E4", "E7", "E9", "F", "I", "B", "UP"]
+
+[tool.coverage.run]
+source = ["arc_payables"]
+# sys.monitoring: much less overhead than the trace function on Python 3.12 and later.
+core = "sysmon"
+
+[tool.coverage.report]
+# CI fails below this. Raise it when coverage rises; do not lower it to merge.
+fail_under = 87
+skip_covered = true
+show_missing = true
