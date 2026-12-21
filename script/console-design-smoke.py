@@ -46,22 +46,31 @@ def prepare_demo(page: Page) -> None:
 def add_long_hash_payment(page: Page) -> None:
     transaction_hash = "0x" + "ab" * 32
     body = {
-        "totals": {"value_usdc": 1250, "fees_usdc": 0.1, "settled": 1, "settled_not_recorded": 0, "unconfirmed": 0, "failed": 0},
-        "payments": [{
-            "invoice_id": "demo-invoice-legitimate",
-            "invoice_number": "ACME-INV-2026-001",
-            "supplier_id": "supplier-acme",
-            "amount_usdc": 1250,
-            "recipient": "0x1111111111111111111111111111111111111111",
-            "confirmation_status": "CONFIRMED",
-            "simulated": True,
-            "erp_status": "ERP_RECORDED",
-            "fee_usdc": 0.1,
-            "transaction_hash": transaction_hash,
-            "explorer_url": None,
-            "settled_at": "2026-10-15T09:00:00+00:00",
-            "outcome": {"code": "settled_and_recorded", "success": True, "summary": "Settled and recorded"},
-        }],
+        "totals": {
+            "value_usdc": 1250,
+            "fees_usdc": 0.1,
+            "settled": 1,
+            "settled_not_recorded": 0,
+            "unconfirmed": 0,
+            "failed": 0,
+        },
+        "payments": [
+            {
+                "invoice_id": "demo-invoice-legitimate",
+                "invoice_number": "ACME-INV-2026-001",
+                "supplier_id": "supplier-acme",
+                "amount_usdc": 1250,
+                "recipient": "0x1111111111111111111111111111111111111111",
+                "confirmation_status": "CONFIRMED",
+                "simulated": True,
+                "erp_status": "ERP_RECORDED",
+                "fee_usdc": 0.1,
+                "transaction_hash": transaction_hash,
+                "explorer_url": None,
+                "settled_at": "2026-10-15T09:00:00+00:00",
+                "outcome": {"code": "settled_and_recorded", "success": True, "summary": "Settled and recorded"},
+            }
+        ],
     }
 
     def fulfill_payments(route):
@@ -87,13 +96,15 @@ def add_payment_report_fixture(page: Page) -> None:
         "authorization": {"signature_verified": True},
         "ledger": {"status": "ERP_RECORDED", "fee_status": "ERP_RECORDED", "attempts": 1},
         "audit": {"ok": True, "entries": 1},
-        "timeline": [{
-            "when": 1792057080,
-            "event": "INVOICE_RECEIVED",
-            "state": "ERP_PENDING",
-            "explanation": "Invoice received for processing.",
-            "entry_hash": "0x" + "cd" * 32,
-        }],
+        "timeline": [
+            {
+                "when": 1792057080,
+                "event": "INVOICE_RECEIVED",
+                "state": "ERP_PENDING",
+                "explanation": "Invoice received for processing.",
+                "entry_hash": "0x" + "cd" * 32,
+            }
+        ],
     }
 
     def fulfill_report(route):
@@ -107,7 +118,7 @@ def add_draft_fixture(page: Page) -> None:
         route.fulfill(
             status=200,
             content_type="application/json",
-            body='''{
+            body="""{
               "invoice_id":"demo-invoice-suspicious",
               "status":"open",
               "last_checked_at":null,
@@ -127,7 +138,7 @@ def add_draft_fixture(page: Page) -> None:
                 "owner_role":"Receiving",
                 "created_at":"2026-10-15T09:00:00+00:00"
               }
-            }''',
+            }""",
         )
 
     page.route("**/invoices/demo-invoice-suspicious/case", fulfill_case)
@@ -187,7 +198,12 @@ def assert_view(page: Page, route: str, title: str, width: int) -> None:
         assert not result["undersized"], (route, width, result["undersized"])
         assert not result["smallTargets"], (route, width, result["smallTargets"])
     assert not result["overflowingTables"], (route, width, result["overflowingTables"])
-    assert not result["splitBadgeWords"], (route, width, "a status word is broken across lines", result["splitBadgeWords"])
+    assert not result["splitBadgeWords"], (
+        route,
+        width,
+        "a status word is broken across lines",
+        result["splitBadgeWords"],
+    )
     if width == 1280:
         assert not result["splitMono"], (route, result["splitMono"])
         if route in {"payments", "audit", "treasury"}:
@@ -252,7 +268,6 @@ def assert_case_and_badges(page: Page) -> None:
     assert result["badgeDirectChild"] and result["metaDirectChild"] and not result["overlap"], result
     assert not result["splitWords"], result["splitWords"]
     assert not result["touching"], result
-
 
 
 def assert_payment_report(page: Page) -> None:
@@ -369,8 +384,16 @@ def assert_layout_rules(browser) -> None:
         }"""
     )
     assert formats == [
-        "3,200.00", "250.00", "0.01", "1,234.567891", "0.1234567", "—",
-        "250.00 USDC", "22 Oct 2026", "not a date", "0xababab…ababab",
+        "3,200.00",
+        "250.00",
+        "0.01",
+        "1,234.567891",
+        "0.1234567",
+        "—",
+        "250.00 USDC",
+        "22 Oct 2026",
+        "not a date",
+        "0xababab…ababab",
     ], formats
     heading = page.evaluate(
         """() => {
@@ -426,7 +449,9 @@ def main() -> None:
         assert_layout_rules(browser)
         save_screenshots(browser)
         browser.close()
-    print("PASS  11 routes at 1280px, 1024px, 900px and 390px, table widths, phone targets, invoice layout and four screenshots")
+    print(
+        "PASS  11 routes at 1280px, 1024px, 900px and 390px, table widths, phone targets, invoice layout and four screenshots"
+    )
 
 
 if __name__ == "__main__":

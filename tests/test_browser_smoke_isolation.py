@@ -1,4 +1,5 @@
 """Safety boundaries for the credential-free browser smoke harnesses."""
+
 from __future__ import annotations
 
 import json
@@ -39,17 +40,28 @@ def run_helper(tmp_path, body):
         executable.write_text(stub)
         executable.chmod(0o755)
     env = {
-        **os.environ, "PATH": f"{binaries}:{os.environ['PATH']}",
-        "PAYMENT_PROVIDER": "circle", "ACCOUNTING_PROVIDER": "erpnext",
-        "CIRCLE_API_KEY": "inherited-secret", "ERP_API_KEY": "inherited-erp-secret",
-        "API_KEY": "inherited-api-secret", "APPROVAL_TOKEN": "inherited-approval-secret",
-        "OIDC_CLIENT_SECRET": "inherited-oidc-secret", "SIGNER_BACKEND": "pkcs11",
-        "WORKER_AUTOPAY": "true", "AGENT_BROWSER_AUTO_CONNECT": "true",
-        "AGENT_BROWSER_PROFILE": "/private/browser", "AGENT_BROWSER_PROVIDER": "browserbase",
+        **os.environ,
+        "PATH": f"{binaries}:{os.environ['PATH']}",
+        "PAYMENT_PROVIDER": "circle",
+        "ACCOUNTING_PROVIDER": "erpnext",
+        "CIRCLE_API_KEY": "inherited-secret",
+        "ERP_API_KEY": "inherited-erp-secret",
+        "API_KEY": "inherited-api-secret",
+        "APPROVAL_TOKEN": "inherited-approval-secret",
+        "OIDC_CLIENT_SECRET": "inherited-oidc-secret",
+        "SIGNER_BACKEND": "pkcs11",
+        "WORKER_AUTOPAY": "true",
+        "AGENT_BROWSER_AUTO_CONNECT": "true",
+        "AGENT_BROWSER_PROFILE": "/private/browser",
+        "AGENT_BROWSER_PROVIDER": "browserbase",
     }
     result = subprocess.run(
         ["bash", "-ceu", f"source {shlex.quote(str(helper))}; {body}"],
-        cwd=project, env=env, capture_output=True, text=True, timeout=15,
+        cwd=project,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=15,
     )
     records = [json.loads(line) for line in result.stdout.splitlines() if line.startswith("{")]
     return result, records, project
@@ -79,8 +91,16 @@ def test_browser_cannot_attach_to_user_profile_or_cloud_provider(tmp_path):
     assert result.returncode == 0, result.stderr
     record = records[0]
     env = record["env"]
-    assert not {"AGENT_BROWSER_AUTO_CONNECT", "AGENT_BROWSER_PROFILE", "AGENT_BROWSER_PROVIDER",
-                "CIRCLE_API_KEY", "OIDC_CLIENT_SECRET"} & env.keys()
+    assert (
+        not {
+            "AGENT_BROWSER_AUTO_CONNECT",
+            "AGENT_BROWSER_PROFILE",
+            "AGENT_BROWSER_PROVIDER",
+            "CIRCLE_API_KEY",
+            "OIDC_CLIENT_SECRET",
+        }
+        & env.keys()
+    )
     assert env["AGENT_BROWSER_DEFAULT_TIMEOUT"] == "10000"
     assert "--session" in record["argv"] and "--namespace" in record["argv"]
     assert "--executable-path" in record["argv"]
@@ -89,7 +109,8 @@ def test_browser_cannot_attach_to_user_profile_or_cloud_provider(tmp_path):
 
 def test_background_server_pid_is_the_spawned_command(tmp_path):
     result, records, _ = run_helper(
-        tmp_path, 'mock_server uvicorn arc_payables.api:app & SERVER_PID=$!; wait "$SERVER_PID"; echo "server=$SERVER_PID"'
+        tmp_path,
+        'mock_server uvicorn arc_payables.api:app & SERVER_PID=$!; wait "$SERVER_PID"; echo "server=$SERVER_PID"',
     )
     assert result.returncode == 0, result.stderr
     assert f"server={records[0]['pid']}" in result.stdout
@@ -130,13 +151,21 @@ def test_all_browser_scripts_use_the_isolation_helper():
     assert '--app-dir "$ROOT/tests"' in oidc
 
 
-@pytest.mark.parametrize("args", [
-    [], ["--live"], ["--screening-unavailable", "--high-reserve"], ["--high-reserve", "extra"],
-])
+@pytest.mark.parametrize(
+    "args",
+    [
+        [],
+        ["--live"],
+        ["--screening-unavailable", "--high-reserve"],
+        ["--high-reserve", "extra"],
+    ],
+)
 def test_failure_profile_cli_rejects_unspecified_live_or_multiple_profiles(args):
     result = subprocess.run(
         ["bash", str(ROOT / "script/manual-failure-profiles-smoke.sh"), *args],
-        capture_output=True, text=True, timeout=5,
+        capture_output=True,
+        text=True,
+        timeout=5,
     )
     assert result.returncode == 2
 

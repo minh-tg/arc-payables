@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Prove the guard harness detects broken controls, using disposable copies only."""
+
 from __future__ import annotations
 
 import shutil
@@ -20,28 +21,70 @@ def replace_once(source: str, old: str, new: str) -> str:
 
 def run_forge(project: Path, match: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
-        ["forge", "test", "--root", str(project), "--match-contract", "PaymentGuardInvariantTest",
-         "--match-test", match, "--fuzz-seed", "0x42"],
-        cwd=project, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120, check=False,
+        [
+            "forge",
+            "test",
+            "--root",
+            str(project),
+            "--match-contract",
+            "PaymentGuardInvariantTest",
+            "--match-test",
+            match,
+            "--fuzz-seed",
+            "0x42",
+        ],
+        cwd=project,
+        text=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        timeout=120,
+        check=False,
     )
 
 
 def main() -> None:
     # Exact failure messages distinguish caught defects from compilation/tooling failures.
     mutations = [
-        ("pause", GUARD, "if (paused) revert Paused();", "",
-         "invariant_nothing_settles_while_paused", "a payment settled while paused"),
-        ("per-payment cap", GUARD,
-         "if (perPaymentCap != 0 && permit.amount > perPaymentCap) revert PerPaymentCapExceeded();", "",
-         "invariant_no_single_payment_exceeded_the_per_payment_cap", "a payment exceeded the per-payment cap"),
-        ("epoch cap", GUARD,
-         "if (epochCap != 0 && epochTotal > epochCap) revert EpochCapExceeded();", "",
-         "test_handler_reaches_recipient_and_epoch_cap_boundaries", "epoch cap allowed one extra unit"),
-        ("recipient cap", GUARD,
-         "if (recipientEpochCap != 0 && recipientTotal > recipientEpochCap) {", "if (false) {",
-         "test_handler_reaches_recipient_and_epoch_cap_boundaries", "recipient cap allowed one extra unit"),
-        ("target selection", HARNESS, "targets[0] = address(handler);", "targets[0] = address(token);",
-         "invariant_", "fuzzer did not exercise the handler"),
+        (
+            "pause",
+            GUARD,
+            "if (paused) revert Paused();",
+            "",
+            "invariant_nothing_settles_while_paused",
+            "a payment settled while paused",
+        ),
+        (
+            "per-payment cap",
+            GUARD,
+            "if (perPaymentCap != 0 && permit.amount > perPaymentCap) revert PerPaymentCapExceeded();",
+            "",
+            "invariant_no_single_payment_exceeded_the_per_payment_cap",
+            "a payment exceeded the per-payment cap",
+        ),
+        (
+            "epoch cap",
+            GUARD,
+            "if (epochCap != 0 && epochTotal > epochCap) revert EpochCapExceeded();",
+            "",
+            "test_handler_reaches_recipient_and_epoch_cap_boundaries",
+            "epoch cap allowed one extra unit",
+        ),
+        (
+            "recipient cap",
+            GUARD,
+            "if (recipientEpochCap != 0 && recipientTotal > recipientEpochCap) {",
+            "if (false) {",
+            "test_handler_reaches_recipient_and_epoch_cap_boundaries",
+            "recipient cap allowed one extra unit",
+        ),
+        (
+            "target selection",
+            HARNESS,
+            "targets[0] = address(handler);",
+            "targets[0] = address(token);",
+            "invariant_",
+            "fuzzer did not exercise the handler",
+        ),
     ]
     with tempfile.TemporaryDirectory(prefix="arc-guard-mutations-") as temporary:
         project = Path(temporary)
@@ -60,8 +103,11 @@ def main() -> None:
             # Remove the explicit selector registration too, so a lost target cannot still be
             # reached through a second registration mechanism.
             if name == "target selection":
-                mutated = replace_once(mutated, "targets[0] = FuzzSelector(address(handler), selectors);",
-                                       "targets[0] = FuzzSelector(address(token), new bytes4[](0));")
+                mutated = replace_once(
+                    mutated,
+                    "targets[0] = FuzzSelector(address(handler), selectors);",
+                    "targets[0] = FuzzSelector(address(token), new bytes4[](0));",
+                )
             try:
                 path.write_text(mutated)
                 result = run_forge(project, match)

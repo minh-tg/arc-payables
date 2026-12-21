@@ -185,6 +185,7 @@ def test_policy_evaluates_multi_currency_invoice(runtime):
     treasury = runtime["payment"].get_balance()
     screening = runtime["workflow"].screener.screen(accounting.supplier, invoice.invoice_payee_address)
     from arc_payables.ports import AgentRecommendation
+
     rec = AgentRecommendation(action="PAY_NOW", reason="Testing multi-currency policy", material_claims=())
 
     decision = policy.evaluate(invoice, accounting, treasury, screening, rec, now=today)

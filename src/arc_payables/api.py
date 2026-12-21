@@ -251,9 +251,12 @@ def create_app(
             return RedirectResponse(url="/console/", status_code=307)
 
     from .mock_adapters import MockAccountingConnector, MockPaymentProvider
+
     demo_allowed = (
-        settings.payment_provider == "mock" and settings.accounting_provider == "mock"
-        and isinstance(accounting, MockAccountingConnector) and isinstance(payment_provider, MockPaymentProvider)
+        settings.payment_provider == "mock"
+        and settings.accounting_provider == "mock"
+        and isinstance(accounting, MockAccountingConnector)
+        and isinstance(payment_provider, MockPaymentProvider)
     )
     oidc = OIDCAuth(settings, store, oidc_client) if settings.auth_mode == "oidc" else None
     app.state.identity_auth = oidc
@@ -281,16 +284,31 @@ def create_app(
             actor = oidc.authorize(request, permission)
             if request.method == "POST" and request.path_params.get("invoice_id"):
                 try:
-                    store.record_identity_action(request.path_params["invoice_id"], request.scope["route"].name, actor.record())
+                    store.record_identity_action(
+                        request.path_params["invoice_id"], request.scope["route"].name, actor.record()
+                    )
                 except Exception as exc:
                     raise auth_fail(503, "oidc_unavailable") from exc
             return
         if settings.auth_mode == "demo" and not demo_allowed:
-            raise HTTPException(status_code=503, detail={"code": "api_auth_not_configured", "message": "External providers require individual identity (AUTH_MODE=oidc) or an explicit testnet-token deployment (AUTH_MODE=testnet_tokens with API_KEY and APPROVAL_TOKEN). AUTH_MODE=demo only opens the mock adapters."})
+            raise HTTPException(
+                status_code=503,
+                detail={
+                    "code": "api_auth_not_configured",
+                    "message": "External providers require individual identity (AUTH_MODE=oidc) or an explicit testnet-token deployment (AUTH_MODE=testnet_tokens with API_KEY and APPROVAL_TOKEN). AUTH_MODE=demo only opens the mock adapters.",
+                },
+            )
         if settings.auth_mode == "testnet_tokens" and not settings.api_key:
-            raise HTTPException(status_code=503, detail={"code": "api_auth_not_configured", "message": "Testnet API authentication must be configured."})
-        if settings.api_key and (not presented or not hmac.compare_digest(presented.encode(), settings.api_key.encode())):
-            raise HTTPException(status_code=401, detail={"code": "unauthorized", "message": "Valid API credentials are required."})
+            raise HTTPException(
+                status_code=503,
+                detail={"code": "api_auth_not_configured", "message": "Testnet API authentication must be configured."},
+            )
+        if settings.api_key and (
+            not presented or not hmac.compare_digest(presented.encode(), settings.api_key.encode())
+        ):
+            raise HTTPException(
+                status_code=401, detail={"code": "unauthorized", "message": "Valid API credentials are required."}
+            )
 
     def require_metrics_access(
         request: Request,
@@ -315,26 +333,50 @@ def create_app(
             # not a shared credential or client-declared reviewer, authorizes approval.
             return
         if not settings.approval_token:
-            raise HTTPException(status_code=503, detail={"code": "human_approval_not_configured", "message": "Human approval is disabled until an approval credential is configured."})
+            raise HTTPException(
+                status_code=503,
+                detail={
+                    "code": "human_approval_not_configured",
+                    "message": "Human approval is disabled until an approval credential is configured.",
+                },
+            )
         if not x_approval_token or not hmac.compare_digest(x_approval_token.encode(), settings.approval_token.encode()):
-            raise HTTPException(status_code=401, detail={"code": "unauthorized", "message": "Valid human-review credentials are required."})
+            raise HTTPException(
+                status_code=401,
+                detail={"code": "unauthorized", "message": "Valid human-review credentials are required."},
+            )
 
     def reviewer(request: Request, supplied: str | None) -> str:
         if oidc is not None:
             if supplied is not None:
-                raise HTTPException(status_code=422, detail={"code": "reviewer_managed", "message": "Reviewer identity is derived from your verified session, not request data."})
+                raise HTTPException(
+                    status_code=422,
+                    detail={
+                        "code": "reviewer_managed",
+                        "message": "Reviewer identity is derived from your verified session, not request data.",
+                    },
+                )
             return request.state.identity.id
         if not supplied:
-            raise HTTPException(status_code=422, detail={"code": "reviewer_required", "message": "Development review requires a reviewer name."})
+            raise HTTPException(
+                status_code=422,
+                detail={"code": "reviewer_required", "message": "Development review requires a reviewer name."},
+            )
         return supplied
 
     def validate_idempotency_key(value: str) -> str:
         try:
             parsed = uuid.UUID(value)
         except (ValueError, TypeError, AttributeError) as exc:
-            raise HTTPException(status_code=422, detail={"code": "invalid_idempotency_key", "message": "Idempotency-Key must be a UUID v4."}) from exc
+            raise HTTPException(
+                status_code=422,
+                detail={"code": "invalid_idempotency_key", "message": "Idempotency-Key must be a UUID v4."},
+            ) from exc
         if parsed.version != 4:
-            raise HTTPException(status_code=422, detail={"code": "invalid_idempotency_key", "message": "Idempotency-Key must be a UUID v4."})
+            raise HTTPException(
+                status_code=422,
+                detail={"code": "invalid_idempotency_key", "message": "Idempotency-Key must be a UUID v4."},
+            )
         return str(parsed)
 
     @app.exception_handler(WorkflowError)
@@ -344,8 +386,17 @@ def create_app(
     @app.exception_handler(RequestValidationError)
     async def request_validation_handler(request: Request, exc: RequestValidationError):
         # Do not echo request bodies: invoice/OCR text is untrusted and may contain PII.
-        issues = [{"field": ".".join(str(part) for part in error.get("loc", ()) if part != "body"), "message": "invalid value"} for error in exc.errors()]
-        return JSONResponse(status_code=422, content={"error": {"code": "invalid_request", "message": "Request validation failed.", "issues": issues}})
+        issues = [
+            {
+                "field": ".".join(str(part) for part in error.get("loc", ()) if part != "body"),
+                "message": "invalid value",
+            }
+            for error in exc.errors()
+        ]
+        return JSONResponse(
+            status_code=422,
+            content={"error": {"code": "invalid_request", "message": "Request validation failed.", "issues": issues}},
+        )
 
     @app.get("/health", tags=["health"])
     def health() -> dict[str, str]:
@@ -391,7 +442,11 @@ def create_app(
             writeback_ready = settings.accounting_provider != "mock" and (check() if check else None) is None
         except Exception:
             writeback_ready = False
-        identity_ready = oidc is not None or (settings.auth_mode == "demo" and demo_allowed) or (settings.auth_mode == "testnet_tokens" and bool(settings.api_key))
+        identity_ready = (
+            oidc is not None
+            or (settings.auth_mode == "demo" and demo_allowed)
+            or (settings.auth_mode == "testnet_tokens" and bool(settings.api_key))
+        )
         ready_value = db_ready and provider_configured and accounting_configured and identity_ready
         response = {
             "status": "ready" if ready_value else "not_ready",
@@ -443,13 +498,19 @@ def create_app(
         simulated = settings.payment_provider == "mock" and settings.accounting_provider == "mock"
         body["deployment"] = {
             "hosted": settings.hosted_demo,
-            "mode": "demo" if simulated else "mixed" if "mock" in {settings.payment_provider, settings.accounting_provider} else settings.network.name,
+            "mode": "demo"
+            if simulated
+            else "mixed"
+            if "mock" in {settings.payment_provider, settings.accounting_provider}
+            else settings.network.name,
             "network": settings.network.name,
             "network_label": settings.network.label,
             "payment_provider": settings.payment_provider,
             "accounting_provider": settings.accounting_provider,
             "screening_provider": settings.screening_provider,
-            "demo_available": simulated and settings.screening_provider == "fixture" and settings.decision_layer != "dual_process",
+            "demo_available": simulated
+            and settings.screening_provider == "fixture"
+            and settings.decision_layer != "dual_process",
         }
         limits = getattr(workflow.payment_provider, "guard_limits", None)
         try:
@@ -483,17 +544,23 @@ def create_app(
             and isinstance(accounting, MockAccountingConnector)
             and isinstance(payment_provider, MockPaymentProvider)
         ):
-            raise HTTPException(status_code=409, detail={
-                "code": "demo_unavailable",
-                "message": "The guided demo requires mock payment and accounting providers, fixture screening and no external planner. No configuration was changed.",
-            })
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "code": "demo_unavailable",
+                    "message": "The guided demo requires mock payment and accounting providers, fixture screening and no external planner. No configuration was changed.",
+                },
+            )
         if store.list_invoices():
             return {"seeded": False, "reason": "Existing records were preserved."}
         if store.has_fixtures():
-            raise HTTPException(status_code=409, detail={
-                "code": "demo_records_exist",
-                "message": "Local accounting fixtures already exist. Use a fresh demo database; nothing was overwritten.",
-            })
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "code": "demo_records_exist",
+                    "message": "Local accounting fixtures already exist. Use a fresh demo database; nothing was overwritten.",
+                },
+            )
         legitimate, suspicious = seed_demo(
             store,
             invoice_currency=settings.frappe_invoice_currency or "USD",
@@ -526,7 +593,9 @@ def create_app(
     def list_invoices() -> list[dict[str, Any]]:
         return workflow.list_invoices()
 
-    @app.post("/invoices", status_code=status.HTTP_201_CREATED, tags=["invoices"], dependencies=[Depends(require_api_key)])
+    @app.post(
+        "/invoices", status_code=status.HTTP_201_CREATED, tags=["invoices"], dependencies=[Depends(require_api_key)]
+    )
     def create_invoice(
         body: InvoiceCreateInput,
         idempotency_key: Annotated[str, Header(alias="Idempotency-Key")],
@@ -538,7 +607,12 @@ def create_app(
         response["created"] = is_new
         return response
 
-    @app.post("/invoices/import", status_code=status.HTTP_201_CREATED, tags=["invoices"], dependencies=[Depends(require_api_key)])
+    @app.post(
+        "/invoices/import",
+        status_code=status.HTTP_201_CREATED,
+        tags=["invoices"],
+        dependencies=[Depends(require_api_key)],
+    )
     def import_invoice(
         body: InvoiceImportInput,
         idempotency_key: Annotated[str, Header(alias="Idempotency-Key")],
@@ -549,7 +623,12 @@ def create_app(
         response["created"] = is_new
         return response
 
-    @app.post("/invoices/upload", status_code=status.HTTP_201_CREATED, tags=["invoices"], dependencies=[Depends(require_api_key)])
+    @app.post(
+        "/invoices/upload",
+        status_code=status.HTTP_201_CREATED,
+        tags=["invoices"],
+        dependencies=[Depends(require_api_key)],
+    )
     def upload_invoice(
         body: InvoiceUploadInput,
         idempotency_key: Annotated[str, Header(alias="Idempotency-Key")],
@@ -599,7 +678,11 @@ def create_app(
     def evaluate(invoice_id: str) -> dict[str, Any]:
         return workflow.evaluate(invoice_id)
 
-    @app.post("/invoices/{invoice_id}/link", tags=["workflow"], dependencies=[Depends(require_api_key), Depends(require_human_approval_token)])
+    @app.post(
+        "/invoices/{invoice_id}/link",
+        tags=["workflow"],
+        dependencies=[Depends(require_api_key), Depends(require_human_approval_token)],
+    )
     def link_invoice(request: Request, invoice_id: str, body: InvoiceLinkInput) -> dict[str, Any]:
         """Match a captured invoice to an ERPNext payable record.
 
@@ -608,7 +691,11 @@ def create_app(
         """
         return workflow.link_to_purchase_invoice(invoice_id, body.purchase_invoice_id, reviewer(request, body.reviewer))
 
-    @app.post("/invoices/{invoice_id}/approval", tags=["workflow"], dependencies=[Depends(require_api_key), Depends(require_human_approval_token)])
+    @app.post(
+        "/invoices/{invoice_id}/approval",
+        tags=["workflow"],
+        dependencies=[Depends(require_api_key), Depends(require_human_approval_token)],
+    )
     def approve(request: Request, invoice_id: str, body: ApprovalInput) -> dict[str, Any]:
         record = body.model_dump()
         record["reviewer"] = reviewer(request, body.reviewer)
@@ -618,16 +705,21 @@ def create_app(
 
     @app.post("/invoices/{invoice_id}/payment", tags=["payments"], dependencies=[Depends(require_api_key)])
     def submit_payment(request: Request, invoice_id: str) -> dict[str, Any]:
-        return workflow.submit_payment(invoice_id, authorization_identity=request.state.identity.record() if oidc else None,
-                                       authorization_session_hash=request.state.session_hash if oidc else None,
-                                       authorized_by=None if oidc else {"kind": settings.auth_mode})
+        return workflow.submit_payment(
+            invoice_id,
+            authorization_identity=request.state.identity.record() if oidc else None,
+            authorization_session_hash=request.state.session_hash if oidc else None,
+            authorized_by=None if oidc else {"kind": settings.auth_mode},
+        )
 
     @app.post("/invoices/{invoice_id}/payment/reconcile", tags=["payments"], dependencies=[Depends(require_api_key)])
     def reconcile_payment(invoice_id: str) -> dict[str, Any]:
         """Ask the provider and the chain what became of the existing payment. Never issues a new permit."""
         return workflow.reconcile_payment(invoice_id)
 
-    @app.post("/invoices/{invoice_id}/payment/erp-writeback", tags=["accounting"], dependencies=[Depends(require_api_key)])
+    @app.post(
+        "/invoices/{invoice_id}/payment/erp-writeback", tags=["accounting"], dependencies=[Depends(require_api_key)]
+    )
     def retry_erp_writeback(invoice_id: str) -> dict[str, Any]:
         return workflow.retry_erp_writeback(invoice_id)
 
@@ -733,22 +825,43 @@ def create_app(
         log = list_payments(workflow, confirmation=confirmation, ledger=ledger)
         buffer = io.StringIO()
         writer = csv.writer(buffer)
-        writer.writerow([
-            "invoice_number", "supplier_id", "purchase_invoice_id", "amount_usdc", "recipient",
-            "outcome", "confirmation_status", "ledger_status", "fee_usdc", "transaction_hash",
-            "payment_entry", "fee_entry", "attempt",
-        ])
+        writer.writerow(
+            [
+                "invoice_number",
+                "supplier_id",
+                "purchase_invoice_id",
+                "amount_usdc",
+                "recipient",
+                "outcome",
+                "confirmation_status",
+                "ledger_status",
+                "fee_usdc",
+                "transaction_hash",
+                "payment_entry",
+                "fee_entry",
+                "attempt",
+            ]
+        )
         for row in log["payments"]:
             invoice = workflow.store.get_invoice(row["invoice_id"])
-            writer.writerow([
-                row["invoice_number"], row["supplier_id"], (invoice.purchase_invoice_id if invoice else ""),
-                row["amount_usdc"], row["recipient"] or "",
-                row["outcome"]["code"], row["confirmation_status"], row["erp_status"] or "",
-                row["fee_usdc"] or "", row["transaction_hash"] or "",
-                row["erp_entry_id"] or "", row["erp_fee_entry_id"] or "",
-                # A replaced attempt repeats the invoice's amount; summing only live rows counts it once.
-                "replaced" if row.get("replaced") else "live",
-            ])
+            writer.writerow(
+                [
+                    row["invoice_number"],
+                    row["supplier_id"],
+                    (invoice.purchase_invoice_id if invoice else ""),
+                    row["amount_usdc"],
+                    row["recipient"] or "",
+                    row["outcome"]["code"],
+                    row["confirmation_status"],
+                    row["erp_status"] or "",
+                    row["fee_usdc"] or "",
+                    row["transaction_hash"] or "",
+                    row["erp_entry_id"] or "",
+                    row["erp_fee_entry_id"] or "",
+                    # A replaced attempt repeats the invoice's amount; summing only live rows counts it once.
+                    "replaced" if row.get("replaced") else "live",
+                ]
+            )
         return Response(
             buffer.getvalue(),
             media_type="text/csv; charset=utf-8",
@@ -896,7 +1009,10 @@ def create_app(
         if setter is None:
             raise HTTPException(
                 status_code=501,
-                detail={"code": "guard_pause_unsupported", "message": "The active payment provider does not support remote guard pause"},
+                detail={
+                    "code": "guard_pause_unsupported",
+                    "message": "The active payment provider does not support remote guard pause",
+                },
             )
         try:
             tx = setter(True)
@@ -911,7 +1027,10 @@ def create_app(
         if setter is None:
             raise HTTPException(
                 status_code=501,
-                detail={"code": "guard_pause_unsupported", "message": "The active payment provider does not support remote guard pause"},
+                detail={
+                    "code": "guard_pause_unsupported",
+                    "message": "The active payment provider does not support remote guard pause",
+                },
             )
         try:
             tx = setter(False)
@@ -927,7 +1046,9 @@ def create_app(
         rows = list_backups(settings.backup_directory)
         return {"backups": rows, "count": len(rows)}
 
-    @app.post("/backups", status_code=status.HTTP_201_CREATED, tags=["operations"], dependencies=[Depends(require_api_key)])
+    @app.post(
+        "/backups", status_code=status.HTTP_201_CREATED, tags=["operations"], dependencies=[Depends(require_api_key)]
+    )
     def create_backup_now() -> dict[str, Any]:
         """Back up the live database locally, verify the copy, then publish it with its manifest.
 
@@ -961,10 +1082,14 @@ def create_app(
 
         names = {row["name"] for row in list_backups(settings.backup_directory)}
         if body.backup not in names:
-            raise HTTPException(status_code=404, detail={"code": "backup_not_found", "message": "No held backup has that name."})
+            raise HTTPException(
+                status_code=404, detail={"code": "backup_not_found", "message": "No held backup has that name."}
+            )
         scratch = settings.backup_directory / "drills" / f"restore-{utcnow():%Y%m%dT%H%M%S%fZ}.sqlite3"
         try:
-            drill = restore_drill(settings.backup_directory / body.backup, scratch, live_database=settings.database_path)
+            drill = restore_drill(
+                settings.backup_directory / body.backup, scratch, live_database=settings.database_path
+            )
         except BackupError as exc:
             raise HTTPException(status_code=409, detail={"code": "restore_drill_failed", "message": str(exc)}) from exc
         # The drill's own report names filesystem paths. The console needs the verdict, not the host layout.
@@ -999,25 +1124,33 @@ def create_app(
         except Exception as exc:
             raise HTTPException(
                 status_code=502,
-                detail={"code": "accounting_unreadable", "message": "The accounting system could not be read. Nothing was recorded."},
+                detail={
+                    "code": "accounting_unreadable",
+                    "message": "The accounting system could not be read. Nothing was recorded.",
+                },
             ) from exc
         for receivable in receivables:
-            store.record_receivable({
-                "external_id": receivable.external_id,
-                "customer": receivable.customer,
-                "reference": receivable.reference,
-                "amount_units": receivable.amount_units,
-                "currency": receivable.currency,
-                "expected_date": receivable.expected_date.isoformat(),
-                "source": receivable.source,
-            })
+            store.record_receivable(
+                {
+                    "external_id": receivable.external_id,
+                    "customer": receivable.customer,
+                    "reference": receivable.reference,
+                    "amount_units": receivable.amount_units,
+                    "currency": receivable.currency,
+                    "expected_date": receivable.expected_date.isoformat(),
+                    "source": receivable.source,
+                }
+            )
         return {"recorded": len(receivables)}
 
     @app.post("/receivables/{external_id}/collect", tags=["planning"], dependencies=[Depends(require_api_key)])
     def collect_receivable(external_id: str) -> dict[str, Any]:
         """Stop counting an expected inflow once its money has arrived."""
         if not store.mark_receivable_collected(external_id):
-            raise HTTPException(status_code=404, detail={"code": "receivable_not_found", "message": "No open receivable has that id. Nothing changed."})
+            raise HTTPException(
+                status_code=404,
+                detail={"code": "receivable_not_found", "message": "No open receivable has that id. Nothing changed."},
+            )
         return {"collected": external_id}
 
     @app.post("/alerts/test", tags=["operations"], dependencies=[Depends(require_api_key)])
@@ -1034,14 +1167,20 @@ def create_app(
         if not url:
             raise HTTPException(
                 status_code=409,
-                detail={"code": "alert_destination_missing", "message": "No alert destination is configured (ALERT_WEBHOOK_URL). Alerts are still recorded on each pass, but no person is told."},
+                detail={
+                    "code": "alert_destination_missing",
+                    "message": "No alert destination is configured (ALERT_WEBHOOK_URL). Alerts are still recorded on each pass, but no person is told.",
+                },
             )
         host = urlsplit(url).hostname or "configured destination"
         alert = Alert(
             code="delivery_test",
             severity=WARNING,
             summary="test alert: alert delivery is working",
-            detail={"source": "operator console", "note": "Sent on request to verify that alerts reach this destination."},
+            detail={
+                "source": "operator console",
+                "note": "Sent on request to verify that alerts reach this destination.",
+            },
         )
         failures = WebhookSink(url, min_interval_seconds=0, timeout=10.0).send([alert])
         if failures:

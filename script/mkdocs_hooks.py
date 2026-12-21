@@ -41,9 +41,7 @@ def repo_path(target: str, page_src: str) -> str | None:
     path = unquote(urlsplit(target).path)
     if not path:
         return None  # only a query or a fragment
-    joined = posixpath.normpath(
-        posixpath.join("docs", posixpath.dirname(page_src), path)
-    )
+    joined = posixpath.normpath(posixpath.join("docs", posixpath.dirname(page_src), path))
     if joined == "docs" or joined.startswith("docs/"):
         return None
     if joined == ".." or joined.startswith("../"):

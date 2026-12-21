@@ -29,7 +29,6 @@ from .settings import Settings, get_settings
 from .verify_arc import RpcClient, provider_view, verify
 
 
-
 @dataclass
 class PreflightResult:
     ok: bool = True
@@ -163,11 +162,14 @@ def run(args, settings: Settings | None = None) -> int:
     # so an approval or evaluation that went stale cannot be reused.
     evaluated = workflow.evaluate(args.invoice)
     if evaluated["state"] != "ELIGIBLE":
-        print(f"Refusing to pay: the fresh evaluation returned {evaluated['state']} ({evaluated['decision']['reason']})")
+        print(
+            f"Refusing to pay: the fresh evaluation returned {evaluated['state']} ({evaluated['decision']['reason']})"
+        )
         return 1
     outcome = workflow.submit_payment(
         args.invoice,
-        authorized_by={"kind": "operator", "name": operator, "via": "arc-payables-live-run"} if operator
+        authorized_by={"kind": "operator", "name": operator, "via": "arc-payables-live-run"}
+        if operator
         else {"kind": "command_line", "via": "arc-payables-live-run"},
     )
     tx_hash = (outcome.get("payment") or {}).get("transaction_hash")
@@ -179,10 +181,16 @@ def run(args, settings: Settings | None = None) -> int:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Preflight and optionally send one real Arc payment on the configured network")
+    parser = argparse.ArgumentParser(
+        description="Preflight and optionally send one real Arc payment on the configured network"
+    )
     parser.add_argument("--invoice", required=True, help="Local invoice id to pay")
     parser.add_argument("--confirm", action="store_true", help="Actually sign and send; without it this is a dry run")
-    parser.add_argument("--operator", default=None, help="Who is running this payment; required with --confirm on Arc mainnet and recorded on the payment")
+    parser.add_argument(
+        "--operator",
+        default=None,
+        help="Who is running this payment; required with --confirm on Arc mainnet and recorded on the payment",
+    )
     args = parser.parse_args()
     raise SystemExit(run(args))
 

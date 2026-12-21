@@ -46,10 +46,10 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 
 # Budget caps for the locally deployed guard. Deliberately finite so a local run exercises the
 # same on-chain limits the real deployment enforces; a test can pass tighter values.
-DEMO_PER_PAYMENT_CAP = 1_000 * USDC_SCALE          # 1,000 USDC in a single payment
-DEMO_EPOCH_CAP = 10_000 * USDC_SCALE               # 10,000 USDC per epoch across all suppliers
-DEMO_RECIPIENT_EPOCH_CAP = 5_000 * USDC_SCALE      # 5,000 USDC per supplier per epoch
-DEMO_EPOCH_LENGTH = 86_400                         # one day
+DEMO_PER_PAYMENT_CAP = 1_000 * USDC_SCALE  # 1,000 USDC in a single payment
+DEMO_EPOCH_CAP = 10_000 * USDC_SCALE  # 10,000 USDC per epoch across all suppliers
+DEMO_RECIPIENT_EPOCH_CAP = 5_000 * USDC_SCALE  # 5,000 USDC per supplier per epoch
+DEMO_EPOCH_LENGTH = 86_400  # one day
 EPOCH_SPENT_SELECTOR = "0x" + selector("epochSpent(uint64)").hex()
 ARTIFACT_DIR = REPO_ROOT / "out"
 DEFAULT_WALLET_KEY = "0x" + "5c" * 32
@@ -258,7 +258,9 @@ class AnvilChain:
 
     def epoch_spent(self, epoch: int = 0) -> int:
         """Budget consumed in an epoch, read from the deployed guard."""
-        word = self.rpc("eth_call", [{"to": self.guard_address, "data": EPOCH_SPENT_SELECTOR + _word(hex(epoch))}, "latest"])
+        word = self.rpc(
+            "eth_call", [{"to": self.guard_address, "data": EPOCH_SPENT_SELECTOR + _word(hex(epoch))}, "latest"]
+        )
         return int(word, 16)
 
     def set_code(self, address: str, code: str) -> None:
@@ -358,12 +360,19 @@ class FakeCircleApi:
                     return self._send(200, {"data": {"publicKey": api.rsa_key.publickey().export_key().decode()}})
                 if "/wallets/" in path:
                     wallet_id = path.rsplit("/", 1)[-1]
-                    return self._send(200, {"data": {"wallet": {
-                        "id": wallet_id,
-                        "address": api.chain.wallet.address,
-                        "blockchain": api.state.expected_blockchain,
-                        "accountType": api.state.account_type,
-                    }}})
+                    return self._send(
+                        200,
+                        {
+                            "data": {
+                                "wallet": {
+                                    "id": wallet_id,
+                                    "address": api.chain.wallet.address,
+                                    "blockchain": api.state.expected_blockchain,
+                                    "accountType": api.state.account_type,
+                                }
+                            }
+                        },
+                    )
                 if "/transactions/" in path:
                     tx_id = path.rsplit("/", 1)[-1]
                     return self._send(200, api.transaction_payload(tx_id))

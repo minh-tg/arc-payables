@@ -193,6 +193,7 @@ def test_a_dry_run_reports_without_sending(tmp_path, chain):
 
     settings, store, provider, workflow, invoice_id = _workspace(tmp_path, chain)
     try:
+
         class Args:
             invoice = invoice_id
             confirm = False

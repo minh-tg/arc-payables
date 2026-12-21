@@ -26,9 +26,16 @@ def _connector(world: dict) -> FrappeAccountingConnector:
 def _world(**overrides):
     world = {
         "payment": {
-            "name": "PE-1", "docstatus": 1, "payment_type": "Pay", "party_type": "Supplier",
-            "paid_amount": 250, "received_amount": 250, "deductions": [],
-            "references": [{"reference_doctype": "Purchase Invoice", "reference_name": "PINV-1", "allocated_amount": 250}],
+            "name": "PE-1",
+            "docstatus": 1,
+            "payment_type": "Pay",
+            "party_type": "Supplier",
+            "paid_amount": 250,
+            "received_amount": 250,
+            "deductions": [],
+            "references": [
+                {"reference_doctype": "Purchase Invoice", "reference_name": "PINV-1", "allocated_amount": 250}
+            ],
         },
         "invoice": {"name": "PINV-1", "docstatus": 1, "status": "Paid", "outstanding_amount": 0},
         "fee": {"name": "JV-1", "docstatus": 1, "total_debit": 0.02, "total_credit": 0.02},
@@ -102,9 +109,12 @@ def test_a_deduction_or_amount_mismatch_fails():
 
 
 def test_the_wrong_invoice_fails():
-    assert _statuses(verify_settlement(_connector(_world()), TX, invoice="PINV-2"))[
-        "payment_entry_matches_requested_invoice"
-    ] == FAIL
+    assert (
+        _statuses(verify_settlement(_connector(_world()), TX, invoice="PINV-2"))[
+            "payment_entry_matches_requested_invoice"
+        ]
+        == FAIL
+    )
 
 
 def test_a_missing_fee_journal_fails_unless_accepted():

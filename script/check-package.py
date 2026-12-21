@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Build both release archives and smoke-test the extracted wheel without checkout assets."""
+
 from __future__ import annotations
 
 import os
@@ -23,9 +24,12 @@ def validate_members(names, required=()):
         path = PurePosixPath(name)
         if path.is_absolute() or ".." in path.parts:
             raise ValueError(f"Unsafe archive path: {name}")
-        if any(part in {"local-docs", "data", "recovery", "HANDOFF.md"}
-               or part.startswith(".env") or part.endswith((".secret", ".key", ".pem", ".sqlite3"))
-               for part in path.parts):
+        if any(
+            part in {"local-docs", "data", "recovery", "HANDOFF.md"}
+            or part.startswith(".env")
+            or part.endswith((".secret", ".key", ".pem", ".sqlite3"))
+            for part in path.parts
+        ):
             raise ValueError(f"Private artifact in release: {name}")
 
 
@@ -40,12 +44,10 @@ def main():
             raise ValueError("Expected exactly one wheel and source archive")
         assets = {
             "arc_payables/" + str(path.relative_to(ROOT / "src/arc_payables"))
-            for path in (ROOT / "src/arc_payables/web").rglob("*") if path.is_file()
+            for path in (ROOT / "src/arc_payables/web").rglob("*")
+            if path.is_file()
         }
-        migrations = {
-            "arc_payables/migrations/" + path.name
-            for path in (ROOT / "migrations").glob("*.sql")
-        }
+        migrations = {"arc_payables/migrations/" + path.name for path in (ROOT / "migrations").glob("*.sql")}
         extracted = work / "wheel"
         with zipfile.ZipFile(wheels[0]) as archive:
             validate_members(archive.namelist(), assets | migrations)
@@ -53,10 +55,17 @@ def main():
         with tarfile.open(sources[0]) as archive:
             names = archive.getnames()
             validate_members(names)
-            allowed = {".gitignore", "LICENSE", "PKG-INFO", "README.md",
-                       "migrations", "pyproject.toml", "src", "uv.lock"}
-            if any(len(PurePosixPath(name).parts) < 2
-                   or PurePosixPath(name).parts[1] not in allowed for name in names):
+            allowed = {
+                ".gitignore",
+                "LICENSE",
+                "PKG-INFO",
+                "README.md",
+                "migrations",
+                "pyproject.toml",
+                "src",
+                "uv.lock",
+            }
+            if any(len(PurePosixPath(name).parts) < 2 or PurePosixPath(name).parts[1] not in allowed for name in names):
                 raise ValueError("Source archive escaped its publication allowlist")
             if any(member.issym() or member.islnk() for member in archive):
                 raise ValueError("Release archive contains a link")
@@ -78,12 +87,20 @@ with TestClient(app) as client:
 print("Extracted wheel: migrations, console assets and mock APIs passed")
 """
         env = {
-            "PATH": os.environ["PATH"], "HOME": os.environ["HOME"],
-            "PYTHONPATH": str(extracted), "ENVIRONMENT": "local", "AUTH_MODE": "demo",
-            "PAYMENT_PROVIDER": "mock", "ACCOUNTING_PROVIDER": "mock",
-            "SCREENING_PROVIDER": "fixture", "DECISION_LAYER": "heuristics",
-            "SIGNER_BACKEND": "env", "API_KEY": "", "APPROVAL_TOKEN": "",
-            "DATABASE_PATH": str(work / "demo.sqlite3"), "WORKER_AUTOPAY": "false",
+            "PATH": os.environ["PATH"],
+            "HOME": os.environ["HOME"],
+            "PYTHONPATH": str(extracted),
+            "ENVIRONMENT": "local",
+            "AUTH_MODE": "demo",
+            "PAYMENT_PROVIDER": "mock",
+            "ACCOUNTING_PROVIDER": "mock",
+            "SCREENING_PROVIDER": "fixture",
+            "DECISION_LAYER": "heuristics",
+            "SIGNER_BACKEND": "env",
+            "API_KEY": "",
+            "APPROVAL_TOKEN": "",
+            "DATABASE_PATH": str(work / "demo.sqlite3"),
+            "WORKER_AUTOPAY": "false",
         }
         subprocess.run([sys.executable, "-c", smoke], cwd=work, env=env, check=True)
         print(f"Release archives verified: {len(assets)} web assets, {len(migrations)} migrations; no private paths")

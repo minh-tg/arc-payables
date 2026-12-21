@@ -34,10 +34,18 @@ def workflow(tmp_path: Path):
 
 def _payable(flow, external_id: str, amount: int) -> str:
     payable = seed._erp_payable(
-        external_id=external_id, invoice_number=f"ACME-{external_id}", amount_units=amount * 10**6,
-        invoice_currency="USD", invoice_date=date.today() - timedelta(days=20), due_date=date.today(),
-        lines=(InvoiceLine("INDUSTRIAL-FILTER", "10", amount * 10**6, "POL-ACME-2026-001-1", ("PRL-ACME-2026-001-1",)),),
-        purchase_order_ids=("PO-ACME-2026-001",), receipt_ids=("PR-ACME-2026-001",), payment_terms="Net 7",
+        external_id=external_id,
+        invoice_number=f"ACME-{external_id}",
+        amount_units=amount * 10**6,
+        invoice_currency="USD",
+        invoice_date=date.today() - timedelta(days=20),
+        due_date=date.today(),
+        lines=(
+            InvoiceLine("INDUSTRIAL-FILTER", "10", amount * 10**6, "POL-ACME-2026-001-1", ("PRL-ACME-2026-001-1",)),
+        ),
+        purchase_order_ids=("PO-ACME-2026-001",),
+        receipt_ids=("PR-ACME-2026-001",),
+        payment_terms="Net 7",
     )
     flow.store.seed_fixture("erp_payable", external_id, payable)
     invoice = seed._local_invoice(payable, Decimal("1"), payee_address=seed.APPROVED_WALLET)
@@ -46,8 +54,12 @@ def _payable(flow, external_id: str, amount: int) -> str:
 
 def _approve(flow, invoice_id: str) -> list[str]:
     decision = flow.evaluate(invoice_id)["decision"]
-    needed = [c["code"] for c in decision["policy_checks"] if c["requires_human"] and c["overridable"] and not c["passed"]]
-    result = flow.approve(invoice_id, {"reviewer": "controller", "approved": True, "note": "checked", "acknowledged_checks": needed})
+    needed = [
+        c["code"] for c in decision["policy_checks"] if c["requires_human"] and c["overridable"] and not c["passed"]
+    ]
+    result = flow.approve(
+        invoice_id, {"reviewer": "controller", "approved": True, "note": "checked", "acknowledged_checks": needed}
+    )
     assert result["decision"]["action"] == "PAY_NOW"
     return needed
 

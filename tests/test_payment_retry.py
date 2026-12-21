@@ -224,7 +224,9 @@ def test_a_retry_the_provider_cannot_resolve_leaves_the_failure_in_place(runtime
     invoice_id = _fail_first_attempt(runtime)
     _expire_permit(runtime, invoice_id)
     failed = runtime["store"].get_payment(invoice_id)
-    runtime["payment"]._payments_by_id[failed["payment_id"]] = PaymentSubmission(PaymentStatus.PENDING, provider_transaction_id="op-1")
+    runtime["payment"]._payments_by_id[failed["payment_id"]] = PaymentSubmission(
+        PaymentStatus.PENDING, provider_transaction_id="op-1"
+    )
     runtime["workflow"].evaluate(invoice_id)
 
     response = runtime["client"].post(f"/invoices/{invoice_id}/payment")
@@ -345,7 +347,9 @@ def test_a_slow_answer_from_a_worker_never_overwrites_the_attempt_that_replaced_
     def inspect(payment):
         if payment["payment_id"] == first_id and slow["pending"]:
             slow["pending"] = False
-            runtime["store"].update_payment(invoice_id, {"confirmation_status": "FAILED"}, WorkflowState.FAILED.value, "TEST_OPERATOR")
+            runtime["store"].update_payment(
+                invoice_id, {"confirmation_status": "FAILED"}, WorkflowState.FAILED.value, "TEST_OPERATOR"
+            )
             _expire_permit(runtime, invoice_id)
             runtime["workflow"].evaluate(invoice_id)
             runtime["workflow"].submit_payment(invoice_id)
@@ -461,7 +465,9 @@ def test_an_invoice_with_a_live_payment_still_cannot_be_relinked(runtime):
     runtime["workflow"].submit_payment(invoice_id)
 
     with pytest.raises(WorkflowError) as refused:
-        runtime["workflow"].link_to_purchase_invoice(invoice_id, runtime["store"].get_invoice(invoice_id).purchase_invoice_id, "controller")
+        runtime["workflow"].link_to_purchase_invoice(
+            invoice_id, runtime["store"].get_invoice(invoice_id).purchase_invoice_id, "controller"
+        )
     assert refused.value.code == "invoice_already_settled"
 
 

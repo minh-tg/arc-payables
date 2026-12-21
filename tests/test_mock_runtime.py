@@ -1,4 +1,5 @@
 """Mock API/worker processes share a demo signer, never real signing authority."""
+
 from arc_payables.api import create_app
 from arc_payables.runtime import build_workflow
 from arc_payables.security import EIP712PermitSigner

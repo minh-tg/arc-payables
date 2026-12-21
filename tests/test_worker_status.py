@@ -77,7 +77,11 @@ def test_worker_status_repeats_stored_alerts_without_recomputing(runtime):
         now,
         now,
         "degraded",
-        {"outcome": "degraded", "alerts": stored, "alert_delivery": [{"code": "reserve_breached", "error": "Timeout: down"}]},
+        {
+            "outcome": "degraded",
+            "alerts": stored,
+            "alert_delivery": [{"code": "reserve_breached", "error": "Timeout: down"}],
+        },
     )
 
     client, key = _client_with_key(runtime)

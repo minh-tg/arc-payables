@@ -52,9 +52,7 @@ The first one.
 
 @pytest.fixture
 def project(tmp_path):
-    (tmp_path / "pyproject.toml").write_text(
-        '[project]\nname = "x"\nversion = "0.3.0"\n'
-    )
+    (tmp_path / "pyproject.toml").write_text('[project]\nname = "x"\nversion = "0.3.0"\n')
     (tmp_path / "CHANGELOG.md").write_text(CHANGELOG)
     return tmp_path
 
@@ -74,48 +72,36 @@ def test_a_tag_that_differs_from_the_package_version_is_refused(project):
 
 
 def test_a_pre_release_version_is_refused(project):
-    (project / "pyproject.toml").write_text(
-        '[project]\nname = "x"\nversion = "0.3.0rc1"\n'
-    )
+    (project / "pyproject.toml").write_text('[project]\nname = "x"\nversion = "0.3.0rc1"\n')
     with pytest.raises(notes.ReleaseError, match="not X.Y.Z"):
         notes.release_notes("v0.3.0rc1", project)
 
 
 def test_an_undated_section_is_refused(project):
-    (project / "pyproject.toml").write_text(
-        '[project]\nname = "x"\nversion = "0.2.0"\n'
-    )
+    (project / "pyproject.toml").write_text('[project]\nname = "x"\nversion = "0.2.0"\n')
     with pytest.raises(notes.ReleaseError, match="without a release date"):
         notes.release_notes("v0.2.0", project)
 
 
 def test_a_missing_section_is_refused(project):
-    (project / "pyproject.toml").write_text(
-        '[project]\nname = "x"\nversion = "0.4.0"\n'
-    )
+    (project / "pyproject.toml").write_text('[project]\nname = "x"\nversion = "0.4.0"\n')
     with pytest.raises(notes.ReleaseError, match="no section"):
         notes.release_notes("v0.4.0", project)
 
 
 def test_the_last_section_drops_link_definitions(project):
-    (project / "pyproject.toml").write_text(
-        '[project]\nname = "x"\nversion = "0.1.0"\n'
-    )
+    (project / "pyproject.toml").write_text('[project]\nname = "x"\nversion = "0.1.0"\n')
     assert notes.release_notes("v0.1.0", project) == "The first one."
 
 
 def test_an_empty_section_is_refused():
     with pytest.raises(notes.ReleaseError, match="empty"):
-        notes.section(
-            "## [1.0.0] - 2027-01-01\n\n## [0.9.0] - 2026-01-01\n- old\n", "1.0.0"
-        )
+        notes.section("## [1.0.0] - 2027-01-01\n\n## [0.9.0] - 2026-01-01\n- old\n", "1.0.0")
 
 
 def test_relative_links_point_at_the_tagged_files(project):
     text = notes.release_notes("v0.3.0", project, repository="owner/repo")
-    assert (
-        "[the guide](https://github.com/owner/repo/blob/v0.3.0/docs/guide.md)" in text
-    )
+    assert "[the guide](https://github.com/owner/repo/blob/v0.3.0/docs/guide.md)" in text
     assert "[the spec](https://example.com/spec)" in text
 
 

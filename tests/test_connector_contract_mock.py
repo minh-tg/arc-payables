@@ -23,7 +23,9 @@ class MockLedger:
         self.store = SQLiteEvidenceStore(tmp_path / "ledger.sqlite3")
         self.store.initialize()
         seed.seed_demo(self.store)  # the demo supplier, purchase order and receipt
-        self.connector = MockAccountingConnector(self.store, invoice_currency="USD", settlement_to_invoice_rate=Decimal("1"))
+        self.connector = MockAccountingConnector(
+            self.store, invoice_currency="USD", settlement_to_invoice_rate=Decimal("1")
+        )
         self.converter = USDCOnlyConverter(invoice_currency="USD", settlement_to_invoice_rate=Decimal("1"))
 
     def add_payable(self) -> Payable:
@@ -31,10 +33,16 @@ class MockLedger:
         external_id = f"PINV-CONTRACT-{number}"
         units = 250 * 10**6
         payable = seed._erp_payable(
-            external_id=external_id, invoice_number=f"CONTRACT-{number}", amount_units=units,
-            invoice_currency="USD", invoice_date=date.today() - timedelta(days=5), due_date=date.today(),
+            external_id=external_id,
+            invoice_number=f"CONTRACT-{number}",
+            amount_units=units,
+            invoice_currency="USD",
+            invoice_date=date.today() - timedelta(days=5),
+            due_date=date.today(),
             lines=(InvoiceLine("INDUSTRIAL-FILTER", "10", units, "POL-ACME-2026-001-1", ("PRL-ACME-2026-001-1",)),),
-            purchase_order_ids=("PO-ACME-2026-001",), receipt_ids=("PR-ACME-2026-001",), payment_terms="Net 7",
+            purchase_order_ids=("PO-ACME-2026-001",),
+            receipt_ids=("PR-ACME-2026-001",),
+            payment_terms="Net 7",
         )
         self.store.seed_fixture("erp_payable", external_id, payable)
         return Payable(external_id, seed.SUPPLIER_ID, f"CONTRACT-{number}", units, seed.APPROVED_WALLET)

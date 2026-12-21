@@ -20,10 +20,16 @@ NEW_WALLET = "0x" + "de" * 20
 
 def _payable(runtime, external_id: str) -> str:
     payable = seed._erp_payable(
-        external_id=external_id, invoice_number=f"ACME-{external_id}", amount_units=250 * 10**6,
-        invoice_currency="USD", invoice_date=date.today() - timedelta(days=20), due_date=date.today(),
+        external_id=external_id,
+        invoice_number=f"ACME-{external_id}",
+        amount_units=250 * 10**6,
+        invoice_currency="USD",
+        invoice_date=date.today() - timedelta(days=20),
+        due_date=date.today(),
         lines=(InvoiceLine("INDUSTRIAL-FILTER", "10", 250 * 10**6, "POL-ACME-2026-001-1", ("PRL-ACME-2026-001-1",)),),
-        purchase_order_ids=("PO-ACME-2026-001",), receipt_ids=("PR-ACME-2026-001",), payment_terms="Net 7",
+        purchase_order_ids=("PO-ACME-2026-001",),
+        receipt_ids=("PR-ACME-2026-001",),
+        payment_terms="Net 7",
     )
     runtime["store"].seed_fixture("erp_payable", external_id, payable)
     invoice = seed._local_invoice(payable, Decimal("1"), payee_address=None)
@@ -64,10 +70,15 @@ def test_a_reviewer_can_confirm_the_new_wallet(runtime):
     _swap_wallet(runtime, second)
     runtime["workflow"].evaluate(second)
 
-    approved = runtime["workflow"].approve(second, {
-        "reviewer": "controller", "approved": True, "note": "Confirmed by phone on the number we hold",
-        "acknowledged_checks": ["supplier_wallet_changed"],
-    })
+    approved = runtime["workflow"].approve(
+        second,
+        {
+            "reviewer": "controller",
+            "approved": True,
+            "note": "Confirmed by phone on the number we hold",
+            "acknowledged_checks": ["supplier_wallet_changed"],
+        },
+    )
 
     assert approved["decision"]["action"] == "PAY_NOW"
     payment = runtime["workflow"].submit_payment(second)

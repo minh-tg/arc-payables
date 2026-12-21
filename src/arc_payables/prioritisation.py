@@ -135,7 +135,9 @@ class PaymentPlan:
         }
 
 
-def allocate(ranked: list[dict], balance_units: int, reserve_units: int) -> tuple[list[PlanEntry], list[PlanEntry], int]:
+def allocate(
+    ranked: list[dict], balance_units: int, reserve_units: int
+) -> tuple[list[PlanEntry], list[PlanEntry], int]:
     """Walk an order and spend in code, stopping at the reserve floor.
 
     Deterministic on purpose: the ordering may come from a model, what is affordable never
@@ -161,24 +163,28 @@ def allocate(ranked: list[dict], balance_units: int, reserve_units: int) -> tupl
             # The reserve code is added to the entry's own reasons rather than replacing them,
             # so the plan still shows why the invoice was a candidate in the first place.
             unaffordable = {**entry, "reasons": tuple(entry["reasons"]) + (EXCLUDED_BELOW_RESERVE,)}
-            excluded.append(PlanEntry(
-                **unaffordable,
-                action=DecisionAction.WAIT.value,
-                reason=(
-                    "Paying this now would leave less than the configured treasury reserve of "
-                    f"{units_to_usdc(reserve_units)} USDC."
-                ),
-                projected_balance_usdc=None,
-            ))
+            excluded.append(
+                PlanEntry(
+                    **unaffordable,
+                    action=DecisionAction.WAIT.value,
+                    reason=(
+                        "Paying this now would leave less than the configured treasury reserve of "
+                        f"{units_to_usdc(reserve_units)} USDC."
+                    ),
+                    projected_balance_usdc=None,
+                )
+            )
             continue
         remaining -= invoice.amount_units
         spent += invoice.amount_units
-        ordered.append(PlanEntry(
-            **entry,
-            action=DecisionAction.PAY_NOW.value,
-            reason=candidate["reason"],
-            projected_balance_usdc=units_to_usdc(remaining),
-        ))
+        ordered.append(
+            PlanEntry(
+                **entry,
+                action=DecisionAction.PAY_NOW.value,
+                reason=candidate["reason"],
+                projected_balance_usdc=units_to_usdc(remaining),
+            )
+        )
     return ordered, excluded, spent
 
 
@@ -212,10 +218,13 @@ class PaymentPrioritiser:
                 # A failed payment leaves the invoice owed, so the plan and the forecast still show it,
                 # as an obligation only a person can pay again. The worker never plans a retry.
                 if payment.get("state") == WorkflowState.FAILED.value and not self.worker_only:
-                    blocked.append(_blocked(
-                        invoice, EXCLUDED_RETRY_REQUIRES_PERSON,
-                        "The last payment attempt failed. A person evaluates it again and authorizes a new attempt.",
-                    ))
+                    blocked.append(
+                        _blocked(
+                            invoice,
+                            EXCLUDED_RETRY_REQUIRES_PERSON,
+                            "The last payment attempt failed. A person evaluates it again and authorizes a new attempt.",
+                        )
+                    )
                 continue
             if self.worker_only:
                 prior = self.workflow.store.get_decision(invoice.id) or {}
@@ -229,24 +238,46 @@ class PaymentPrioritiser:
             except Exception:
                 # One connector row can be unavailable without invalidating independent
                 # evidence for the other obligations. Never fill the missing facts with advice.
-                blocked.append(_blocked(invoice, EXCLUDED_EVIDENCE_UNAVAILABLE, "Required evidence could not be read; payment remains blocked."))
+                blocked.append(
+                    _blocked(
+                        invoice,
+                        EXCLUDED_EVIDENCE_UNAVAILABLE,
+                        "Required evidence could not be read; payment remains blocked.",
+                    )
+                )
                 continue
             recommendation = self.fast.recommend(self.workflow._agent_context(invoice, context))
-            approval = approvals.get(invoice.id) if invoice.id in approvals else self.workflow.store.get_approval(invoice.id)
+            approval = (
+                approvals.get(invoice.id) if invoice.id in approvals else self.workflow.store.get_approval(invoice.id)
+            )
             decision = self.workflow._decide(invoice, context, recommendation, approval)
             if decision.action != DecisionAction.PAY_NOW:
-                blocked.append({**_blocked(invoice, decision.action.value, decision.reason, decision.action.value),
-                                "evidence_hash": decision.evidence_hash})
+                blocked.append(
+                    {
+                        **_blocked(invoice, decision.action.value, decision.reason, decision.action.value),
+                        "evidence_hash": decision.evidence_hash,
+                    }
+                )
                 continue
-            eligible.append({
-                "invoice": invoice,
-                "evidence_hash": decision.evidence_hash,
-                "decision_action": decision.action.value,
-                "reasons": (["critical_supplier"] if invoice.supplier_id in self.workflow.settings.critical_supplier_ids else []) + rank_reasons(invoice, today),
-                "reason": "Payable now and ranked highest among the invoices the balance can cover.",
-                "eligible": True,
-                "sort_key": (invoice.supplier_id in self.workflow.settings.critical_supplier_ids, *rank_key(invoice, today)),
-            })
+            eligible.append(
+                {
+                    "invoice": invoice,
+                    "evidence_hash": decision.evidence_hash,
+                    "decision_action": decision.action.value,
+                    "reasons": (
+                        ["critical_supplier"]
+                        if invoice.supplier_id in self.workflow.settings.critical_supplier_ids
+                        else []
+                    )
+                    + rank_reasons(invoice, today),
+                    "reason": "Payable now and ranked highest among the invoices the balance can cover.",
+                    "eligible": True,
+                    "sort_key": (
+                        invoice.supplier_id in self.workflow.settings.critical_supplier_ids,
+                        *rank_key(invoice, today),
+                    ),
+                }
+            )
         eligible.sort(key=lambda item: item["sort_key"], reverse=True)
         return eligible + blocked
 
@@ -285,8 +316,12 @@ class PaymentPrioritiser:
             planned_spend_usdc=units_to_usdc(spent),
             ordered_by="planner" if deliberations and deliberations[0].get("outcome") == "used" else self.name,
             rationale=(
-                ("Planner-selected order; deterministic allocation. " if deliberations and deliberations[0].get("outcome") == "used" else "Heuristic order. ") +
-                "Fallback priority: configured critical suppliers, then expiring discount, then lateness, then imminent due dates, then the "
+                (
+                    "Planner-selected order; deterministic allocation. "
+                    if deliberations and deliberations[0].get("outcome") == "used"
+                    else "Heuristic order. "
+                )
+                + "Fallback priority: configured critical suppliers, then expiring discount, then lateness, then imminent due dates, then the "
                 "smaller obligation. Spending stops at the configured treasury reserve, and every "
                 "ranked invoice must still pass its own policy checks before it can be paid."
             ),
@@ -307,14 +342,21 @@ class PaymentPrioritiser:
             "today": date.today().isoformat(),
             "balance_units": balance_units,
             "settings": self.workflow.settings.model_dump(mode="json"),
-            "candidates": sorted([
-                {"id": item["invoice"].id,
-                 "invoice_hash": invoice_fingerprint(item["invoice"]),
-                 "evidence_hash": item.get("evidence_hash"),
-                 "action": item["decision_action"],
-                 "approval": (approvals or {}).get(item["invoice"].id, self.workflow.store.get_approval(item["invoice"].id))}
-                for item in ranked
-            ], key=lambda item: item["id"]),
+            "candidates": sorted(
+                [
+                    {
+                        "id": item["invoice"].id,
+                        "invoice_hash": invoice_fingerprint(item["invoice"]),
+                        "evidence_hash": item.get("evidence_hash"),
+                        "action": item["decision_action"],
+                        "approval": (approvals or {}).get(
+                            item["invoice"].id, self.workflow.store.get_approval(item["invoice"].id)
+                        ),
+                    }
+                    for item in ranked
+                ],
+                key=lambda item: item["id"],
+            ),
         }
         return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
 
@@ -326,11 +368,15 @@ class PaymentPrioritiser:
             {
                 "invoice_id": item["invoice"].id,
                 "supplier_id": item["invoice"].supplier_id,
-                "business_priority": "critical_supplier" if item["invoice"].supplier_id in self.workflow.settings.critical_supplier_ids else "standard",
+                "business_priority": "critical_supplier"
+                if item["invoice"].supplier_id in self.workflow.settings.critical_supplier_ids
+                else "standard",
                 "amount_usdc": units_to_usdc(item["invoice"].amount_units),
                 "due_date": item["invoice"].due_date.isoformat(),
                 "discount_percent": item["invoice"].discount_percent,
-                "discount_deadline": item["invoice"].discount_deadline.isoformat() if item["invoice"].discount_deadline else None,
+                "discount_deadline": item["invoice"].discount_deadline.isoformat()
+                if item["invoice"].discount_deadline
+                else None,
                 "fast_reasons": list(item["reasons"]),
             }
             for item in payable
@@ -344,10 +390,14 @@ class PaymentPrioritiser:
         # Validate at the money-facing boundary as well as in the HTTP adapter. An injected
         # planner must not smuggle in amounts, unknown IDs, omissions or duplicate obligations.
         from .deliberation import parse_order
+
         try:
-            validated, problem = parse_order(json.dumps({"order": [
-                {"invoice_id": invoice_id, "reason": reason} for invoice_id, reason in order_ids
-            ]}), [item["invoice"].id for item in payable])
+            validated, problem = parse_order(
+                json.dumps(
+                    {"order": [{"invoice_id": invoice_id, "reason": reason} for invoice_id, reason in order_ids]}
+                ),
+                [item["invoice"].id for item in payable],
+            )
         except (TypeError, ValueError):
             validated, problem = None, "invalid_entry"
         if validated is None:

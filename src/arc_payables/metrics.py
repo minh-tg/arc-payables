@@ -159,7 +159,10 @@ def render(snapshot: dict[str, Any]) -> str:
         "arc_payables_invoices",
         "Invoices by workflow state.",
         "gauge",
-        [_line("arc_payables_invoices", count, {"state": state}) for state, count in sorted(snapshot["invoice_states"].items())],
+        [
+            _line("arc_payables_invoices", count, {"state": state})
+            for state, count in sorted(snapshot["invoice_states"].items())
+        ],
     )
     lines += _block(
         "arc_payables_payments",
@@ -185,7 +188,11 @@ def render(snapshot: dict[str, Any]) -> str:
         "gauge",
         [
             _line("arc_payables_payments_needing_attention", snapshot["payments_uncertain"], {"reason": "unconfirmed"}),
-            _line("arc_payables_payments_needing_attention", snapshot["payments_awaiting_ledger"], {"reason": "unrecorded"}),
+            _line(
+                "arc_payables_payments_needing_attention",
+                snapshot["payments_awaiting_ledger"],
+                {"reason": "unrecorded"},
+            ),
         ],
     )
     lines += _block(
@@ -283,6 +290,9 @@ def render(snapshot: dict[str, Any]) -> str:
         "arc_payables_worker_runs",
         "Worker passes by outcome, over the runs retained for health.",
         "gauge",
-        [_line("arc_payables_worker_runs", count, {"outcome": outcome}) for outcome, count in sorted(snapshot["worker_outcomes"].items())],
+        [
+            _line("arc_payables_worker_runs", count, {"outcome": outcome})
+            for outcome, count in sorted(snapshot["worker_outcomes"].items())
+        ],
     )
     return "\n".join(lines) + "\n"

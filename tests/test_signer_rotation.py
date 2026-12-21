@@ -112,14 +112,13 @@ def test_retired_addresses_do_not_admit_an_unlisted_key(tmp_path):
         assert rows, "the fixture must have produced signed entries"
         for row in rows:
             signature = attacker.sign_digest(bytes.fromhex(row["event_hash"][2:]))
-            connection.execute("UPDATE audit_events SET signature=?, signer=? WHERE id=?",
-                               (signature, attacker.address, row["id"]))
+            connection.execute(
+                "UPDATE audit_events SET signature=?, signer=? WHERE id=?", (signature, attacker.address, row["id"])
+            )
         connection.commit()
     forged = rotated.verify_audit_chain()
     assert forged["ok"] is False
     assert forged["reason"] == "signature_is_not_from_the_configured_signer"
-
-
 
 
 def test_production_refuses_an_environment_held_policy_key():
@@ -136,13 +135,26 @@ def test_production_refuses_an_environment_held_policy_key():
         oidc_mfa_values=("mfa",),
     )
     with pytest.raises(ValidationError, match="Production requires SIGNER_BACKEND=pkcs11"):
-        Settings(_env_file=None, environment="production", auth_mode="oidc",
-                 signer_backend="env", permit_signing_private_key=OLD_KEY,
-                 permit_signing_address="0x" + "55" * 20, **oidc)
+        Settings(
+            _env_file=None,
+            environment="production",
+            auth_mode="oidc",
+            signer_backend="env",
+            permit_signing_private_key=OLD_KEY,
+            permit_signing_address="0x" + "55" * 20,
+            **oidc,
+        )
     with pytest.raises(ValidationError, match="Production requires PERMIT_SIGNING_ADDRESS"):
-        Settings(_env_file=None, environment="production", auth_mode="oidc", signer_backend="pkcs11",
-                 pkcs11_lib_path="/usr/lib/libsofthsm2.so", pkcs11_key_label="policy-sign",
-                 pkcs11_user_pin="1234", **oidc)
+        Settings(
+            _env_file=None,
+            environment="production",
+            auth_mode="oidc",
+            signer_backend="pkcs11",
+            pkcs11_lib_path="/usr/lib/libsofthsm2.so",
+            pkcs11_key_label="policy-sign",
+            pkcs11_user_pin="1234",
+            **oidc,
+        )
     # Testnet and local development keep the environment backend, which the demo relies on.
     local = Settings(_env_file=None, permit_signing_private_key=OLD_KEY)
     assert local.signer_backend == "env"

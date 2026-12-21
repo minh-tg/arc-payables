@@ -1,4 +1,5 @@
 """A view heading must not repeat the page title that the header already shows."""
+
 from __future__ import annotations
 
 import json
@@ -19,7 +20,7 @@ def test_a_repeated_title_becomes_a_toolbar_row(tmp_path):
         shutil.copy(module, tmp_path / module.name)
     (tmp_path / "package.json").write_text(json.dumps({"type": "module"}))
     runner = tmp_path / "check.mjs"
-    runner.write_text(r'''
+    runner.write_text(r"""
 import assert from 'node:assert/strict';
 class El {
   constructor(tag) { this.tag = tag; this.children = []; this.attributes = {}; this.className = ''; }
@@ -53,6 +54,6 @@ assert.equal(bare.tag, '#fragment');
 const distinct = sectionHeading({ eyebrow: 'Next actions', title: 'Needs your judgement', count: 1 });
 assert.equal(distinct.className, 'section-heading');
 assert.ok(tags(distinct).includes('h2'));
-''')
+""")
     result = subprocess.run([NODE, str(runner)], capture_output=True, text=True, timeout=30)
     assert result.returncode == 0, result.stderr

@@ -27,7 +27,15 @@ from .domain import (
     add_operation_fee,
     utcnow,
 )
-from .evm import decode_bool, decode_uint256, encode_allowance, encode_approve, encode_balance_of, encode_permit_call, encode_used
+from .evm import (
+    decode_bool,
+    decode_uint256,
+    encode_allowance,
+    encode_approve,
+    encode_balance_of,
+    encode_permit_call,
+    encode_used,
+)
 from .ports import PaymentProvider, PermitSigner
 from .settings import Settings
 
@@ -77,8 +85,15 @@ class CircleNotificationKeys:
     different answer and a different status. The key value never reaches a log or a response.
     """
 
-    def __init__(self, base_url: str, api_key: str | None, *, client: httpx.Client | None = None,
-                 cache_seconds: int = 3600, clock: Callable[[], float] = time.monotonic):
+    def __init__(
+        self,
+        base_url: str,
+        api_key: str | None,
+        *,
+        client: httpx.Client | None = None,
+        cache_seconds: int = 3600,
+        clock: Callable[[], float] = time.monotonic,
+    ):
         self.api_base = str(base_url or CIRCLE_API_BASE).rstrip("/")
         self.api_key = api_key
         self._client = client or httpx.Client(timeout=10.0)
@@ -185,7 +200,12 @@ class CircleDeveloperControlledWalletProvider(PaymentProvider):
         self._verify_wallet()
         data = self._eth_call(self.network.usdc, encode_balance_of(self.wallet_address))
         balance = decode_uint256(data)
-        return TreasurySnapshot(balance, utcnow(), f"treasury:arc-{self.network.name}:usdc-balance", f"arc_{self.network.name}_usdc_balanceOf")
+        return TreasurySnapshot(
+            balance,
+            utcnow(),
+            f"treasury:arc-{self.network.name}:usdc-balance",
+            f"arc_{self.network.name}_usdc_balanceOf",
+        )
 
     def screen_address(self, address: str | None) -> ScreeningStatus:
         # Circle's wallet transfer compliance result is transaction-scoped. No independent
@@ -209,7 +229,9 @@ class CircleDeveloperControlledWalletProvider(PaymentProvider):
         permit = PaymentPermit(**payment["permit"])
         already_used = self._guard_used(permit.payment_id)
         if already_used:
-            return PaymentSubmission(PaymentStatus.UNCERTAIN, failure_code="ONCHAIN_PAYMENT_USED_HASH_REQUIRES_RECONCILIATION")
+            return PaymentSubmission(
+                PaymentStatus.UNCERTAIN, failure_code="ONCHAIN_PAYMENT_USED_HASH_REQUIRES_RECONCILIATION"
+            )
         return PaymentSubmission(PaymentStatus.NOT_FOUND)
 
     def submit_authorized(
@@ -320,7 +342,9 @@ class CircleDeveloperControlledWalletProvider(PaymentProvider):
                 return result
             last_state = result.failure_code or "PENDING"
             time.sleep(max(0.05, self.settings.circle_poll_interval_seconds))
-        return PaymentSubmission(PaymentStatus.PENDING, provider_transaction_id=tx_id, failure_code=f"CONFIRMATION_PENDING:{last_state}")
+        return PaymentSubmission(
+            PaymentStatus.PENDING, provider_transaction_id=tx_id, failure_code=f"CONFIRMATION_PENDING:{last_state}"
+        )
 
     def _circle_status(self, tx_id: str) -> PaymentSubmission:
         try:
@@ -336,14 +360,29 @@ class CircleDeveloperControlledWalletProvider(PaymentProvider):
         fee_units = self._fee_units(transaction)
         if state == "COMPLETE":
             if not tx_hash:
-                return PaymentSubmission(PaymentStatus.UNCERTAIN, provider_transaction_id=tx_id, fee_units=fee_units, failure_code="COMPLETE_WITHOUT_TX_HASH")
+                return PaymentSubmission(
+                    PaymentStatus.UNCERTAIN,
+                    provider_transaction_id=tx_id,
+                    fee_units=fee_units,
+                    failure_code="COMPLETE_WITHOUT_TX_HASH",
+                )
             return PaymentSubmission(PaymentStatus.CONFIRMED, str(tx_hash), tx_id, fee_units)
         if state in {"FAILED", "DENIED", "CANCELLED"}:
-            return PaymentSubmission(PaymentStatus.FAILED, str(tx_hash) if tx_hash else None, tx_id, fee_units, f"CIRCLE_{state}")
+            return PaymentSubmission(
+                PaymentStatus.FAILED, str(tx_hash) if tx_hash else None, tx_id, fee_units, f"CIRCLE_{state}"
+            )
         if state == "CONFIRMED":
             # Circle documents CONFIRMED as an intermediate state; only COMPLETE is final.
-            return PaymentSubmission(PaymentStatus.PENDING, str(tx_hash) if tx_hash else None, tx_id, fee_units, "CIRCLE_CONFIRMED_NOT_COMPLETE")
-        return PaymentSubmission(PaymentStatus.PENDING, str(tx_hash) if tx_hash else None, tx_id, fee_units, f"CIRCLE_{state}")
+            return PaymentSubmission(
+                PaymentStatus.PENDING,
+                str(tx_hash) if tx_hash else None,
+                tx_id,
+                fee_units,
+                "CIRCLE_CONFIRMED_NOT_COMPLETE",
+            )
+        return PaymentSubmission(
+            PaymentStatus.PENDING, str(tx_hash) if tx_hash else None, tx_id, fee_units, f"CIRCLE_{state}"
+        )
 
     def _fresh_entity_secret_ciphertext(self) -> str:
         try:
@@ -383,10 +422,16 @@ class CircleDeveloperControlledWalletProvider(PaymentProvider):
         address = wallet.get("address") or wallet.get("walletAddress")
         blockchain = str(wallet.get("blockchain") or wallet.get("chain") or "").upper()
         account_type = str(wallet.get("accountType") or wallet.get("account_type") or "").upper()
-        if not address or address.lower() != self.wallet_address.lower() or blockchain != self.network.circle_blockchain:
+        if (
+            not address
+            or address.lower() != self.wallet_address.lower()
+            or blockchain != self.network.circle_blockchain
+        ):
             raise CircleAdapterError(f"Configured Circle wallet is not the expected {self.network.label} wallet")
         if account_type != "SCA":
-            raise CircleAdapterError("The configured Arc wallet must be explicitly identified as a Circle SCA for the guarded execution path")
+            raise CircleAdapterError(
+                "The configured Arc wallet must be explicitly identified as a Circle SCA for the guarded execution path"
+            )
         self._wallet_verified = True
 
     def _verify_guard(self) -> None:
@@ -397,11 +442,15 @@ class CircleDeveloperControlledWalletProvider(PaymentProvider):
         onchain_signer = "0x" + signer_data[-40:]
         onchain_token = "0x" + token_data[-40:]
         if onchain_signer.lower() != self.signer.address.lower() or onchain_token.lower() != self.network.usdc.lower():
-            raise CircleAdapterError(f"Guard contract signer or token does not match the configured {self.network.label} policy")
+            raise CircleAdapterError(
+                f"Guard contract signer or token does not match the configured {self.network.label} policy"
+            )
         self._guard_verified = True
 
     def _allowance(self) -> int:
-        return decode_uint256(self._eth_call(self.network.usdc, encode_allowance(self.wallet_address, self.guard_address)))
+        return decode_uint256(
+            self._eth_call(self.network.usdc, encode_allowance(self.wallet_address, self.guard_address))
+        )
 
     def _guard_used(self, payment_id: str) -> bool:
         return decode_bool(self._eth_call(self.guard_address, encode_used(payment_id)))
@@ -419,7 +468,9 @@ class CircleDeveloperControlledWalletProvider(PaymentProvider):
 
     def _rpc(self, method: str, params: list) -> Any:
         try:
-            response = self.rpc.post(self.settings.circle_rpc_url, json={"jsonrpc": "2.0", "id": 1, "method": method, "params": params})
+            response = self.rpc.post(
+                self.settings.circle_rpc_url, json={"jsonrpc": "2.0", "id": 1, "method": method, "params": params}
+            )
             response.raise_for_status()
             payload = response.json()
             if payload.get("error"):
@@ -513,4 +564,5 @@ class CircleDeveloperControlledWalletProvider(PaymentProvider):
     @staticmethod
     def _selector(signature: str) -> str:
         from eth_utils import keccak
+
         return keccak(text=signature)[:4].hex()

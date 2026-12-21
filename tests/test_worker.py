@@ -46,8 +46,7 @@ def _extra_eligible_invoice(runtime, external_id: str = "PINV-EXTRA-1") -> str:
         invoice_date=date.today() - timedelta(days=20),
         # Due now: the policy deliberately waits on invoices that are not due soon.
         due_date=date.today(),
-        lines=(InvoiceLine("INDUSTRIAL-FILTER", "10", 250 * 10**6, "POL-ACME-2026-001-1",
-                           ("PRL-ACME-2026-001-1",)),),
+        lines=(InvoiceLine("INDUSTRIAL-FILTER", "10", 250 * 10**6, "POL-ACME-2026-001-1", ("PRL-ACME-2026-001-1",)),),
         purchase_order_ids=("PO-ACME-2026-001",),
         receipt_ids=("PR-ACME-2026-001",),
         payment_terms="Net 7",
@@ -139,7 +138,11 @@ def test_a_provider_that_stays_unreachable_is_examined_rather_than_silently_skip
     payment = runtime["store"].get_payment(runtime["legitimate_id"])
     assert payment["confirmation_status"] == "UNAVAILABLE"
     assert runtime["store"].get_state(runtime["legitimate_id"]) == WorkflowState.NEEDS_RECONCILIATION.value
-    attempts = [event for event in runtime["store"].events(runtime["legitimate_id"]) if event["type"] == "PAYMENT_RECONCILIATION_UNAVAILABLE"]
+    attempts = [
+        event
+        for event in runtime["store"].events(runtime["legitimate_id"])
+        if event["type"] == "PAYMENT_RECONCILIATION_UNAVAILABLE"
+    ]
     assert len(attempts) == 1
 
 
@@ -220,7 +223,7 @@ def test_the_backoff_schedule_is_the_one_documented():
 
     assert retry_backoff_seconds(0) == 0
     assert [retry_backoff_seconds(n) for n in range(1, 8)] == [60, 120, 240, 480, 960, 1920, 3600]
-    assert retry_backoff_seconds(99) == 3600          # capped
+    assert retry_backoff_seconds(99) == 3600  # capped
     assert retry_backoff_seconds(3, base=10, cap=30) == 30
 
 
@@ -233,7 +236,9 @@ def test_one_broken_invoice_does_not_stop_the_rest(runtime, monkeypatch):
     # Both settled before their local confirmations were lost. A genuinely unresolved first
     # authorization now correctly blocks starting another obligation.
     for invoice_id in (runtime["legitimate_id"], second_id):
-        _set_payment(runtime, invoice_id, {"confirmation_status": "UNCERTAIN"}, WorkflowState.NEEDS_RECONCILIATION.value)
+        _set_payment(
+            runtime, invoice_id, {"confirmation_status": "UNCERTAIN"}, WorkflowState.NEEDS_RECONCILIATION.value
+        )
 
     original = APWorkflow.reconcile_payment
 
@@ -286,7 +291,9 @@ def test_a_pass_stays_inside_its_action_budget(runtime):
     # Both settled before their local confirmations were lost. A genuinely unresolved first
     # authorization now correctly blocks starting another obligation.
     for invoice_id in (runtime["legitimate_id"], second_id):
-        _set_payment(runtime, invoice_id, {"confirmation_status": "UNCERTAIN"}, WorkflowState.NEEDS_RECONCILIATION.value)
+        _set_payment(
+            runtime, invoice_id, {"confirmation_status": "UNCERTAIN"}, WorkflowState.NEEDS_RECONCILIATION.value
+        )
 
     report = worker.run_pass(runtime["workflow"], max_actions=1)
     reconcile = _step(report, "reconcile")
@@ -304,7 +311,12 @@ def test_a_workflow_refusal_is_reported_as_a_refusal_not_a_crash(runtime, monkey
     """Losing a race is normal. The worker should count it and move on."""
     runtime["workflow"].evaluate(runtime["legitimate_id"])
     runtime["workflow"].submit_payment(runtime["legitimate_id"])
-    _set_payment(runtime, runtime["legitimate_id"], {"confirmation_status": "UNCERTAIN"}, WorkflowState.NEEDS_RECONCILIATION.value)
+    _set_payment(
+        runtime,
+        runtime["legitimate_id"],
+        {"confirmation_status": "UNCERTAIN"},
+        WorkflowState.NEEDS_RECONCILIATION.value,
+    )
 
     def refusing(self, invoice_id):
         raise WorkflowError(409, "payment_already_recorded", "Someone else finished this first.")
@@ -437,7 +449,9 @@ def test_a_streak_of_degraded_passes_crosses_the_alert_threshold(runtime, monkey
     # Both settled before their local confirmations were lost. A genuinely unresolved first
     # authorization now correctly blocks starting another obligation.
     for invoice_id in (runtime["legitimate_id"], second_id):
-        _set_payment(runtime, invoice_id, {"confirmation_status": "UNCERTAIN"}, WorkflowState.NEEDS_RECONCILIATION.value)
+        _set_payment(
+            runtime, invoice_id, {"confirmation_status": "UNCERTAIN"}, WorkflowState.NEEDS_RECONCILIATION.value
+        )
 
     def broken(self, invoice_id):
         raise RuntimeError("provider is down")

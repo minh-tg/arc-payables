@@ -15,7 +15,13 @@ import pytest
 from arc_payables.circle_adapter import CircleAdapterError, CircleDeveloperControlledWalletProvider
 from arc_payables.currency import USDCOnlyConverter
 from arc_payables.domain import USDC_SCALE, WorkflowState
-from arc_payables.fake_circle import DEFAULT_ENTITY_SECRET, DEFAULT_POLICY_KEY, AnvilChain, FakeCircleApi, FakeCircleState
+from arc_payables.fake_circle import (
+    DEFAULT_ENTITY_SECRET,
+    DEFAULT_POLICY_KEY,
+    AnvilChain,
+    FakeCircleApi,
+    FakeCircleState,
+)
 from arc_payables.frappe_adapter import FrappeAccountingConnector
 from arc_payables.local_payment import LocalKeyPaymentProvider, LocalPaymentError
 from arc_payables.mock_adapters import MockAccountingConnector
@@ -58,20 +64,33 @@ def testnet():
 
 
 def _local_settings(chain, **overrides) -> Settings:
-    return Settings(**{
-        "_env_file": None, "payment_provider": "local", "accounting_provider": "mock",
-        "local_payment_private_key": chain.wallet.key.hex(), "local_payment_guard_address": chain.guard_address,
-        "local_payment_rpc_url": chain.url, "local_payment_receipt_timeout_seconds": 30,
-        "permit_signing_private_key": DEFAULT_POLICY_KEY, **overrides,
-    })
+    return Settings(
+        **{
+            "_env_file": None,
+            "payment_provider": "local",
+            "accounting_provider": "mock",
+            "local_payment_private_key": chain.wallet.key.hex(),
+            "local_payment_guard_address": chain.guard_address,
+            "local_payment_rpc_url": chain.url,
+            "local_payment_receipt_timeout_seconds": 30,
+            "permit_signing_private_key": DEFAULT_POLICY_KEY,
+            **overrides,
+        }
+    )
 
 
 def _workflow(tmp: Path, settings: Settings, provider):
     store = SQLiteEvidenceStore(tmp / "mainnet.sqlite3")
     store.initialize()
     legitimate_id, _ = seed_demo(store)
-    workflow = APWorkflow(store, MockAccountingConnector(store), provider, provider.signer,
-                          DeterministicPolicy(settings, USDCOnlyConverter("USD")), settings)
+    workflow = APWorkflow(
+        store,
+        MockAccountingConnector(store),
+        provider,
+        provider.signer,
+        DeterministicPolicy(settings, USDCOnlyConverter("USD")),
+        settings,
+    )
     return store, workflow, legitimate_id
 
 
@@ -104,14 +123,24 @@ def test_a_testnet_executor_refuses_a_mainnet_node(mainnet):
 
 
 def _circle_settings(chain, api, **overrides) -> Settings:
-    return Settings(**{
-        "_env_file": None, "payment_provider": "circle", "accounting_provider": "mock",
-        "circle_api_key": "fake-circle-key", "circle_entity_secret": DEFAULT_ENTITY_SECRET,
-        "circle_wallet_id": api.state.wallet_id, "circle_wallet_address": chain.wallet.address,
-        "circle_guard_address": chain.guard_address, "circle_api_base_url": api.base_url,
-        "circle_rpc_url": chain.url, "permit_signing_private_key": DEFAULT_POLICY_KEY,
-        "circle_confirmation_timeout_seconds": 30, "circle_poll_interval_seconds": 0.05, **overrides,
-    })
+    return Settings(
+        **{
+            "_env_file": None,
+            "payment_provider": "circle",
+            "accounting_provider": "mock",
+            "circle_api_key": "fake-circle-key",
+            "circle_entity_secret": DEFAULT_ENTITY_SECRET,
+            "circle_wallet_id": api.state.wallet_id,
+            "circle_wallet_address": chain.wallet.address,
+            "circle_guard_address": chain.guard_address,
+            "circle_api_base_url": api.base_url,
+            "circle_rpc_url": chain.url,
+            "permit_signing_private_key": DEFAULT_POLICY_KEY,
+            "circle_confirmation_timeout_seconds": 30,
+            "circle_poll_interval_seconds": 0.05,
+            **overrides,
+        }
+    )
 
 
 def test_circle_pays_on_mainnet_from_an_arc_wallet(tmp_path, mainnet):
@@ -130,8 +159,9 @@ def test_circle_pays_on_mainnet_from_an_arc_wallet(tmp_path, mainnet):
 def test_circle_on_mainnet_refuses_a_testnet_wallet(mainnet):
     api = FakeCircleApi(mainnet, FakeCircleState(expected_blockchain="ARC-TESTNET")).start()
     try:
-        provider = CircleDeveloperControlledWalletProvider(_circle_settings(mainnet, api, **MAINNET),
-                                                           EIP712PermitSigner(DEFAULT_POLICY_KEY))
+        provider = CircleDeveloperControlledWalletProvider(
+            _circle_settings(mainnet, api, **MAINNET), EIP712PermitSigner(DEFAULT_POLICY_KEY)
+        )
         with pytest.raises(CircleAdapterError, match="Arc mainnet wallet"):
             provider.get_balance()
     finally:
@@ -192,7 +222,9 @@ def test_live_run_on_mainnet_records_the_named_operator(tmp_path, mainnet, mock_
 
     assert run(_Args(invoice_id, confirm=True, operator="Dana Ortiz"), settings=settings) == 0
     assert store.get_payment(invoice_id)["authorized_by"] == {
-        "kind": "operator", "name": "Dana Ortiz", "via": "arc-payables-live-run",
+        "kind": "operator",
+        "name": "Dana Ortiz",
+        "via": "arc-payables-live-run",
     }
 
 

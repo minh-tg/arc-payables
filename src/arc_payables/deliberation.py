@@ -138,7 +138,9 @@ class DeliberatingPlanner:
         try:
             content = self._complete(prompt)
         except Exception as exc:  # transport, timeout, HTTP status, malformed envelope
-            trace.update(outcome="unavailable", error=type(exc).__name__, latency_ms=int((time.monotonic() - started) * 1000))
+            trace.update(
+                outcome="unavailable", error=type(exc).__name__, latency_ms=int((time.monotonic() - started) * 1000)
+            )
             if isinstance(exc, httpx.HTTPStatusError):
                 trace["http_status"] = exc.response.status_code
             return None, trace
@@ -235,7 +237,9 @@ class DeliberatingPlanner:
         try:
             content = self._complete(prompt, system=ORDER_SYSTEM_PROMPT)
         except Exception as exc:
-            trace.update(outcome="unavailable", error=type(exc).__name__, latency_ms=int((time.monotonic() - started) * 1000))
+            trace.update(
+                outcome="unavailable", error=type(exc).__name__, latency_ms=int((time.monotonic() - started) * 1000)
+            )
             if isinstance(exc, httpx.HTTPStatusError):
                 trace["http_status"] = exc.response.status_code
             return None, trace
@@ -366,7 +370,7 @@ def _answer_text(content: str) -> str:
     if lowered.startswith(("<thought>", "<think>")):
         ends = [lowered.rfind(closer) + len(closer) for closer in _REASONING_CLOSERS if closer in lowered]
         if ends:
-            text = text[max(ends):].strip()
+            text = text[max(ends) :].strip()
     if text.startswith("```"):
         text = text.strip("`")
         text = text.split("\n", 1)[1] if "\n" in text else text

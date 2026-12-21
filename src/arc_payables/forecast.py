@@ -213,7 +213,9 @@ def build_forecast(workflow, *, days: int = DEFAULT_HORIZON_DAYS, today: date | 
     for receivable in receivables:
         if receivable.expected_date > horizon_end:
             continue
-        inflow_by_date[receivable.expected_date] = inflow_by_date.get(receivable.expected_date, 0) + receivable.amount_units
+        inflow_by_date[receivable.expected_date] = (
+            inflow_by_date.get(receivable.expected_date, 0) + receivable.amount_units
+        )
         inflow_total += receivable.amount_units
         inflows.append(
             ExpectedInflow(

@@ -80,7 +80,9 @@ def test_external_adapter_requires_api_and_approval_authentication(tmp_path):
     assert response.status_code == 503
     assert response.json()["detail"]["code"] == "api_auth_not_configured"
 
-    mock_settings = Settings(_env_file=None, database_path=tmp_path / "auth.sqlite3", api_key="test-api", approval_token="test-approval")
+    mock_settings = Settings(
+        _env_file=None, database_path=tmp_path / "auth.sqlite3", api_key="test-api", approval_token="test-approval"
+    )
     auth_client = _client(tmp_path, mock_settings)
     assert auth_client.get("/invoices").status_code == 401
     assert auth_client.get("/invoices", headers={"X-API-Key": "test-api"}).status_code == 200
@@ -129,7 +131,9 @@ def test_an_api_key_in_the_query_string_is_not_accepted(tmp_path):
     from arc_payables.settings import Settings
     from fastapi.testclient import TestClient
 
-    client = TestClient(create_app(settings=Settings(_env_file=None, database_path=tmp_path / "q.sqlite3", api_key="query-key")))
+    client = TestClient(
+        create_app(settings=Settings(_env_file=None, database_path=tmp_path / "q.sqlite3", api_key="query-key"))
+    )
     assert client.get("/invoices?api_key=query-key").status_code == 401
     assert client.get("/invoices", headers={"X-API-Key": "query-key"}).status_code == 200
 

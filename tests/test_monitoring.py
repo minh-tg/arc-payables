@@ -106,8 +106,11 @@ def test_reduced_limits_let_a_medium_risk_counterparty_be_paid_less(tmp_path):
     # A 400 USDC limit means a medium-risk counterparty may spend 100 unattended: the 200 USDC
     # invoice is blocked, the 80 USDC one is not. Amounts stay inside the demo purchase order.
     _, store, workflow, _ = _workspace(
-        tmp_path, balance_units=10_000 * USDC_SCALE, reserve=Decimal("0"),
-        max_invoice_usdc=Decimal("400"), screening_medium_tier_handling="limit",
+        tmp_path,
+        balance_units=10_000 * USDC_SCALE,
+        reserve=Decimal("0"),
+        max_invoice_usdc=Decimal("400"),
+        screening_medium_tier_handling="limit",
     )
     _set_fixture(store, ScreeningStatus.CLEAR)
     large = _add_invoice(workflow, store, amount=200 * USDC_SCALE, due_in_days=0, number="RS-LARGE")
@@ -127,13 +130,17 @@ def test_reduced_limits_let_a_medium_risk_counterparty_be_paid_less(tmp_path):
 
     reevaluated_large = workflow.evaluate(large.id)
     assert reevaluated_large["state"] == WorkflowState.ESCALATED.value
-    large_limit = next(item for item in reevaluated_large["decision"]["policy_checks"] if item["code"] == "amount_limit")
+    large_limit = next(
+        item for item in reevaluated_large["decision"]["policy_checks"] if item["code"] == "amount_limit"
+    )
     assert large_limit["passed"] is False
 
 
 def test_a_flagged_counterparty_still_needs_a_human_even_with_reduced_limits(tmp_path):
     _, store, workflow, _ = _workspace(
-        tmp_path, balance_units=10_000 * USDC_SCALE, reserve=Decimal("0"),
+        tmp_path,
+        balance_units=10_000 * USDC_SCALE,
+        reserve=Decimal("0"),
         screening_medium_tier_handling="limit",
     )
     _set_fixture(store, ScreeningStatus.CLEAR)

@@ -44,11 +44,7 @@ HOSTED_ALLOWED_SECRETS: dict[str, str] = {}
 
 def looks_like_a_secret_field(name: str, field) -> bool:
     """True when a settings field holds a credential, judged from the model, not a hand list."""
-    return (
-        not field.repr
-        or name.endswith(_SECRET_NAME_SUFFIXES)
-        or bool(_SECRET_NAME_PARTS & set(name.split("_")))
-    )
+    return not field.repr or name.endswith(_SECRET_NAME_SUFFIXES) or bool(_SECRET_NAME_PARTS & set(name.split("_")))
 
 
 def hosted_forbidden_fields() -> tuple[str, ...]:
@@ -101,8 +97,11 @@ class _WithoutConnectorSettings(PydanticBaseSettingsSource):
         from .connectors import BUILT_IN, available
 
         prefixes = tuple(f"{name}_" for name in available() if name not in BUILT_IN)
-        return {key: value for key, value in self.inner().items()
-                if not (prefixes and key.lower().startswith(prefixes) and key.lower() not in Settings.model_fields)}
+        return {
+            key: value
+            for key, value in self.inner().items()
+            if not (prefixes and key.lower().startswith(prefixes) and key.lower() not in Settings.model_fields)
+        }
 
 
 class Settings(BaseSettings):
@@ -110,13 +109,18 @@ class Settings(BaseSettings):
     # values (`max_invoice_units`, `min_reserve_units`) are derived properties, so passing them as
     # fields looks plausible and would otherwise leave the real limit untouched while reporting the
     # intended one. A live run discovered this while believing its reserve was 1 USDC.
-    model_config = SettingsConfigDict(
-        env_file=".env", env_file_encoding="utf-8", case_sensitive=False, extra="forbid"
-    )
+    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", case_sensitive=False, extra="forbid")
 
     @classmethod
-    def settings_customise_sources(cls, settings_cls, init_settings, env_settings, dotenv_settings, file_secret_settings):
-        return init_settings, env_settings, _WithoutConnectorSettings(settings_cls, dotenv_settings), file_secret_settings
+    def settings_customise_sources(
+        cls, settings_cls, init_settings, env_settings, dotenv_settings, file_secret_settings
+    ):
+        return (
+            init_settings,
+            env_settings,
+            _WithoutConnectorSettings(settings_cls, dotenv_settings),
+            file_secret_settings,
+        )
 
     app_name: str = "Arc Payables AP Agent"
     environment: str = "local"
@@ -193,7 +197,9 @@ class Settings(BaseSettings):
     oidc_client_id: str | None = None
     oidc_client_secret: str | None = Field(default=None, repr=False)
     oidc_redirect_uri: str | None = None
-    oidc_subject_roles: dict[str, tuple[Literal["reader", "operator", "approver", "payer", "admin"], ...]] = Field(default_factory=dict)
+    oidc_subject_roles: dict[str, tuple[Literal["reader", "operator", "approver", "payer", "admin"], ...]] = Field(
+        default_factory=dict
+    )
     oidc_mfa_claim: Literal["amr", "acr"] = "amr"
     oidc_mfa_values: tuple[str, ...] = ("mfa",)
     oidc_session_seconds: int = Field(default=900, ge=60, le=3600)
@@ -214,14 +220,31 @@ class Settings(BaseSettings):
             # alongside the application, and must pin the address the guard expects. The
             # environment backend stays available for testnet and local development.
             if (self.signer_backend or "env").lower() == "env":
-                raise ValueError("Production requires SIGNER_BACKEND=pkcs11; an environment-held policy key is not accepted.")
+                raise ValueError(
+                    "Production requires SIGNER_BACKEND=pkcs11; an environment-held policy key is not accepted."
+                )
             if not (self.permit_signing_address or "").strip():
-                raise ValueError("Production requires PERMIT_SIGNING_ADDRESS so a wrong policy key is refused at start-up.")
-        if self.auth_mode == "testnet_tokens" and self.environment.strip().lower() not in {"local", "test", "testnet", "development"}:
+                raise ValueError(
+                    "Production requires PERMIT_SIGNING_ADDRESS so a wrong policy key is refused at start-up."
+                )
+        if self.auth_mode == "testnet_tokens" and self.environment.strip().lower() not in {
+            "local",
+            "test",
+            "testnet",
+            "development",
+        }:
             raise ValueError("Shared tokens are restricted to explicit local/testnet development.")
         if self.auth_mode != "oidc":
             return self
-        if not all((self.oidc_issuer, self.oidc_client_id, self.oidc_redirect_uri, self.oidc_subject_roles, self.oidc_mfa_values)):
+        if not all(
+            (
+                self.oidc_issuer,
+                self.oidc_client_id,
+                self.oidc_redirect_uri,
+                self.oidc_subject_roles,
+                self.oidc_mfa_values,
+            )
+        ):
             raise ValueError("OIDC requires issuer, client ID, redirect URI, subject roles and MFA values.")
         if self.environment.strip().lower() == "production" and self.oidc_allow_insecure_localhost:
             raise ValueError("Production OIDC cannot permit insecure localhost.")
@@ -231,9 +254,17 @@ class Settings(BaseSettings):
                 loopback = url.hostname == "localhost" or ip_address(url.hostname).is_loopback
             except ValueError:
                 loopback = False
-            if (not url.hostname or url.username or url.password or url.query or url.fragment
-                    or (url.scheme != "https" and not (
-                        self.oidc_allow_insecure_localhost and loopback and url.scheme == "http"))):
+            if (
+                not url.hostname
+                or url.username
+                or url.password
+                or url.query
+                or url.fragment
+                or (
+                    url.scheme != "https"
+                    and not (self.oidc_allow_insecure_localhost and loopback and url.scheme == "http")
+                )
+            ):
                 raise ValueError("OIDC URLs require HTTPS; explicit loopback HTTP is for development only.")
         if urlsplit(self.oidc_redirect_uri).path != "/auth/callback":
             raise ValueError("OIDC redirect URI must use /auth/callback.")
@@ -271,15 +302,21 @@ class Settings(BaseSettings):
                     "audited. Set ARC_MAINNET_ACKNOWLEDGE_UNAUDITED_GUARD=true to accept that."
                 )
             if self.payment_provider == "mock":
-                raise ValueError("ARC_NETWORK=mainnet needs PAYMENT_PROVIDER=circle or local; mock payments are testnet only.")
+                raise ValueError(
+                    "ARC_NETWORK=mainnet needs PAYMENT_PROVIDER=circle or local; mock payments are testnet only."
+                )
             if self.accounting_provider == "mock":
                 # Real USDC must not be paid against supplier records and wallets that live only in
                 # this database's fixtures, with no accounting system behind them.
-                raise ValueError("ARC_NETWORK=mainnet needs a real ACCOUNTING_PROVIDER; mock accounting is testnet only.")
+                raise ValueError(
+                    "ARC_NETWORK=mainnet needs a real ACCOUNTING_PROVIDER; mock accounting is testnet only."
+                )
             if self.auth_mode != "oidc":
                 # Shared tokens let anyone holding them pay real USDC, and no approval would name a
                 # person. Individual sign-in with MFA is required; a hardware signing key is not.
-                raise ValueError("ARC_NETWORK=mainnet requires AUTH_MODE=oidc, so approvals and payments made through the API name a person.")
+                raise ValueError(
+                    "ARC_NETWORK=mainnet requires AUTH_MODE=oidc, so approvals and payments made through the API name a person."
+                )
         return self
 
     @property

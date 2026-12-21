@@ -407,7 +407,9 @@ def _audit_prefix(store: SQLiteEvidenceStore, invoice_id: str, reference: str) -
         ]
     own = [row["id"] for row in rows if row["invoice_id"] == invoice_id]
     if not own:
-        raise DossierRefusal("no audit entries are recorded for this invoice", "audit entries missing", reference=reference)
+        raise DossierRefusal(
+            "no audit entries are recorded for this invoice", "audit entries missing", reference=reference
+        )
     last = max(own)
     entries = []
     for row in rows:
@@ -467,7 +469,9 @@ def verify_document(document: Any, reference: str, *, full_hashes: bool = False)
     transaction = payment.get("transaction_hash")
     notices = [
         NOT_CHECKED[0],
-        NOT_CHECKED[1].format(transaction=short_hash(transaction, full_hashes=full_hashes) if transaction else "the transaction"),
+        NOT_CHECKED[1].format(
+            transaction=short_hash(transaction, full_hashes=full_hashes) if transaction else "the transaction"
+        ),
         NOT_CHECKED[2],
         NOT_CHECKED[3],
     ]
@@ -633,7 +637,9 @@ def _validate(document: Any, reference: str) -> None:
     if not isinstance(document, dict):
         raise DossierRefusal("file is not a dossier object", "the top level is not a JSON object", reference=reference)
     if "schema" not in document:
-        raise DossierRefusal("field schema is missing", "a required field is absent, nothing was checked", reference=reference)
+        raise DossierRefusal(
+            "field schema is missing", "a required field is absent, nothing was checked", reference=reference
+        )
     if not isinstance(document["schema"], int) or document["schema"] != SCHEMA_VERSION:
         raise DossierRefusal(
             f"schema version {document['schema']} is not supported",

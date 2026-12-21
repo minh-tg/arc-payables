@@ -55,7 +55,11 @@ def create_accounting_connector(settings, store) -> "FrappeAccountingConnector":
 class FrappeAdapterError(RuntimeError):
     def __init__(self, status_code: int | None, operation: str, *, uncertain: bool | None = None):
         self.status_code = status_code
-        self.uncertain = (operation in {"request timeout", "request"} or (status_code is not None and status_code >= 500)) if uncertain is None else uncertain
+        self.uncertain = (
+            (operation in {"request timeout", "request"} or (status_code is not None and status_code >= 500))
+            if uncertain is None
+            else uncertain
+        )
         super().__init__(f"ERPNext {operation} failed" + (f" (HTTP {status_code})" if status_code else ""))
 
 
@@ -89,12 +93,14 @@ class FrappeAccountingConnector:
     def payment_reference(self, tx_hash: str, chain_id: int | None = None) -> str:
         """The Payment Entry reference for a settlement. Writing and finding use this one method."""
         return (SIMULATED_PAYMENT_REFERENCE if self.simulated else PAYMENT_REFERENCE).format(
-            prefix=self._reference_prefix(chain_id), tx_hash=tx_hash)
+            prefix=self._reference_prefix(chain_id), tx_hash=tx_hash
+        )
 
     def fee_reference(self, tx_hash: str, chain_id: int | None = None) -> str:
         """The fee Journal Entry reference for a settlement."""
         return (SIMULATED_FEE_REFERENCE if self.simulated else FEE_REFERENCE).format(
-            prefix=self._reference_prefix(chain_id), tx_hash=tx_hash)
+            prefix=self._reference_prefix(chain_id), tx_hash=tx_hash
+        )
 
     def writeback_blocker(self) -> str | None:
         return None if self.settings.frappe_accounting_ready else "ACCOUNTING_MAPPING_INCOMPLETE"
@@ -124,12 +130,19 @@ class FrappeAccountingConnector:
         )
 
     def record_payment(self, invoice: InvoiceRecord, settlement) -> ERPWriteResult:
-        return self.create_payment_entry(invoice, settlement.transaction_hash, self.mapping(), settlement.settled_on,
-                                         chain_id=settlement.chain_id)
+        return self.create_payment_entry(
+            invoice, settlement.transaction_hash, self.mapping(), settlement.settled_on, chain_id=settlement.chain_id
+        )
 
     def record_fee(self, invoice: InvoiceRecord, settlement) -> ERPWriteResult | None:
-        return self.create_fee_expense(invoice, settlement.transaction_hash, settlement.fee_units, self.mapping(),
-                                       settlement.settled_on, chain_id=settlement.chain_id)
+        return self.create_fee_expense(
+            invoice,
+            settlement.transaction_hash,
+            settlement.fee_units,
+            self.mapping(),
+            settlement.settled_on,
+            chain_id=settlement.chain_id,
+        )
 
     def fee_source(self) -> str:
         """Where the fee figure comes from, for the remark on the fee entry."""
@@ -220,8 +233,12 @@ class FrappeAccountingConnector:
                 None,
                 "converted Purchase Invoice lines do not sum to the converted grand total at the configured rate",
             )
-        po_ids = tuple(sorted({str(item.get("purchase_order")) for item in invoice_items if item.get("purchase_order")}))
-        receipt_ids = tuple(sorted({str(item.get("purchase_receipt")) for item in invoice_items if item.get("purchase_receipt")}))
+        po_ids = tuple(
+            sorted({str(item.get("purchase_order")) for item in invoice_items if item.get("purchase_order")})
+        )
+        receipt_ids = tuple(
+            sorted({str(item.get("purchase_receipt")) for item in invoice_items if item.get("purchase_receipt")})
+        )
         supplier = self._supplier(supplier_id)
         payee_field = getattr(self.settings, "frappe_invoice_payee_field", None)
         invoice = InvoiceRecord(
@@ -290,14 +307,20 @@ class FrappeAccountingConnector:
         raw = self.get_document("Purchase Invoice", invoice.purchase_invoice_id)
         supplier_id = str(raw.get("supplier") or invoice.supplier_id)
         supplier = self._supplier(supplier_id)
-        po_ids = invoice.purchase_order_ids or tuple(sorted({str(item.get("purchase_order")) for item in raw.get("items", []) if item.get("purchase_order")}))
-        receipt_ids = invoice.receipt_ids or tuple(sorted({str(item.get("purchase_receipt")) for item in raw.get("items", []) if item.get("purchase_receipt")}))
+        po_ids = invoice.purchase_order_ids or tuple(
+            sorted({str(item.get("purchase_order")) for item in raw.get("items", []) if item.get("purchase_order")})
+        )
+        receipt_ids = invoice.receipt_ids or tuple(
+            sorted({str(item.get("purchase_receipt")) for item in raw.get("items", []) if item.get("purchase_receipt")})
+        )
         orders = tuple(self._purchase_order(item) for item in po_ids)
         receipts = tuple(self._receipt(item) for item in receipt_ids)
         source_lines = self._invoice_lines(raw)
         source_amount = self._amount_units(raw.get("grand_total"))
         source_currency = str(raw.get("currency") or "").upper()
-        source_number = str(raw.get("bill_no") or raw.get("supplier_invoice_no") or raw.get("name") or invoice.purchase_invoice_id)
+        source_number = str(
+            raw.get("bill_no") or raw.get("supplier_invoice_no") or raw.get("name") or invoice.purchase_invoice_id
+        )
         matches = self.list_documents(
             "Purchase Invoice",
             [["supplier", "=", supplier_id], ["bill_no", "=", invoice.invoice_number]],
@@ -603,12 +626,17 @@ class FrappeAccountingConnector:
             or Decimal(str(row.get("source_exchange_rate", "0"))) != Decimal(mapping.source_exchange_rate)
             or Decimal(str(row.get("target_exchange_rate", "0"))) != Decimal(mapping.target_exchange_rate)
         ):
-            raise FrappeAdapterError(None, "existing Payment Entry reference conflicts with configured accounts or rates")
+            raise FrappeAdapterError(
+                None, "existing Payment Entry reference conflicts with configured accounts or rates"
+            )
         refs = row.get("references") or []
         if len(refs) != 1:
             raise FrappeAdapterError(None, "existing Payment Entry has unexpected invoice references")
         reference = refs[0]
-        if reference.get("reference_doctype") != "Purchase Invoice" or reference.get("reference_name") != invoice.purchase_invoice_id:
+        if (
+            reference.get("reference_doctype") != "Purchase Invoice"
+            or reference.get("reference_name") != invoice.purchase_invoice_id
+        ):
             raise FrappeAdapterError(None, "existing Payment Entry reference conflicts with invoice")
 
         try:
@@ -623,7 +651,9 @@ class FrappeAccountingConnector:
         except AccountingMappingError as exc:
             raise FrappeAdapterError(None, f"accounting mapping is invalid: {exc}") from exc
         expected = payload_fields(amounts, invoice.purchase_invoice_id or "")
-        if Decimal(str(reference.get("allocated_amount", "0"))) != Decimal(str(expected["references"][0]["allocated_amount"])):
+        if Decimal(str(reference.get("allocated_amount", "0"))) != Decimal(
+            str(expected["references"][0]["allocated_amount"])
+        ):
             raise FrappeAdapterError(None, "existing Payment Entry reference conflicts with the invoice amount")
         if Decimal(str(row.get("paid_amount", "0"))) != Decimal(str(expected["paid_amount"])):
             raise FrappeAdapterError(None, "existing Payment Entry conflicts with the expected outflow")
@@ -632,7 +662,9 @@ class FrappeAccountingConnector:
         # The network fee is never a deduction on this document, so any deduction is a conflict: it
         # would mean something had been subtracted from the supplier's amount.
         if row.get("deductions"):
-            raise FrappeAdapterError(None, "existing Payment Entry carries a deduction; the supplier amount may be reduced")
+            raise FrappeAdapterError(
+                None, "existing Payment Entry carries a deduction; the supplier amount may be reduced"
+            )
 
     def _supplier(self, supplier_id: str) -> SupplierRecord:
         raw = self.get_document("Supplier", supplier_id)
@@ -718,8 +750,7 @@ class FrappeAccountingConnector:
             if str(account.get("account_currency") or "").upper() != expected_currency.upper():
                 raise FrappeAdapterError(
                     None,
-                    f"the {role} account currency does not match the explicit mapping "
-                    f"({expected_currency} expected)",
+                    f"the {role} account currency does not match the explicit mapping ({expected_currency} expected)",
                 )
             if account.get("is_group") in (True, 1, "1"):
                 raise FrappeAdapterError(None, f"the {role} account must be a ledger account")

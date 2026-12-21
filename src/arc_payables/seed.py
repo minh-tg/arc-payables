@@ -157,7 +157,12 @@ def seed_demo(
             "supplier_id": SUPPLIER_ID,
             "status": "SUBMITTED",
             "lines": [
-                {"id": "PRL-ACME-2026-001-1", "item_code": "INDUSTRIAL-FILTER", "quantity": "10", "purchase_order_line_id": po_line_id}
+                {
+                    "id": "PRL-ACME-2026-001-1",
+                    "item_code": "INDUSTRIAL-FILTER",
+                    "quantity": "10",
+                    "purchase_order_line_id": po_line_id,
+                }
             ],
         },
     )
@@ -170,7 +175,11 @@ def seed_demo(
         invoice_currency=invoice_currency,
         invoice_date=today - timedelta(days=20),
         due_date=today,
-        lines=(InvoiceLine("INDUSTRIAL-FILTER", "10", _to_erp_units(_units("250"), rate), po_line_id, ("PRL-ACME-2026-001-1",)),),
+        lines=(
+            InvoiceLine(
+                "INDUSTRIAL-FILTER", "10", _to_erp_units(_units("250"), rate), po_line_id, ("PRL-ACME-2026-001-1",)
+            ),
+        ),
         purchase_order_ids=("PO-ACME-2026-001",),
         receipt_ids=("PR-ACME-2026-001",),
         payment_terms="Net 20",
@@ -184,7 +193,11 @@ def seed_demo(
         invoice_currency=invoice_currency,
         invoice_date=today - timedelta(days=2),
         due_date=today + timedelta(days=5),
-        lines=(InvoiceLine("INDUSTRIAL-FILTER", "10", _to_erp_units(_units("300"), rate), po_line_id, ("PRL-ACME-2026-001-1",)),),
+        lines=(
+            InvoiceLine(
+                "INDUSTRIAL-FILTER", "10", _to_erp_units(_units("300"), rate), po_line_id, ("PRL-ACME-2026-001-1",)
+            ),
+        ),
         purchase_order_ids=("PO-ACME-2026-001",),
         receipt_ids=("PR-ACME-2026-001",),
         payment_terms="Net 7",
@@ -196,7 +209,11 @@ def seed_demo(
         invoice_currency=invoice_currency,
         invoice_date=today - timedelta(days=5),
         due_date=today,
-        lines=(InvoiceLine("INDUSTRIAL-FILTER", "4.8", _to_erp_units(_units("120"), rate), po_line_id, ("PRL-ACME-2026-001-1",)),),
+        lines=(
+            InvoiceLine(
+                "INDUSTRIAL-FILTER", "4.8", _to_erp_units(_units("120"), rate), po_line_id, ("PRL-ACME-2026-001-1",)
+            ),
+        ),
         purchase_order_ids=("PO-ACME-2026-001",),
         receipt_ids=("PR-ACME-2026-001",),
         payment_terms="Net 5",

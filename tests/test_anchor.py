@@ -1,4 +1,5 @@
 """The public audit-chain anchor: a rewrite the database cannot see still has to match it."""
+
 from __future__ import annotations
 
 import json
@@ -285,9 +286,7 @@ def _broken_store(tmp_path):
 
 def test_publish_refuses_a_broken_chain_and_sends_nothing(tmp_path):
     calls: list[str] = []
-    outcome = anchor.publish(
-        _broken_store(tmp_path), _rpc([], calls=calls), ANCHOR_ADDRESS, 1, SIGNING_KEY, send=False
-    )
+    outcome = anchor.publish(_broken_store(tmp_path), _rpc([], calls=calls), ANCHOR_ADDRESS, 1, SIGNING_KEY, send=False)
 
     assert outcome.verdict == "REFUSED" and outcome.exit_code == 2
     assert "nothing was published" in _text(outcome)
@@ -392,9 +391,12 @@ def test_configuration_names_missing_and_invalid_values():
     config = anchor.config_from_environment({"AUDIT_ANCHOR_ADDRESS": ANCHOR_ADDRESS})
     assert config.rpc_url == anchor.DEFAULT_ANCHOR_RPC_URL and config.version == 1
     assert config.signer is None
-    assert anchor.config_from_environment(
-        {"AUDIT_ANCHOR_ADDRESS": ANCHOR_ADDRESS, "AUDIT_ANCHOR_SIGNER": SIGNER_ADDRESS}
-    ).signer == SIGNER_ADDRESS
+    assert (
+        anchor.config_from_environment(
+            {"AUDIT_ANCHOR_ADDRESS": ANCHOR_ADDRESS, "AUDIT_ANCHOR_SIGNER": SIGNER_ADDRESS}
+        ).signer
+        == SIGNER_ADDRESS
+    )
 
 
 def test_the_command_line_never_echoes_the_signing_key(tmp_path):
@@ -426,8 +428,9 @@ def test_verify_reads_a_mainnet_anchor_on_a_mainnet_deployment(tmp_path):
     checked = store.verify_audit_chain()["checked"]
     head = anchor.head_at_entry(store, checked)
 
-    outcome = anchor.verify(_rpc([_anchor_log(head, checked, chain_id=5042)], chain_id=5042), store, ANCHOR_ADDRESS,
-                            expected_chain_id=5042)
+    outcome = anchor.verify(
+        _rpc([_anchor_log(head, checked, chain_id=5042)], chain_id=5042), store, ANCHOR_ADDRESS, expected_chain_id=5042
+    )
 
     assert outcome.verdict == "MATCH", _text(outcome)
     assert "Arc mainnet (5042)" in _text(outcome)
@@ -444,8 +447,12 @@ def test_a_mainnet_deployment_does_not_read_a_testnet_node(tmp_path):
 
 
 def test_the_anchor_rpc_defaults_to_the_configured_network():
-    assert anchor.config_from_environment({"AUDIT_ANCHOR_ADDRESS": ANCHOR_ADDRESS}).rpc_url == "https://rpc.testnet.arc.io"
-    mainnet = anchor.config_from_environment({"AUDIT_ANCHOR_ADDRESS": ANCHOR_ADDRESS}, default_rpc_url="https://rpc.mainnet.arc.io")
+    assert (
+        anchor.config_from_environment({"AUDIT_ANCHOR_ADDRESS": ANCHOR_ADDRESS}).rpc_url == "https://rpc.testnet.arc.io"
+    )
+    mainnet = anchor.config_from_environment(
+        {"AUDIT_ANCHOR_ADDRESS": ANCHOR_ADDRESS}, default_rpc_url="https://rpc.mainnet.arc.io"
+    )
     assert mainnet.rpc_url == "https://rpc.mainnet.arc.io"
 
 
@@ -463,10 +470,17 @@ def test_the_anchor_command_refuses_a_database_bound_to_the_other_network(tmp_pa
             monkeypatch.delenv(name, raising=False)
     monkeypatch.chdir(tmp_path)
     for name, value in {
-        "DATABASE_PATH": str(db), "AUDIT_ANCHOR_ADDRESS": ANCHOR_ADDRESS, "ARC_NETWORK": "mainnet",
-        "ARC_MAINNET_ACKNOWLEDGE_UNAUDITED_GUARD": "true", "PAYMENT_PROVIDER": "local", "ACCOUNTING_PROVIDER": "frappe", "AUTH_MODE": "oidc",
-        "OIDC_ISSUER": "https://identity.example", "OIDC_CLIENT_ID": "test",
-        "OIDC_REDIRECT_URI": "https://payables.example/auth/callback", "OIDC_SUBJECT_ROLES": '{"p": ["payer"]}',
+        "DATABASE_PATH": str(db),
+        "AUDIT_ANCHOR_ADDRESS": ANCHOR_ADDRESS,
+        "ARC_NETWORK": "mainnet",
+        "ARC_MAINNET_ACKNOWLEDGE_UNAUDITED_GUARD": "true",
+        "PAYMENT_PROVIDER": "local",
+        "ACCOUNTING_PROVIDER": "frappe",
+        "AUTH_MODE": "oidc",
+        "OIDC_ISSUER": "https://identity.example",
+        "OIDC_CLIENT_ID": "test",
+        "OIDC_REDIRECT_URI": "https://payables.example/auth/callback",
+        "OIDC_SUBJECT_ROLES": '{"p": ["payer"]}',
     }.items():
         monkeypatch.setenv(name, value)
     get_settings.cache_clear()
@@ -478,7 +492,6 @@ def test_the_anchor_command_refuses_a_database_bound_to_the_other_network(tmp_pa
 
     assert stopped.value.code == 2
     assert "DATABASE_PATH" in capsys.readouterr().err
-
 
 
 def test_the_anchor_command_does_not_bind_a_fresh_database(tmp_path, monkeypatch):
@@ -494,10 +507,18 @@ def test_the_anchor_command_does_not_bind_a_fresh_database(tmp_path, monkeypatch
             monkeypatch.delenv(name, raising=False)
     monkeypatch.chdir(tmp_path)
     for name, value in {
-        "DATABASE_PATH": str(db), "AUDIT_ANCHOR_ADDRESS": ANCHOR_ADDRESS, "AUDIT_ANCHOR_RPC_URL": "http://127.0.0.1:9",
-        "ARC_NETWORK": "mainnet", "ARC_MAINNET_ACKNOWLEDGE_UNAUDITED_GUARD": "true", "PAYMENT_PROVIDER": "local", "ACCOUNTING_PROVIDER": "frappe",
-        "AUTH_MODE": "oidc", "OIDC_ISSUER": "https://identity.example", "OIDC_CLIENT_ID": "test",
-        "OIDC_REDIRECT_URI": "https://payables.example/auth/callback", "OIDC_SUBJECT_ROLES": '{"p": ["payer"]}',
+        "DATABASE_PATH": str(db),
+        "AUDIT_ANCHOR_ADDRESS": ANCHOR_ADDRESS,
+        "AUDIT_ANCHOR_RPC_URL": "http://127.0.0.1:9",
+        "ARC_NETWORK": "mainnet",
+        "ARC_MAINNET_ACKNOWLEDGE_UNAUDITED_GUARD": "true",
+        "PAYMENT_PROVIDER": "local",
+        "ACCOUNTING_PROVIDER": "frappe",
+        "AUTH_MODE": "oidc",
+        "OIDC_ISSUER": "https://identity.example",
+        "OIDC_CLIENT_ID": "test",
+        "OIDC_REDIRECT_URI": "https://payables.example/auth/callback",
+        "OIDC_SUBJECT_ROLES": '{"p": ["payer"]}',
     }.items():
         monkeypatch.setenv(name, value)
     get_settings.cache_clear()

@@ -95,10 +95,7 @@ def fake_run(case_set):
     factory = decision_eval._ModelFactory(FAKE_PLANNER, fake=True)
     with tempfile.TemporaryDirectory() as raw:
         tmp = Path(raw)
-        results = [
-            decision_eval.run_case(case, case_set["texts"], tmp, factory)
-            for case in case_set["cases"]
-        ]
+        results = [decision_eval.run_case(case, case_set["texts"], tmp, factory) for case in case_set["cases"]]
     return results
 
 
@@ -287,5 +284,8 @@ def test_the_out_file_carries_the_totals(case_set, fake_run, tmp_path):
 
 
 def test_an_unusable_answer_names_the_http_status():
-    assert decision_eval._failure({"outcome": "unavailable", "error": "HTTPStatusError", "http_status": 429}) == "unavailable (HTTPStatusError 429)"
+    assert (
+        decision_eval._failure({"outcome": "unavailable", "error": "HTTPStatusError", "http_status": 429})
+        == "unavailable (HTTPStatusError 429)"
+    )
     assert decision_eval._failure({"outcome": "rejected:reason_too_long"}) == "rejected:reason_too_long"

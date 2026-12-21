@@ -69,10 +69,10 @@ def test_a_recheck_compares_the_settlement_stage_not_the_total(runtime):
     assert payment["fee_breakdown"] == {"approve": 1995, "guard": 3130}
 
     outcome = verify_payment(runtime["workflow"], runtime["legitimate_id"])
-    assert outcome["fee_units_recorded"] == 3130 + 1995      # what we booked: every operation
+    assert outcome["fee_units_recorded"] == 3130 + 1995  # what we booked: every operation
     assert outcome["fee_stage_compared"] == "guard"
-    assert outcome["fee_units_recorded_for_stage"] == 3130   # our figure for that operation
-    assert outcome["fee_units_reported_now"] == 3130         # the provider's figure for it
+    assert outcome["fee_units_recorded_for_stage"] == 3130  # our figure for that operation
+    assert outcome["fee_units_reported_now"] == 3130  # the provider's figure for it
     assert outcome["fee_agrees"] is True
 
 
@@ -142,7 +142,9 @@ def test_a_mock_settlement_is_marked_simulated_without_an_explorer_link(runtime)
     assert report["settlement"]["transaction_hash"].startswith("0x")
 
     row = next(
-        item for item in list_payments(runtime["workflow"])["payments"] if item["invoice_id"] == runtime["legitimate_id"]
+        item
+        for item in list_payments(runtime["workflow"])["payments"]
+        if item["invoice_id"] == runtime["legitimate_id"]
     )
     assert row["simulated"] is True and row["explorer_url"] is None
 
@@ -158,11 +160,7 @@ def test_attention_payment_rows_include_the_simulated_flag(runtime):
 
     response = _client(runtime).get("/attention", headers={"X-API-Key": "log-key"})
     assert response.status_code == 200
-    row = next(
-        payment
-        for item in response.json()["items"]
-        for payment in item.get("detail", {}).get("payments", [])
-    )
+    row = next(payment for item in response.json()["items"] for payment in item.get("detail", {}).get("payments", []))
     assert row["simulated"] is True
 
 
@@ -175,7 +173,9 @@ def test_a_live_settlement_keeps_its_explorer_link(runtime):
     assert report["settlement"]["explorer_url"].endswith(report["settlement"]["transaction_hash"])
 
     row = next(
-        item for item in list_payments(runtime["workflow"])["payments"] if item["invoice_id"] == runtime["legitimate_id"]
+        item
+        for item in list_payments(runtime["workflow"])["payments"]
+        if item["invoice_id"] == runtime["legitimate_id"]
     )
     assert row["simulated"] is False and row["explorer_url"].endswith(row["transaction_hash"])
 
@@ -199,7 +199,12 @@ def test_money_that_moved_without_a_ledger_entry_is_not_reported_as_success(runt
 
 def test_an_uncertain_settlement_says_reconcile_and_never_resend(runtime):
     _settle(runtime, runtime["legitimate_id"])
-    _set_payment(runtime, runtime["legitimate_id"], {"confirmation_status": "UNCERTAIN"}, WorkflowState.NEEDS_RECONCILIATION.value)
+    _set_payment(
+        runtime,
+        runtime["legitimate_id"],
+        {"confirmation_status": "UNCERTAIN"},
+        WorkflowState.NEEDS_RECONCILIATION.value,
+    )
 
     report = payment_report(runtime["workflow"], runtime["legitimate_id"])
 
@@ -307,7 +312,8 @@ def test_the_log_counts_each_outcome_and_totals_the_value(runtime):
     _settle(runtime, runtime["legitimate_id"])
     _settle(runtime, _extra_eligible_invoice(runtime))
     uncertain = next(
-        invoice.id for invoice, _state in runtime["store"].list_invoices()
+        invoice.id
+        for invoice, _state in runtime["store"].list_invoices()
         if runtime["store"].get_payment(invoice.id) and invoice.id != runtime["legitimate_id"]
     )
     _set_payment(runtime, uncertain, {"confirmation_status": "UNCERTAIN"}, WorkflowState.NEEDS_RECONCILIATION.value)
@@ -356,10 +362,16 @@ def test_the_log_filters_by_confirmation_and_ledger_status(runtime):
     _settle(runtime, runtime["legitimate_id"])
     _settle(runtime, _extra_eligible_invoice(runtime))
     uncertain = next(
-        invoice.id for invoice, _state in runtime["store"].list_invoices()
+        invoice.id
+        for invoice, _state in runtime["store"].list_invoices()
         if runtime["store"].get_payment(invoice.id) and invoice.id != runtime["legitimate_id"]
     )
-    _set_payment(runtime, uncertain, {"confirmation_status": "UNCERTAIN", "erp_status": "PENDING"}, WorkflowState.NEEDS_RECONCILIATION.value)
+    _set_payment(
+        runtime,
+        uncertain,
+        {"confirmation_status": "UNCERTAIN", "erp_status": "PENDING"},
+        WorkflowState.NEEDS_RECONCILIATION.value,
+    )
 
     assert list_payments(runtime["workflow"], confirmation="CONFIRMED")["count"] == 1
     assert list_payments(runtime["workflow"], confirmation="UNCERTAIN")["count"] == 1

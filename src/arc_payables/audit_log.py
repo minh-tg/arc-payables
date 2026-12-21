@@ -129,6 +129,7 @@ def list_payments(
     """Every payment the agent has authorized, newest first, with what became of it."""
     simulated = workflow.settings.payment_provider == "mock"
     rows: list[dict[str, Any]] = []
+
     def wanted(row: dict[str, Any]) -> bool:
         if confirmation and str(row["confirmation_status"]).upper() != confirmation.upper():
             return False
@@ -180,7 +181,12 @@ def _match(workflow: Any, reference: str) -> tuple[Any, str, dict | None, str]:
     with_payments = [(invoice, state, workflow.store.get_payment(invoice.id)) for invoice, state in invoices]
     for matcher, kind in (
         (lambda invoice, payment: invoice.id == wanted, "invoice_id"),
-        (lambda invoice, payment: str((payment or {}).get("transaction_hash") or "").lower() == lowered and bool(lowered), "transaction_hash"),
+        (
+            lambda invoice, payment: (
+                str((payment or {}).get("transaction_hash") or "").lower() == lowered and bool(lowered)
+            ),
+            "transaction_hash",
+        ),
         (lambda invoice, payment: str((payment or {}).get("payment_id") or "") == wanted, "payment_id"),
         (lambda invoice, payment: invoice.invoice_number == wanted, "invoice_number"),
     ):
@@ -260,8 +266,11 @@ def payment_report(workflow: Any, reference: str) -> dict[str, Any]:
             "payer": authorization.get("payer"),
             "transaction_hash": (payment or {}).get("transaction_hash"),
             "simulated": simulated,
-            "explorer_url": None if simulated else explorer_tx_url(
-                ((payment or {}).get("permit") or {}).get("chain_id"), (payment or {}).get("transaction_hash")),
+            "explorer_url": None
+            if simulated
+            else explorer_tx_url(
+                ((payment or {}).get("permit") or {}).get("chain_id"), (payment or {}).get("transaction_hash")
+            ),
             "confirmation_status": (payment or {}).get("confirmation_status"),
             "provider": (payment or {}).get("provider_stage"),
             "provider_transaction_id": (payment or {}).get("provider_transaction_id"),

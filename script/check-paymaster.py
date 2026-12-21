@@ -39,7 +39,9 @@ def main() -> None:
     except Exception:
         chain_id = None
     if chain_id is not None and chain_id != ARC_TESTNET.chain_id:
-        print(f"INCONCLUSIVE  the RPC is chain {chain_id}, not Arc Testnet ({ARC_TESTNET.chain_id}); nothing is checked")
+        print(
+            f"INCONCLUSIVE  the RPC is chain {chain_id}, not Arc Testnet ({ARC_TESTNET.chain_id}); nothing is checked"
+        )
         raise SystemExit(3)
     check = check_paymaster(rpc, args.transaction)
     for line in check.lines(full_hashes=args.full_hashes):

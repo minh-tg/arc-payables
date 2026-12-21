@@ -16,9 +16,7 @@ def is_healthy(database: Path, *, now: datetime | None = None) -> bool:
     try:
         connection = sqlite3.connect(database.resolve().as_uri() + "?mode=ro", uri=True, timeout=2)
         try:
-            row = connection.execute(
-                "SELECT finished_at FROM worker_runs ORDER BY id DESC LIMIT 1"
-            ).fetchone()
+            row = connection.execute("SELECT finished_at FROM worker_runs ORDER BY id DESC LIMIT 1").fetchone()
         finally:
             connection.close()
     except sqlite3.Error:

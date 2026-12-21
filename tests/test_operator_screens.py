@@ -45,9 +45,11 @@ def _client(runtime, **overrides) -> TestClient:
 
 
 def test_a_live_deployment_reports_every_missing_setting_with_its_consequence(runtime):
-    body = _client(runtime, payment_provider="circle", accounting_provider="frappe", auth_mode="testnet_tokens").get(
-        "/setup", headers={"X-API-Key": "setup-test-key"}
-    ).json()
+    body = (
+        _client(runtime, payment_provider="circle", accounting_provider="frappe", auth_mode="testnet_tokens")
+        .get("/setup", headers={"X-API-Key": "setup-test-key"})
+        .json()
+    )
 
     assert body["ready"] is False
     assert "CIRCLE_ENTITY_SECRET" in body["missing"]
@@ -145,8 +147,21 @@ def test_the_console_can_read_every_definition_it_names(runtime):
     assert response.status_code == 200
     body = response.json()
     for name in (
-        "states", "decisions", "checks", "screening", "attention", "outcomes",
-        "confirmations", "steps", "passes", "alerts", "writeback", "guard", "setup", "tiers", "concepts",
+        "states",
+        "decisions",
+        "checks",
+        "screening",
+        "attention",
+        "outcomes",
+        "confirmations",
+        "steps",
+        "passes",
+        "alerts",
+        "writeback",
+        "guard",
+        "setup",
+        "tiers",
+        "concepts",
     ):
         assert body.get(name), f"{name} is missing from the published explanations"
         for code, row in body[name].items():
@@ -201,8 +216,12 @@ def test_the_chain_check_fails_closed_on_another_chain(runtime):
 
 def test_a_broken_accounting_probe_is_reported_not_raised(runtime, monkeypatch):
     settings = Settings(
-        _env_file=None, database_path=runtime["settings"].database_path, accounting_provider="frappe",
-        frappe_url="http://127.0.0.1:8080", frappe_api_key="k", frappe_api_secret="s",
+        _env_file=None,
+        database_path=runtime["settings"].database_path,
+        accounting_provider="frappe",
+        frappe_url="http://127.0.0.1:8080",
+        frappe_api_key="k",
+        frappe_api_secret="s",
     )
 
     def broken(*args, **kwargs):
@@ -250,7 +269,12 @@ def test_money_that_moved_is_never_hidden(runtime):
     assert unrecorded["severity"] == "critical"
     assert unrecorded["detail"]["payments"][0]["transaction_hash"]
 
-    _payment(runtime, runtime["legitimate_id"], {"confirmation_status": "UNCERTAIN"}, WorkflowState.NEEDS_RECONCILIATION.value)
+    _payment(
+        runtime,
+        runtime["legitimate_id"],
+        {"confirmation_status": "UNCERTAIN"},
+        WorkflowState.NEEDS_RECONCILIATION.value,
+    )
     body = build_attention(runtime["workflow"])
     assert any(entry["code"] == "settlements_unconfirmed" for entry in body["items"])
     assert any(entry["code"] == "invoice_needs_reconciliation" for entry in body["items"])

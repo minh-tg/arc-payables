@@ -53,7 +53,7 @@ def test_metrics_reports_invoice_and_payment_state(runtime):
     assert f'{METRIC_PREFIX}invoices{{state="ERP_RECORDED"}} 1' in body
     assert f'{METRIC_PREFIX}payments{{confirmation="CONFIRMED"}} 1' in body
     assert f'{METRIC_PREFIX}payments_erp_status{{status="RECORDED"}} 1' in body
-    assert f'{METRIC_PREFIX}audit_chain_ok 1' in body
+    assert f"{METRIC_PREFIX}audit_chain_ok 1" in body
     assert f'{METRIC_PREFIX}payments_needing_attention{{reason="unrecorded"}} 0' in body
     assert "# TYPE arc_payables_invoices gauge" in body
     # A metric family must be declared once, however many samples it has.

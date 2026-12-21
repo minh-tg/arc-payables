@@ -85,6 +85,7 @@ and give it a harness that can create a payable in your ledger:
 import pytest
 from arc_payables.testing.connector_contract import AccountingConnectorContract, Payable
 
+
 class XeroSandbox:
     def __init__(self):
         self.connector = XeroConnector(XeroSettings())
@@ -93,6 +94,7 @@ class XeroSandbox:
     def add_payable(self) -> Payable:
         # Create a supplier with a verified wallet, a purchase order, a receipt and an unpaid bill.
         ...
+
 
 class TestXero(AccountingConnectorContract):
     @pytest.fixture

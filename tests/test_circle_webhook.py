@@ -233,7 +233,9 @@ def test_a_non_json_content_type_is_refused(tmp_path):
 
 def test_a_body_over_the_limit_is_refused_before_verification(tmp_path):
     key, public_key = _keypair()
-    client, _, _, _ = _app(tmp_path, resolver=lambda key_id: public_key, settings_overrides={"circle_webhook_max_body_bytes": 32})
+    client, _, _, _ = _app(
+        tmp_path, resolver=lambda key_id: public_key, settings_overrides={"circle_webhook_max_body_bytes": 32}
+    )
     body = json.dumps(_payload()).encode()
 
     response = _post(client, key, body)
@@ -325,7 +327,9 @@ def test_a_handled_type_without_an_operation_id_is_refused(tmp_path):
 
 def test_an_unfetchable_key_is_a_retryable_refusal(tmp_path):
     key, public_key = _keypair()
-    client, _, _, _ = _app(tmp_path, resolver=lambda key_id: (_ for _ in ()).throw(CircleNotificationKeyUnavailable("down")))
+    client, _, _, _ = _app(
+        tmp_path, resolver=lambda key_id: (_ for _ in ()).throw(CircleNotificationKeyUnavailable("down"))
+    )
     body = json.dumps(_payload()).encode()
 
     response = _post(client, key, body)
@@ -338,7 +342,9 @@ def test_a_store_failure_schedules_nothing(tmp_path, monkeypatch):
     key, public_key = _keypair()
     client, store, _, invoice_id = _app(tmp_path, resolver=lambda key_id: public_key)
     payment = _pending_payment(store, invoice_id)
-    monkeypatch.setattr(store, "claim_circle_notification", lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("disk")))
+    monkeypatch.setattr(
+        store, "claim_circle_notification", lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("disk"))
+    )
     body = json.dumps(_payload()).encode()
 
     response = _post(client, key, body)
@@ -357,7 +363,8 @@ def test_unknown_circle_keys_are_cached_briefly_with_a_size_bound():
         return httpx.Response(404)
 
     keys = CircleNotificationKeys(
-        "https://circle.invalid", None,
+        "https://circle.invalid",
+        None,
         client=httpx.Client(transport=httpx.MockTransport(respond)),
         clock=lambda: clock[0],
     )

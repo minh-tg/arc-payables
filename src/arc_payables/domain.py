@@ -86,6 +86,7 @@ def network_label(chain_id: int | None) -> str:
     network = network_for_chain_id(chain_id)
     return network.label if network else f"chain {chain_id}"
 
+
 #: Accounting states in which a payable may be paid. One definition, three readers: the
 #: deterministic policy, the advisory agent, and the connector's own discovery, so discovery
 #: cannot surface something the policy would refuse on its state alone. A partly paid invoice is

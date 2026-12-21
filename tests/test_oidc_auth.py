@@ -1,4 +1,5 @@
 """Discriminating checks at the identity-to-financial-authorization boundary."""
+
 import hashlib
 import json
 import time
@@ -21,12 +22,19 @@ from oidc_fixture import FakeOIDC
 def desk(tmp_path):
     provider = FakeOIDC()
     settings = Settings(
-        _env_file=None, database_path=tmp_path / "identity.sqlite3", auth_mode="oidc",
-        payment_provider="mock", accounting_provider="mock", screening_provider="fixture",
-        decision_layer="heuristics", oidc_issuer=provider.issuer, oidc_client_id=provider.client_id,
+        _env_file=None,
+        database_path=tmp_path / "identity.sqlite3",
+        auth_mode="oidc",
+        payment_provider="mock",
+        accounting_provider="mock",
+        screening_provider="fixture",
+        decision_layer="heuristics",
+        oidc_issuer=provider.issuer,
+        oidc_client_id=provider.client_id,
         oidc_redirect_uri="https://console.example/auth/callback",
         oidc_subject_roles={role: (role,) for role in ("reader", "operator", "approver", "payer", "admin")},
-        api_key="legacy-key", approval_token="legacy-approval",
+        api_key="legacy-key",
+        approval_token="legacy-approval",
     )
     app = create_app(settings=settings, oidc_client=provider.client())
     return app, settings, provider
@@ -138,19 +146,31 @@ def test_session_cookie_security_pkce_identity_and_no_token_storage(desk):
 FUTURE_TIMESTAMP = object()
 
 
-@pytest.mark.parametrize("overrides", [
-    {"iss": "https://other-business.example"}, {"aud": "other-application"},
-    {"nonce": "copied-from-another-browser"}, {"nonce": None},
-    {"exp": 1}, {"iat": FUTURE_TIMESTAMP}, {"iat": True},
-    {"auth_time": int(time.time()) - 901}, {"auth_time": FUTURE_TIMESTAMP},
-    {"amr": ["pwd"]}, {"amr": "mfa"}, {"amr": None},
-    {"aud": ["tameion-test", "other"]}, {"azp": "other"},
-    {"at_hash": "not-the-access-token"}, {"sub": ""}, {"sub": 123},
-])
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"iss": "https://other-business.example"},
+        {"aud": "other-application"},
+        {"nonce": "copied-from-another-browser"},
+        {"nonce": None},
+        {"exp": 1},
+        {"iat": FUTURE_TIMESTAMP},
+        {"iat": True},
+        {"auth_time": int(time.time()) - 901},
+        {"auth_time": FUTURE_TIMESTAMP},
+        {"amr": ["pwd"]},
+        {"amr": "mfa"},
+        {"amr": None},
+        {"aud": ["tameion-test", "other"]},
+        {"azp": "other"},
+        {"at_hash": "not-the-access-token"},
+        {"sub": ""},
+        {"sub": 123},
+    ],
+)
 def test_invalid_or_non_mfa_identity_never_gets_a_session(desk, overrides):
     desk[2].claim_overrides = {
-        name: int(time.time()) + 120 if value is FUTURE_TIMESTAMP else value
-        for name, value in overrides.items()
+        name: int(time.time()) + 120 if value is FUTURE_TIMESTAMP else value for name, value in overrides.items()
     }
     client, response = sign_in(desk, "approver")
     assert response.status_code == 401, response.text
@@ -167,6 +187,7 @@ def test_missing_required_identity_claims_fail_closed(desk, claim):
 
 def test_forged_rsa_signature_is_rejected(desk):
     from cryptography.hazmat.primitives.asymmetric import rsa
+
     desk[2].signing_key_override = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     assert sign_in(desk, "approver")[1].status_code == 401
 
@@ -218,7 +239,10 @@ def test_expired_state_and_removed_role_mapping_block_access(desk):
     code, state = desk[2].code_for(start.headers["location"], "reader")
     with desk[0].state.store._connect() as connection:
         connection.execute("UPDATE auth_login_states SET expires_at=?", (int(time.time()),))
-    assert client.get("/auth/callback?" + urlencode({"code": code, "state": state}), follow_redirects=False).status_code == 401
+    assert (
+        client.get("/auth/callback?" + urlencode({"code": code, "state": state}), follow_redirects=False).status_code
+        == 401
+    )
     client = signed(desk, "reader")
     del desk[1].oidc_subject_roles["reader"]
     assert client.get("/invoices").status_code == 403
@@ -230,11 +254,16 @@ def test_subject_revocation_wins_session_creation(desk, monkeypatch):
     code, state = desk[2].code_for(start.headers["location"], "approver")
     store = desk[0].state.store
     original = store.auth_create_session
+
     def revoke_then_create(*args):
         store.auth_revoke_subject(desk[1].oidc_issuer, "approver", "admin", int(time.time()))
         return original(*args)
+
     monkeypatch.setattr(store, "auth_create_session", revoke_then_create)
-    assert client.get("/auth/callback?" + urlencode({"code": code, "state": state}), follow_redirects=False).status_code == 403
+    assert (
+        client.get("/auth/callback?" + urlencode({"code": code, "state": state}), follow_redirects=False).status_code
+        == 403
+    )
 
 
 def test_subject_revocation_wins_approval_recording(desk, monkeypatch):
@@ -242,9 +271,11 @@ def test_subject_revocation_wins_approval_recording(desk, monkeypatch):
     checker = signed(desk, "approver")
     store = desk[0].state.store
     original = store.record_approval
+
     def revoke_then_record(*args):
         store.auth_revoke_subject(desk[1].oidc_issuer, "approver", "admin", int(time.time()))
         return original(*args)
+
     monkeypatch.setattr(store, "record_approval", revoke_then_record)
     response = checker.post(f"/invoices/{invoice_id}/approval", json=body)
     assert response.status_code == 403
@@ -255,9 +286,15 @@ def test_legacy_approval_is_not_promoted_but_new_review_preserves_history(desk):
     invoice_id, body = reviewed_invoice(desk)
     store = desk[0].state.store
     decision = store.get_decision(invoice_id)
-    store.record_approval(invoice_id, {**body, "reviewer": "unverified legacy reviewer",
-                                      "evidence_hash": decision["evidence_hash"],
-                                      "created_at": datetime.now(timezone.utc).isoformat()})
+    store.record_approval(
+        invoice_id,
+        {
+            **body,
+            "reviewer": "unverified legacy reviewer",
+            "evidence_hash": decision["evidence_hash"],
+            "created_at": datetime.now(timezone.utc).isoformat(),
+        },
+    )
     assert signed(desk, "operator").post(f"/invoices/{invoice_id}/evaluate").json()["state"] == "ESCALATED"
     assert signed(desk, "approver").post(f"/invoices/{invoice_id}/approval", json=body).status_code == 200
     response = signed(desk, "payer").post(f"/invoices/{invoice_id}/payment")
@@ -275,6 +312,7 @@ def test_session_ending_during_signing_blocks_new_authorization(desk, monkeypatc
     original = workflow.signer.sign
     submitted = []
     monkeypatch.setattr(workflow.payment_provider, "submit_authorized", lambda *args, **kwargs: submitted.append(args))
+
     def invalidate_then_sign(permit):
         result = original(permit)
         if invalidate == "logout":
@@ -283,6 +321,7 @@ def test_session_ending_during_signing_blocks_new_authorization(desk, monkeypatc
             with workflow.store._connect() as connection:
                 connection.execute("UPDATE auth_sessions SET expires_at=?", (int(time.time()),))
         return result
+
     monkeypatch.setattr(workflow.signer, "sign", invalidate_then_sign)
     response = payer.post(f"/invoices/{invoice_id}/payment")
     assert response.status_code == 409
@@ -293,11 +332,13 @@ def test_session_ending_during_signing_blocks_new_authorization(desk, monkeypatc
 
 def test_confidential_client_basic_auth_uses_oauth_form_encoding(desk):
     import base64
+
     desk[1].oidc_client_id = desk[2].client_id = "client:with space"
     desk[1].oidc_client_secret = "test:secret+with space"
     captured = []
     desk[0].state.identity_auth.client.event_hooks["request"].append(
-        lambda request: captured.append(request.headers.get("Authorization")))
+        lambda request: captured.append(request.headers.get("Authorization"))
+    )
     signed(desk, "reader")
     header = next(value for value in captured if value is not None)
     assert base64.b64decode(header.split(" ", 1)[1]).decode() == "client%3Awith+space:test%3Asecret%2Bwith+space"
@@ -350,7 +391,9 @@ def test_role_separation_blocks_other_financial_actions(desk, role):
         assert client.post(f"/invoices/{invoice_id}/evaluate").status_code == 403
         assert client.post(f"/invoices/{invoice_id}/link", json={"purchase_invoice_id": "untrusted"}).status_code == 403
     if role != "approver":
-        assert client.post(f"/invoices/{invoice_id}/approval", json={"approved": True, "note": "test"}).status_code == 403
+        assert (
+            client.post(f"/invoices/{invoice_id}/approval", json={"approved": True, "note": "test"}).status_code == 403
+        )
     if role != "payer":
         assert client.post(f"/invoices/{invoice_id}/payment").status_code == 403
         assert client.post(f"/invoices/{invoice_id}/payment/reconcile").status_code == 403
@@ -395,8 +438,15 @@ def reviewed_invoice(desk):
 def test_approval_is_server_attributed_and_bound_in_signed_audit(desk):
     invoice_id, body = reviewed_invoice(desk)
     checker = signed(desk, "approver")
-    assert checker.post(f"/invoices/{invoice_id}/approval", json={**body, "reviewer": "someone else"}).status_code == 422
-    assert checker.post(f"/invoices/{invoice_id}/approval", json={**body, "reviewer_identity": {"subject": "admin"}}).status_code == 422
+    assert (
+        checker.post(f"/invoices/{invoice_id}/approval", json={**body, "reviewer": "someone else"}).status_code == 422
+    )
+    assert (
+        checker.post(
+            f"/invoices/{invoice_id}/approval", json={**body, "reviewer_identity": {"subject": "admin"}}
+        ).status_code
+        == 422
+    )
     response = checker.post(f"/invoices/{invoice_id}/approval", json=body)
     assert response.status_code == 200, response.text
     record = desk[0].state.store.get_approval(invoice_id)[-1]
@@ -429,9 +479,11 @@ def test_revocation_during_signing_blocks_atomic_payment_authorization(desk, mon
     assert checker.post(f"/invoices/{invoice_id}/approval", json=body).status_code == 200
     workflow = desk[0].state.workflow
     original = workflow.signer.sign
+
     def revoke_then_sign(permit):
         workflow.store.auth_revoke_subject(desk[1].oidc_issuer, subject, "admin", int(time.time()))
         return original(permit)
+
     monkeypatch.setattr(workflow.signer, "sign", revoke_then_sign)
     response = signed(desk, "payer").post(f"/invoices/{invoice_id}/payment")
     assert response.status_code == 409
@@ -463,7 +515,8 @@ def test_oidc_configuration_disallows_insecure_urls_and_mixed_approval_roles(des
         {"oidc_subject_roles": {"person": ("operator", "approver")}},
         {"oidc_subject_roles": {"person": ("payer", "approver")}},
         {"oidc_subject_roles": {"person": ("admin", "approver")}},
-        {"oidc_subject_roles": {}}, {"oidc_mfa_values": ()},
+        {"oidc_subject_roles": {}},
+        {"oidc_mfa_values": ()},
         {"environment": "production", "auth_mode": "testnet_tokens"},
     ]:
         with pytest.raises(ValidationError):
@@ -472,7 +525,12 @@ def test_oidc_configuration_disallows_insecure_urls_and_mixed_approval_roles(des
 
 @pytest.mark.parametrize("provider", ["circle", "local"])
 def test_external_provider_does_not_inherit_unauthenticated_demo_access(tmp_path, provider):
-    settings = Settings(_env_file=None, database_path=tmp_path / "closed.sqlite3",
-                        payment_provider=provider, auth_mode="demo", api_key="legacy")
+    settings = Settings(
+        _env_file=None,
+        database_path=tmp_path / "closed.sqlite3",
+        payment_provider=provider,
+        auth_mode="demo",
+        api_key="legacy",
+    )
     client = TestClient(create_app(settings=settings))
     assert client.get("/invoices", headers={"X-API-Key": "legacy"}).status_code == 503

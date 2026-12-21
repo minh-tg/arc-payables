@@ -1,4 +1,5 @@
 """One mock worker pass in a temporary directory, and the refusal that keeps it mock."""
+
 from __future__ import annotations
 
 import json
@@ -48,9 +49,7 @@ def _clean_env(**overrides: str) -> dict[str, str]:
 
 
 def _run(env: dict[str, str], **kwargs):
-    return subprocess.run(
-        ["bash", str(SCRIPT)], capture_output=True, text=True, env=env, **kwargs
-    )
+    return subprocess.run(["bash", str(SCRIPT)], capture_output=True, text=True, env=env, **kwargs)
 
 
 def test_the_demo_runs_a_real_mock_pass_and_removes_its_temporary_files(tmp_path):

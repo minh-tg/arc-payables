@@ -71,7 +71,9 @@ def test_a_submission_still_in_flight_is_left_alone(runtime):
 @pytest.mark.parametrize("status", ["NOT_SUBMITTED", "APPROVE_SUBMITTED", "GUARD_SUBMITTED"])
 def test_every_unfinished_submission_status_is_resumable_once_stale(runtime, status):
     invoice_id = _crash_during_submission(runtime)
-    runtime["store"].update_payment(invoice_id, {"confirmation_status": status}, WorkflowState.SUBMITTED.value, "TEST_SETUP")
+    runtime["store"].update_payment(
+        invoice_id, {"confirmation_status": status}, WorkflowState.SUBMITTED.value, "TEST_SETUP"
+    )
     _age_payment(runtime, invoice_id, runtime["settings"].payment_resume_after_seconds + 1)
 
     worker.run_pass(runtime["workflow"])

@@ -152,7 +152,10 @@ def test_a_replayed_permit_is_refused_by_the_guard(tmp_path, chain):
         before = chain.erc20_balance(SUPPLIER)
         replay = provider.submit_authorized(stored)
         assert replay.status.value in {"UNCERTAIN", "FAILED"}
-        assert replay.failure_code in {"ONCHAIN_PAYMENT_ALREADY_USED", "ONCHAIN_PAYMENT_USED_HASH_REQUIRES_RECONCILIATION"}
+        assert replay.failure_code in {
+            "ONCHAIN_PAYMENT_ALREADY_USED",
+            "ONCHAIN_PAYMENT_USED_HASH_REQUIRES_RECONCILIATION",
+        }
         assert chain.erc20_balance(SUPPLIER) == before
     finally:
         provider.close()
@@ -385,8 +388,8 @@ def test_native_gas_is_converted_to_six_decimal_units():
     """
     convert = LocalKeyPaymentProvider._fee_units
     # A real Arc Testnet receipt: 166,096 gas at 21 gwei.
-    assert convert(3_488_016_000_000_000) == 3489   # 0.003488016 USDC, rounded up
-    assert convert(10**12) == 1                     # the smallest representable unit
-    assert convert(10**12 - 1) == 1                 # rounded up, never down to zero
+    assert convert(3_488_016_000_000_000) == 3489  # 0.003488016 USDC, rounded up
+    assert convert(10**12) == 1  # the smallest representable unit
+    assert convert(10**12 - 1) == 1  # rounded up, never down to zero
     assert convert(1) == 1
     assert convert(0) == 0

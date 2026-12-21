@@ -170,9 +170,7 @@ class SQLiteEvidenceStore:
                 )
                 for path in sorted(migrations.glob("*.sql")):
                     version = path.name
-                    seen = connection.execute(
-                        "SELECT 1 FROM schema_migrations WHERE version=?", (version,)
-                    ).fetchone()
+                    seen = connection.execute("SELECT 1 FROM schema_migrations WHERE version=?", (version,)).fetchone()
                     if seen:
                         continue
                     buffer = ""
@@ -270,7 +268,9 @@ class SQLiteEvidenceStore:
                 if previous:
                     if previous["request_hash"] != request_hash:
                         raise ValueError("Idempotency-Key was already used with a different request")
-                    record = connection.execute("SELECT data_json FROM invoices WHERE id=?", (previous["resource_id"],)).fetchone()
+                    record = connection.execute(
+                        "SELECT data_json FROM invoices WHERE id=?", (previous["resource_id"],)
+                    ).fetchone()
                     connection.commit()
                     return invoice_from_dict(json.loads(record["data_json"])), False
 
@@ -280,8 +280,12 @@ class SQLiteEvidenceStore:
                 ).fetchone()
                 if existing:
                     existing_data = json.loads(existing["data_json"])
-                    existing_fingerprint = {key: value for key, value in existing_data.items() if key not in {"id", "created_at"}}
-                    duplicate_same = hashlib.sha256(canonical_json(existing_fingerprint).encode()).hexdigest() == request_hash
+                    existing_fingerprint = {
+                        key: value for key, value in existing_data.items() if key not in {"id", "created_at"}
+                    }
+                    duplicate_same = (
+                        hashlib.sha256(canonical_json(existing_fingerprint).encode()).hexdigest() == request_hash
+                    )
                     if not duplicate_same:
                         raise ValueError("Supplier invoice number already exists with conflicting invoice data")
                     connection.execute(
@@ -294,13 +298,26 @@ class SQLiteEvidenceStore:
                 now = utcnow().isoformat()
                 connection.execute(
                     "INSERT INTO invoices(id,supplier_id,invoice_number,data_json,state,updated_at) VALUES(?,?,?,?,?,?)",
-                    (invoice.id, invoice.supplier_id, invoice.invoice_number, canonical_json(raw), WorkflowState.RECEIVED.value, now),
+                    (
+                        invoice.id,
+                        invoice.supplier_id,
+                        invoice.invoice_number,
+                        canonical_json(raw),
+                        WorkflowState.RECEIVED.value,
+                        now,
+                    ),
                 )
                 connection.execute(
                     "INSERT INTO request_idempotency(scope,idempotency_key,request_hash,resource_id,created_at) VALUES ('create_invoice',?,?,?,?)",
                     (idempotency_key, request_hash, invoice.id, now),
                 )
-                self._append_event(connection, invoice.id, "INVOICE_RECEIVED", WorkflowState.RECEIVED.value, {"source_document_hash": invoice.source_document_hash})
+                self._append_event(
+                    connection,
+                    invoice.id,
+                    "INVOICE_RECEIVED",
+                    WorkflowState.RECEIVED.value,
+                    {"source_document_hash": invoice.source_document_hash},
+                )
                 connection.commit()
                 return invoice, True
             except Exception:
@@ -360,9 +377,7 @@ class SQLiteEvidenceStore:
                 connection.commit()
             except sqlite3.IntegrityError as exc:
                 connection.rollback()
-                raise DuplicateInvoiceNumber(
-                    "another invoice already uses this supplier invoice number"
-                ) from exc
+                raise DuplicateInvoiceNumber("another invoice already uses this supplier invoice number") from exc
             except Exception:
                 connection.rollback()
                 raise
@@ -398,16 +413,38 @@ class SQLiteEvidenceStore:
                     "SELECT state FROM payments WHERE invoice_id=?", (invoice_id,)
                 ).fetchone()
                 effective_state = state
-                if existing_payment and state in DECISION_STATES and existing_payment["state"] != WorkflowState.FAILED.value:
+                if (
+                    existing_payment
+                    and state in DECISION_STATES
+                    and existing_payment["state"] != WorkflowState.FAILED.value
+                ):
                     # An authorization or settlement outranks a decision state. Without this,
                     # a concurrently re-evaluated invoice would report ELIGIBLE after its
                     # payment had already been confirmed and recorded in the ERP.
                     effective_state = existing_payment["state"]
                 connection.execute(
                     "UPDATE invoices SET decision_json=?, evidence_snapshot_json=?, state=?, updated_at=? WHERE id=?",
-                    (canonical_json(decision), canonical_json(evidence_snapshot), effective_state, utcnow().isoformat(), invoice_id),
+                    (
+                        canonical_json(decision),
+                        canonical_json(evidence_snapshot),
+                        effective_state,
+                        utcnow().isoformat(),
+                        invoice_id,
+                    ),
                 )
-                self._append_event(connection, invoice_id, "DECISION_RECORDED", effective_state, {"action": decision["action"], "evidence_hash": decision["evidence_hash"], "policy_version": decision["policy_version"], "checks": decision["policy_checks"], "advisory": decision.get("advisory")})
+                self._append_event(
+                    connection,
+                    invoice_id,
+                    "DECISION_RECORDED",
+                    effective_state,
+                    {
+                        "action": decision["action"],
+                        "evidence_hash": decision["evidence_hash"],
+                        "policy_version": decision["policy_version"],
+                        "checks": decision["policy_checks"],
+                        "advisory": decision.get("advisory"),
+                    },
+                )
                 connection.commit()
             except Exception:
                 connection.rollback()
@@ -417,7 +454,9 @@ class SQLiteEvidenceStore:
         with self._connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
             try:
-                connection.execute("UPDATE invoices SET state=?, updated_at=? WHERE id=?", (state, utcnow().isoformat(), invoice_id))
+                connection.execute(
+                    "UPDATE invoices SET state=?, updated_at=? WHERE id=?", (state, utcnow().isoformat(), invoice_id)
+                )
                 self._append_event(connection, invoice_id, event_type, state, payload or {})
                 connection.commit()
             except Exception:
@@ -426,8 +465,10 @@ class SQLiteEvidenceStore:
 
     @staticmethod
     def _auth_assert_not_revoked(connection, actor: dict) -> None:
-        if connection.execute("SELECT 1 FROM auth_revoked_subjects WHERE issuer=? AND subject=?",
-                              (actor.get("issuer"), actor.get("subject"))).fetchone():
+        if connection.execute(
+            "SELECT 1 FROM auth_revoked_subjects WHERE issuer=? AND subject=?",
+            (actor.get("issuer"), actor.get("subject")),
+        ).fetchone():
             raise ReviewerRevoked("Reviewer identity was revoked")
 
     def record_approval(self, invoice_id: str, approval: dict) -> None:
@@ -443,10 +484,16 @@ class SQLiteEvidenceStore:
                     "UPDATE invoices SET approval_json=?, updated_at=? WHERE id=?",
                     (canonical_json(prior), utcnow().isoformat(), invoice_id),
                 )
-                payload = {"reviewer": approval["reviewer"], "approved": approval["approved"], "acknowledged_checks": approval["acknowledged_checks"]}
+                payload = {
+                    "reviewer": approval["reviewer"],
+                    "approved": approval["approved"],
+                    "acknowledged_checks": approval["acknowledged_checks"],
+                }
                 if approval.get("reviewer_identity"):
                     payload["reviewer_identity"] = approval["reviewer_identity"]
-                self._append_event(connection, invoice_id, "HUMAN_APPROVAL_RECORDED", self._state(connection, invoice_id), payload)
+                self._append_event(
+                    connection, invoice_id, "HUMAN_APPROVAL_RECORDED", self._state(connection, invoice_id), payload
+                )
                 connection.commit()
             except Exception:
                 connection.rollback()
@@ -465,8 +512,13 @@ class SQLiteEvidenceStore:
                 row = connection.execute("SELECT state FROM invoices WHERE id=?", (invoice_id,)).fetchone()
                 self._auth_assert_not_revoked(connection, actor)
                 if row is not None:
-                    self._append_event(connection, invoice_id, "AUTHENTICATED_ACTION_REQUESTED", row["state"],
-                                       {"action": action, "identity": actor})
+                    self._append_event(
+                        connection,
+                        invoice_id,
+                        "AUTHENTICATED_ACTION_REQUESTED",
+                        row["state"],
+                        {"action": action, "identity": actor},
+                    )
                 connection.commit()
             except Exception:
                 connection.rollback()
@@ -479,8 +531,10 @@ class SQLiteEvidenceStore:
                 connection.execute("DELETE FROM auth_login_states WHERE expires_at<=?", (now,))
                 if connection.execute("SELECT COUNT(*) FROM auth_login_states").fetchone()[0] >= 1000:
                     raise RuntimeError("Too many pending logins")
-                connection.execute("INSERT INTO auth_login_states(state_hash,nonce_hash,verifier,expires_at,browser_hash) VALUES (?,?,?,?,?)",
-                                   (state_hash, nonce_hash, verifier, now + 300, browser_hash))
+                connection.execute(
+                    "INSERT INTO auth_login_states(state_hash,nonce_hash,verifier,expires_at,browser_hash) VALUES (?,?,?,?,?)",
+                    (state_hash, nonce_hash, verifier, now + 300, browser_hash),
+                )
                 connection.commit()
             except Exception:
                 connection.rollback()
@@ -490,8 +544,10 @@ class SQLiteEvidenceStore:
         with self._connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
             try:
-                row = connection.execute("SELECT * FROM auth_login_states WHERE state_hash=? AND browser_hash=? AND expires_at>?",
-                                         (state_hash, browser_hash, now)).fetchone()
+                row = connection.execute(
+                    "SELECT * FROM auth_login_states WHERE state_hash=? AND browser_hash=? AND expires_at>?",
+                    (state_hash, browser_hash, now),
+                ).fetchone()
                 if row is not None:
                     connection.execute("DELETE FROM auth_login_states WHERE state_hash=?", (state_hash,))
                 connection.commit()
@@ -502,17 +558,23 @@ class SQLiteEvidenceStore:
 
     def auth_subject_revoked(self, issuer: str, subject: str) -> bool:
         with self._connect() as connection:
-            return connection.execute("SELECT 1 FROM auth_revoked_subjects WHERE issuer=? AND subject=?",
-                                      (issuer, subject)).fetchone() is not None
+            return (
+                connection.execute(
+                    "SELECT 1 FROM auth_revoked_subjects WHERE issuer=? AND subject=?", (issuer, subject)
+                ).fetchone()
+                is not None
+            )
 
-    def auth_create_session(self, session_hash: str, issuer: str, subject: str,
-                            authenticated_at: int, expires_at: int, now: int) -> None:
+    def auth_create_session(
+        self, session_hash: str, issuer: str, subject: str, authenticated_at: int, expires_at: int, now: int
+    ) -> None:
         with self._connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
             try:
                 connection.execute("DELETE FROM auth_sessions WHERE expires_at<=?", (now,))
-                if connection.execute("SELECT 1 FROM auth_revoked_subjects WHERE issuer=? AND subject=?",
-                                      (issuer, subject)).fetchone():
+                if connection.execute(
+                    "SELECT 1 FROM auth_revoked_subjects WHERE issuer=? AND subject=?", (issuer, subject)
+                ).fetchone():
                     raise ValueError("Identity revoked")
                 if connection.execute("SELECT COUNT(*) FROM auth_sessions").fetchone()[0] >= 10000:
                     raise RuntimeError("Too many sessions")
@@ -529,8 +591,10 @@ class SQLiteEvidenceStore:
                         "  ORDER BY authenticated_at ASC, session_hash ASC LIMIT ?)",
                         (issuer, subject, per_subject - MAX_SESSIONS_PER_SUBJECT + 1),
                     )
-                connection.execute("INSERT INTO auth_sessions VALUES (?,?,?,?,?)",
-                                   (session_hash, issuer, subject, authenticated_at, expires_at))
+                connection.execute(
+                    "INSERT INTO auth_sessions VALUES (?,?,?,?,?)",
+                    (session_hash, issuer, subject, authenticated_at, expires_at),
+                )
                 connection.commit()
             except Exception:
                 connection.rollback()
@@ -541,7 +605,8 @@ class SQLiteEvidenceStore:
             row = connection.execute(
                 "SELECT s.* FROM auth_sessions s LEFT JOIN auth_revoked_subjects r "
                 "ON r.issuer=s.issuer AND r.subject=s.subject "
-                "WHERE s.session_hash=? AND s.expires_at>? AND r.subject IS NULL", (session_hash, now)
+                "WHERE s.session_hash=? AND s.expires_at>? AND r.subject IS NULL",
+                (session_hash, now),
             ).fetchone()
         return dict(row) if row else None
 
@@ -553,9 +618,11 @@ class SQLiteEvidenceStore:
         with self._connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
             try:
-                connection.execute("INSERT INTO auth_revoked_subjects VALUES (?,?,?,?) "
-                                   "ON CONFLICT(issuer,subject) DO UPDATE SET revoked_by=excluded.revoked_by,revoked_at=excluded.revoked_at",
-                                   (issuer, subject, actor, now))
+                connection.execute(
+                    "INSERT INTO auth_revoked_subjects VALUES (?,?,?,?) "
+                    "ON CONFLICT(issuer,subject) DO UPDATE SET revoked_by=excluded.revoked_by,revoked_at=excluded.revoked_at",
+                    (issuer, subject, actor, now),
+                )
                 connection.execute("DELETE FROM auth_sessions WHERE issuer=? AND subject=?", (issuer, subject))
                 connection.commit()
             except Exception:
@@ -571,9 +638,11 @@ class SQLiteEvidenceStore:
     def _authorization_count(connection: sqlite3.Connection) -> int:
         # Archived attempts count too: replacing a failed attempt moves a row, and a count that
         # stayed level across a new authorization would let a stale balance check pass.
-        return int(connection.execute(
-            "SELECT (SELECT COUNT(*) FROM payments) + (SELECT COUNT(*) FROM payment_attempts)"
-        ).fetchone()[0])
+        return int(
+            connection.execute(
+                "SELECT (SELECT COUNT(*) FROM payments) + (SELECT COUNT(*) FROM payment_attempts)"
+            ).fetchone()[0]
+        )
 
     def payment_attempts(self, invoice_id: str) -> list[dict]:
         """Earlier attempts a new permit replaced, oldest first."""
@@ -584,16 +653,25 @@ class SQLiteEvidenceStore:
             ).fetchall()
         return [json.loads(row["record_json"]) for row in rows]
 
-    def create_payment(self, invoice_id: str, payment: dict, *, expected_revision: int | None = None,
-                       expected_invoice_hash: str | None = None, expected_approval: list | None = None,
-                       expected_reviewers: list[dict] | None = None,
-                       expected_requester: dict | None = None,
-                       expected_session_hash: str | None = None,
-                       replaces_failed_payment_id: str | None = None) -> tuple[dict, bool]:
+    def create_payment(
+        self,
+        invoice_id: str,
+        payment: dict,
+        *,
+        expected_revision: int | None = None,
+        expected_invoice_hash: str | None = None,
+        expected_approval: list | None = None,
+        expected_reviewers: list[dict] | None = None,
+        expected_requester: dict | None = None,
+        expected_session_hash: str | None = None,
+        replaces_failed_payment_id: str | None = None,
+    ) -> tuple[dict, bool]:
         with self._connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
             try:
-                existing = connection.execute("SELECT payment_id,record_json,state FROM payments WHERE invoice_id=?", (invoice_id,)).fetchone()
+                existing = connection.execute(
+                    "SELECT payment_id,record_json,state FROM payments WHERE invoice_id=?", (invoice_id,)
+                ).fetchone()
                 if existing and not (
                     replaces_failed_payment_id
                     and existing["payment_id"] == replaces_failed_payment_id
@@ -617,18 +695,25 @@ class SQLiteEvidenceStore:
                     ).fetchone()
                     if pending:
                         raise ValueError("Reconcile pending treasury authorizations before new spending")
-                    current = connection.execute("SELECT state,decision_json,data_json,approval_json FROM invoices WHERE id=?", (invoice_id,)).fetchone()
+                    current = connection.execute(
+                        "SELECT state,decision_json,data_json,approval_json FROM invoices WHERE id=?", (invoice_id,)
+                    ).fetchone()
                     decision = json.loads(current["decision_json"] or "{}") if current else {}
                     invoice_data = json.loads(current["data_json"]) if current else {}
                     invoice_data.pop("id", None)
                     invoice_data.pop("created_at", None)
                     current_hash = hashlib.sha256(canonical_json(invoice_data).encode()).hexdigest()
-                    current_approval = json.loads(current["approval_json"]) if current and current["approval_json"] else None
-                    if (not current or current["state"] != WorkflowState.ELIGIBLE.value
-                            or current_hash != expected_invoice_hash
-                            or current_approval != expected_approval
-                            or decision.get("action") != "PAY_NOW"
-                            or decision.get("evidence_hash") != payment["decision_evidence_hash"]):
+                    current_approval = (
+                        json.loads(current["approval_json"]) if current and current["approval_json"] else None
+                    )
+                    if (
+                        not current
+                        or current["state"] != WorkflowState.ELIGIBLE.value
+                        or current_hash != expected_invoice_hash
+                        or current_approval != expected_approval
+                        or decision.get("action") != "PAY_NOW"
+                        or decision.get("evidence_hash") != payment["decision_evidence_hash"]
+                    ):
                         raise ValueError("Invoice decision changed during prepayment checks")
                 for actor in expected_reviewers or []:
                     self._auth_assert_not_revoked(connection, actor)
@@ -636,7 +721,12 @@ class SQLiteEvidenceStore:
                     self._auth_assert_not_revoked(connection, expected_requester)
                     session = connection.execute(
                         "SELECT 1 FROM auth_sessions WHERE session_hash=? AND issuer=? AND subject=? AND expires_at>?",
-                        (expected_session_hash, expected_requester["issuer"], expected_requester["subject"], int(time.time())),
+                        (
+                            expected_session_hash,
+                            expected_requester["issuer"],
+                            expected_requester["subject"],
+                            int(time.time()),
+                        ),
                     ).fetchone()
                     if session is None:
                         raise ValueError("Requesting identity session ended before authorization")
@@ -647,17 +737,49 @@ class SQLiteEvidenceStore:
                     archived["confirmation_status"] = "FAILED"
                     connection.execute(
                         "INSERT INTO payment_attempts(payment_id,invoice_id,record_json,state,archived_at) VALUES(?,?,?,?,?)",
-                        (existing["payment_id"], invoice_id, canonical_json(archived), existing["state"], utcnow().isoformat()),
+                        (
+                            existing["payment_id"],
+                            invoice_id,
+                            canonical_json(archived),
+                            existing["state"],
+                            utcnow().isoformat(),
+                        ),
                     )
                     connection.execute("DELETE FROM payments WHERE payment_id=?", (existing["payment_id"],))
-                    self._append_event(connection, invoice_id, "PAYMENT_ATTEMPT_ARCHIVED", WorkflowState.FAILED.value,
-                                       {"payment_id": existing["payment_id"], "replaced_by": payment["payment_id"]})
+                    self._append_event(
+                        connection,
+                        invoice_id,
+                        "PAYMENT_ATTEMPT_ARCHIVED",
+                        WorkflowState.FAILED.value,
+                        {"payment_id": existing["payment_id"], "replaced_by": payment["payment_id"]},
+                    )
                 connection.execute(
                     "INSERT INTO payments(payment_id,invoice_id,idempotency_key,record_json,state,updated_at) VALUES(?,?,?,?,?,?)",
-                    (payment["payment_id"], invoice_id, payment["idempotency_key"], canonical_json(payment), payment["state"], utcnow().isoformat()),
+                    (
+                        payment["payment_id"],
+                        invoice_id,
+                        payment["idempotency_key"],
+                        canonical_json(payment),
+                        payment["state"],
+                        utcnow().isoformat(),
+                    ),
                 )
-                connection.execute("UPDATE invoices SET state=?, updated_at=? WHERE id=?", (WorkflowState.AUTHORIZED.value, utcnow().isoformat(), invoice_id))
-                self._append_event(connection, invoice_id, "PAYMENT_AUTHORIZED", WorkflowState.AUTHORIZED.value, {"payment_id": payment["payment_id"], "permit_id": payment["permit"]["payment_id"], "evidence_hash": payment["permit"]["evidence_hash"], "authorized_by": payment.get("authorized_by")})
+                connection.execute(
+                    "UPDATE invoices SET state=?, updated_at=? WHERE id=?",
+                    (WorkflowState.AUTHORIZED.value, utcnow().isoformat(), invoice_id),
+                )
+                self._append_event(
+                    connection,
+                    invoice_id,
+                    "PAYMENT_AUTHORIZED",
+                    WorkflowState.AUTHORIZED.value,
+                    {
+                        "payment_id": payment["payment_id"],
+                        "permit_id": payment["permit"]["payment_id"],
+                        "evidence_hash": payment["permit"]["evidence_hash"],
+                        "authorized_by": payment.get("authorized_by"),
+                    },
+                )
                 connection.commit()
                 return payment, True
             except Exception:
@@ -705,12 +827,22 @@ class SQLiteEvidenceStore:
                 ).fetchone()
         return (row["invoice_id"], json.loads(row["record_json"])) if row else None
 
-    def update_payment(self, invoice_id: str, updates: dict, state: str, event_type: str, payload: dict | None = None,
-                       *, expected_payment_id: str | None = None) -> None:
+    def update_payment(
+        self,
+        invoice_id: str,
+        updates: dict,
+        state: str,
+        event_type: str,
+        payload: dict | None = None,
+        *,
+        expected_payment_id: str | None = None,
+    ) -> None:
         with self._connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
             try:
-                row = connection.execute("SELECT payment_id,record_json FROM payments WHERE invoice_id=?", (invoice_id,)).fetchone()
+                row = connection.execute(
+                    "SELECT payment_id,record_json FROM payments WHERE invoice_id=?", (invoice_id,)
+                ).fetchone()
                 if not row:
                     raise ValueError("Payment authorization does not exist")
                 if expected_payment_id is not None and row["payment_id"] != expected_payment_id:
@@ -723,15 +855,24 @@ class SQLiteEvidenceStore:
                     "UPDATE payments SET record_json=?, state=?, updated_at=? WHERE invoice_id=?",
                     (canonical_json(record), state, utcnow().isoformat(), invoice_id),
                 )
-                connection.execute("UPDATE invoices SET state=?, updated_at=? WHERE id=?", (state, utcnow().isoformat(), invoice_id))
+                connection.execute(
+                    "UPDATE invoices SET state=?, updated_at=? WHERE id=?", (state, utcnow().isoformat(), invoice_id)
+                )
                 self._append_event(connection, invoice_id, event_type, state, payload or {})
                 connection.commit()
             except Exception:
                 connection.rollback()
                 raise
 
-    def claim_circle_notification(self, notification_id: str, key_id: str, event_type: str, outcome: str,
-                                  provider_transaction_id: str | None = None, invoice_id: str | None = None) -> bool:
+    def claim_circle_notification(
+        self,
+        notification_id: str,
+        key_id: str,
+        event_type: str,
+        outcome: str,
+        provider_transaction_id: str | None = None,
+        invoice_id: str | None = None,
+    ) -> bool:
         """Record one Circle notification id, returning False when it was already claimed.
 
         INSERT OR IGNORE on the primary key is the replay guard: two deliveries of the same id
@@ -746,7 +887,15 @@ class SQLiteEvidenceStore:
                     "INSERT OR IGNORE INTO circle_notifications"
                     "(notification_id,key_id,event_type,provider_transaction_id,invoice_id,outcome,received_at) "
                     "VALUES(?,?,?,?,?,?,?)",
-                    (notification_id, key_id, event_type, provider_transaction_id, invoice_id, outcome, utcnow().isoformat()),
+                    (
+                        notification_id,
+                        key_id,
+                        event_type,
+                        provider_transaction_id,
+                        invoice_id,
+                        outcome,
+                        utcnow().isoformat(),
+                    ),
                 )
                 connection.commit()
             except Exception:
@@ -759,7 +908,9 @@ class SQLiteEvidenceStore:
         with self._connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
             try:
-                row = connection.execute("SELECT record_json,state FROM payments WHERE invoice_id=?", (invoice_id,)).fetchone()
+                row = connection.execute(
+                    "SELECT record_json,state FROM payments WHERE invoice_id=?", (invoice_id,)
+                ).fetchone()
                 if not row:
                     connection.rollback()
                     return False
@@ -768,7 +919,10 @@ class SQLiteEvidenceStore:
                 # payment entry already exists: the network-fee expense is a second document, and a
                 # retry after that one failed must be allowed to finish the job. The state records
                 # whether the writeback is finished, so that is what this checks.
-                if row["state"] == WorkflowState.ERP_RECORDED.value or record.get("state") == WorkflowState.ERP_RECORDED.value:
+                if (
+                    row["state"] == WorkflowState.ERP_RECORDED.value
+                    or record.get("state") == WorkflowState.ERP_RECORDED.value
+                ):
                     connection.rollback()
                     return False
                 claimed_at = record.get("erp_claimed_at")
@@ -931,8 +1085,13 @@ class SQLiteEvidenceStore:
                     (plan_id, utcnow().isoformat(), invoice_id, digest, canonical_json(plan), "recorded"),
                 )
                 if invoice_id:
-                    self._append_event(connection, invoice_id, "PAYMENT_PLAN_RECORDED", self._state(connection, invoice_id),
-                                       {"plan_id": plan_id, "digest": digest, "plan": plan})
+                    self._append_event(
+                        connection,
+                        invoice_id,
+                        "PAYMENT_PLAN_RECORDED",
+                        self._state(connection, invoice_id),
+                        {"plan_id": plan_id, "digest": digest, "plan": plan},
+                    )
                 connection.commit()
             except Exception:
                 connection.rollback()
@@ -946,7 +1105,9 @@ class SQLiteEvidenceStore:
         with self._connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
             try:
-                row = connection.execute("SELECT invoice_id,status FROM payment_plans WHERE id=?", (plan_id,)).fetchone()
+                row = connection.execute(
+                    "SELECT invoice_id,status FROM payment_plans WHERE id=?", (plan_id,)
+                ).fetchone()
                 if row is None or row["status"] != "recorded":
                     raise ValueError("Only an open recorded payment plan can be finished")
                 connection.execute(
@@ -954,8 +1115,13 @@ class SQLiteEvidenceStore:
                     (status, canonical_json(outcome), utcnow().isoformat(), plan_id),
                 )
                 if row["invoice_id"]:
-                    self._append_event(connection, row["invoice_id"], "PAYMENT_PLAN_FINISHED", self._state(connection, row["invoice_id"]),
-                                       {"plan_id": plan_id, "status": status, "outcome": outcome})
+                    self._append_event(
+                        connection,
+                        row["invoice_id"],
+                        "PAYMENT_PLAN_FINISHED",
+                        self._state(connection, row["invoice_id"]),
+                        {"plan_id": plan_id, "status": status, "outcome": outcome},
+                    )
                 connection.commit()
             except Exception:
                 connection.rollback()
@@ -966,9 +1132,18 @@ class SQLiteEvidenceStore:
             rows = connection.execute(
                 "SELECT * FROM payment_plans ORDER BY created_at DESC,id DESC LIMIT ?", (max(1, min(limit, 100)),)
             ).fetchall()
-        return [{"id": row["id"], "created_at": row["created_at"], "finished_at": row["finished_at"],
-                 "digest": row["digest"], "plan": json.loads(row["plan_json"]), "status": row["status"],
-                 "outcome": json.loads(row["outcome_json"])} for row in rows]
+        return [
+            {
+                "id": row["id"],
+                "created_at": row["created_at"],
+                "finished_at": row["finished_at"],
+                "digest": row["digest"],
+                "plan": json.loads(row["plan_json"]),
+                "status": row["status"],
+                "outcome": json.loads(row["outcome_json"]),
+            }
+            for row in rows
+        ]
 
     def open_case(self, invoice_id: str, fingerprint: str, items: list[dict]) -> bool:
         """Insert a case for this invoice unless one already exists. Returns whether it was created.
@@ -1222,7 +1397,9 @@ class SQLiteEvidenceStore:
 
     def get_fixture(self, kind: str, key: str) -> dict | None:
         with self._connect() as connection:
-            row = connection.execute("SELECT data_json FROM fixtures WHERE kind=? AND fixture_key=?", (kind, key)).fetchone()
+            row = connection.execute(
+                "SELECT data_json FROM fixtures WHERE kind=? AND fixture_key=?", (kind, key)
+            ).fetchone()
         return json.loads(row["data_json"]) if row else None
 
     def list_fixtures(self, kind: str) -> list[dict]:
@@ -1232,9 +1409,7 @@ class SQLiteEvidenceStore:
         key cannot do. Insertion order keeps a pass deterministic and repeatable.
         """
         with self._connect() as connection:
-            rows = connection.execute(
-                "SELECT data_json FROM fixtures WHERE kind=? ORDER BY rowid", (kind,)
-            ).fetchall()
+            rows = connection.execute("SELECT data_json FROM fixtures WHERE kind=? ORDER BY rowid", (kind,)).fetchall()
         return [json.loads(row["data_json"]) for row in rows]
 
     def record_receivable(self, receivable: dict) -> dict:
@@ -1305,7 +1480,9 @@ class SQLiteEvidenceStore:
         row = connection.execute("SELECT state FROM invoices WHERE id=?", (invoice_id,)).fetchone()
         return row["state"] if row else WorkflowState.RECEIVED.value
 
-    def _append_event(self, connection: sqlite3.Connection, invoice_id: str, event_type: str, state: str, payload: dict) -> None:
+    def _append_event(
+        self, connection: sqlite3.Connection, invoice_id: str, event_type: str, state: str, payload: dict
+    ) -> None:
         """Append one hash-linked entry. Must run inside the caller's BEGIN IMMEDIATE block.
 
         Reading the head and inserting in the same transaction is what keeps the chain from
@@ -1332,5 +1509,15 @@ class SQLiteEvidenceStore:
         connection.execute(
             "INSERT INTO audit_events(invoice_id,event_type,state,payload_json,created_at,prev_hash,event_hash,signature,signer) "
             "VALUES(?,?,?,?,?,?,?,?,?)",
-            (invoice_id, event_type, state, event["payload_json"], created_at, prev_hash, event_hash, signature, signer),
+            (
+                invoice_id,
+                event_type,
+                state,
+                event["payload_json"],
+                created_at,
+                prev_hash,
+                event_hash,
+                signature,
+                signer,
+            ),
         )

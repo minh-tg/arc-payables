@@ -51,19 +51,14 @@ def test_tracked_markdown_includes_the_readme_and_docs():
 
 def test_no_relative_link_is_dead():
     known = tracked()
-    found = {
-        page.relative_to(ROOT).as_posix(): dead_links(page, known)
-        for page in tracked_markdown()
-    }
+    found = {page.relative_to(ROOT).as_posix(): dead_links(page, known) for page in tracked_markdown()}
     assert {page: links for page, links in found.items() if links} == {}
 
 
 def test_a_dead_link_is_reported(tmp_path):
     page = tmp_path / "page.md"
     (tmp_path / "there.md").write_text("x")
-    page.write_text(
-        "[ok](there.md) [gone](missing.md#part) [web](https://example.com) [here](#top)"
-    )
+    page.write_text("[ok](there.md) [gone](missing.md#part) [web](https://example.com) [here](#top)")
     (tmp_path / "ignored.md").write_text("on disk, not tracked")
     page.write_text(page.read_text() + " [local](ignored.md)")
     known = {tmp_path, tmp_path / "there.md"}

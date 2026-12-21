@@ -69,10 +69,16 @@ def _due_today_payable(runtime) -> str:
     from arc_payables.domain import InvoiceLine
 
     payable = seed._erp_payable(
-        external_id="PINV-DUE-TODAY", invoice_number="ACME-DUE-TODAY", amount_units=250 * 10**6,
-        invoice_currency="USD", invoice_date=date.today() - timedelta(days=20), due_date=date.today(),
+        external_id="PINV-DUE-TODAY",
+        invoice_number="ACME-DUE-TODAY",
+        amount_units=250 * 10**6,
+        invoice_currency="USD",
+        invoice_date=date.today() - timedelta(days=20),
+        due_date=date.today(),
         lines=(InvoiceLine("INDUSTRIAL-FILTER", "10", 250 * 10**6, "POL-ACME-2026-001-1", ("PRL-ACME-2026-001-1",)),),
-        purchase_order_ids=("PO-ACME-2026-001",), receipt_ids=("PR-ACME-2026-001",), payment_terms="Net 7",
+        purchase_order_ids=("PO-ACME-2026-001",),
+        receipt_ids=("PR-ACME-2026-001",),
+        payment_terms="Net 7",
     )
     runtime["store"].seed_fixture("erp_payable", "PINV-DUE-TODAY", payable)
     invoice = seed._local_invoice(payable, Decimal("1"), payee_address=seed.APPROVED_WALLET)
@@ -93,8 +99,9 @@ def test_closing_an_expired_permit_lets_other_invoices_be_paid(runtime):
 def test_a_record_parked_by_the_old_rule_is_closed_on_the_next_pass(runtime):
     invoice_id = _authorize_during_outage(runtime)
     _set_expiry(runtime, invoice_id, int(time.time()) - runtime["settings"].permit_expiry_margin_seconds - 1)
-    runtime["store"].update_payment(invoice_id, {"confirmation_status": "EXPIRED_NO_RETRY"},
-                                    WorkflowState.NEEDS_RECONCILIATION.value, "TEST_SETUP")
+    runtime["store"].update_payment(
+        invoice_id, {"confirmation_status": "EXPIRED_NO_RETRY"}, WorkflowState.NEEDS_RECONCILIATION.value, "TEST_SETUP"
+    )
 
     worker.run_pass(runtime["workflow"])
 

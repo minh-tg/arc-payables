@@ -10,9 +10,7 @@ markdown = pytest.importorskip("markdown")
 ROOT = Path(__file__).resolve().parents[1]
 REPO = "https://github.com/minh-tg/arc-payables"
 
-_spec = importlib.util.spec_from_file_location(
-    "mkdocs_hooks", ROOT / "script" / "mkdocs_hooks.py"
-)
+_spec = importlib.util.spec_from_file_location("mkdocs_hooks", ROOT / "script" / "mkdocs_hooks.py")
 hooks = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(hooks)
 
@@ -26,11 +24,7 @@ def render(text, page="how-it-works.md", exists=lambda p: True):
 def warnings(caplog, text, **kwargs):
     with caplog.at_level("WARNING", logger="mkdocs"):
         render(text, **kwargs)
-    return [
-        r.getMessage()
-        for r in caplog.records
-        if r.levelname == "WARNING" and r.name.startswith("mkdocs.")
-    ]
+    return [r.getMessage() for r in caplog.records if r.levelname == "WARNING" and r.name.startswith("mkdocs.")]
 
 
 def test_link_to_a_repository_file_becomes_a_github_url():
@@ -69,21 +63,15 @@ def test_links_inside_docs_root_relative_and_absolute_are_left_alone():
 
 def test_nested_page_resolves_against_its_own_folder():
     assert REPO not in render("[a](../mainnet.md)", page="evidence/notes.md")
-    assert f"{REPO}/blob/main/HISTORY.md" in render(
-        "[b](../../HISTORY.md)", page="evidence/notes.md"
-    )
+    assert f"{REPO}/blob/main/HISTORY.md" in render("[b](../../HISTORY.md)", page="evidence/notes.md")
 
 
 def test_directory_link_uses_the_tree_view():
-    assert f'href="{REPO}/tree/main/deploy"' in render(
-        "[deploy](../deploy/)", page="index.md"
-    )
+    assert f'href="{REPO}/tree/main/deploy"' in render("[deploy](../deploy/)", page="index.md")
 
 
 def test_image_outside_docs_uses_the_raw_file():
-    assert f'src="{REPO}/raw/main/assets/arch.png"' in render(
-        "![Arch](../assets/arch.png)"
-    )
+    assert f'src="{REPO}/raw/main/assets/arch.png"' in render("![Arch](../assets/arch.png)")
 
 
 def test_code_is_not_rewritten_or_checked(caplog):
@@ -99,14 +87,7 @@ def test_missing_repository_file_warns(caplog):
 
 
 def test_svg_image_outside_docs_warns(caplog):
-    assert (
-        len(
-            warnings(
-                caplog, "![a](../assets/arch.svg) ![b](images/ok.svg) ![c](../a.png)"
-            )
-        )
-        == 1
-    )
+    assert len(warnings(caplog, "![a](../assets/arch.svg) ![b](images/ok.svg) ![c](../a.png)")) == 1
 
 
 def test_raw_html_link_outside_docs_warns(caplog):

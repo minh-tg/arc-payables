@@ -101,27 +101,41 @@ def test_pkcs11_factory_fails_closed_without_a_usable_library(tmp_path):
         build_permit_signer(Settings(_env_file=None, signer_backend="pkcs11"))
     with pytest.raises(SignerBackendUnavailable, match="PKCS11_LIB_PATH"):
         build_permit_signer(
-            Settings(_env_file=None, signer_backend="pkcs11", pkcs11_lib_path="/nonexistent/lib.so",
-                     pkcs11_key_label="policy-sign", pkcs11_user_pin="1234")
+            Settings(
+                _env_file=None,
+                signer_backend="pkcs11",
+                pkcs11_lib_path="/nonexistent/lib.so",
+                pkcs11_key_label="policy-sign",
+                pkcs11_user_pin="1234",
+            )
         )
     # A readable path is needed to reach the later checks; the file is not a real library,
     # which is exactly what must be reported rather than silently ignored.
     present = tmp_path / "not-a-library.so"
     present.write_bytes(b"")
     with pytest.raises(SignerBackendUnavailable, match="PKCS11_KEY_LABEL"):
-        build_permit_signer(
-            Settings(_env_file=None, signer_backend="pkcs11", pkcs11_lib_path=str(present))
-        )
+        build_permit_signer(Settings(_env_file=None, signer_backend="pkcs11", pkcs11_lib_path=str(present)))
     with pytest.raises(SignerBackendUnavailable, match="development-only"):
         build_permit_signer(
-            Settings(_env_file=None, signer_backend="pkcs11", pkcs11_lib_path=str(present),
-                     pkcs11_key_label="policy-sign", pkcs11_user_pin="1234", pkcs11_test_backend=True)
+            Settings(
+                _env_file=None,
+                signer_backend="pkcs11",
+                pkcs11_lib_path=str(present),
+                pkcs11_key_label="policy-sign",
+                pkcs11_user_pin="1234",
+                pkcs11_test_backend=True,
+            )
         )
     # A file that is not a loadable PKCS#11 library must fail closed, not be ignored.
     with pytest.raises(Exception):
         build_permit_signer(
-            Settings(_env_file=None, signer_backend="pkcs11", pkcs11_lib_path=str(present),
-                     pkcs11_key_label="policy-sign", pkcs11_user_pin="1234")
+            Settings(
+                _env_file=None,
+                signer_backend="pkcs11",
+                pkcs11_lib_path=str(present),
+                pkcs11_key_label="policy-sign",
+                pkcs11_user_pin="1234",
+            )
         )
 
 

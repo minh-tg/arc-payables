@@ -389,7 +389,12 @@ def test_idempotency_keys_are_uuid_v4_and_reused_across_retries(tmp_path, chain,
     workflow.evaluate(invoice_id)
     workflow.submit_payment(invoice_id)
     stored = store.get_payment(invoice_id)
-    for key in ("idempotency_key", "approve_reset_idempotency_key", "approve_idempotency_key", "payment_idempotency_key"):
+    for key in (
+        "idempotency_key",
+        "approve_reset_idempotency_key",
+        "approve_idempotency_key",
+        "payment_idempotency_key",
+    ):
         assert uuid.UUID(stored[key]).version == 4
     assert stored["payment_idempotency_key"] in circle.state.idempotency_keys
 
@@ -405,7 +410,9 @@ def test_api_flow_against_the_executor_reports_a_real_transaction(tmp_path, chai
     settings, store, provider, workflow, invoice_id, suspicious_id = _workflow(
         tmp_path, chain, api=circle, api_key="test-api-key", auth_mode="testnet_tokens"
     )
-    client = TestClient(create_app(settings=settings, store=store, accounting=workflow.accounting, payment_provider=provider))
+    client = TestClient(
+        create_app(settings=settings, store=store, accounting=workflow.accounting, payment_provider=provider)
+    )
     headers = {"X-API-Key": "test-api-key"}
 
     ready = client.get("/ready")

@@ -74,7 +74,12 @@ def test_approving_the_captured_document_alone_never_makes_it_payable(runtime):
     response = runtime["client"].post(
         f"/invoices/{invoice.id}/approval",
         headers={"X-Approval-Token": REVIEWER_TOKEN},
-        json={"reviewer": "ap-reviewer", "approved": True, "note": "PDF looks fine", "acknowledged_checks": ["erp_link_required"]},
+        json={
+            "reviewer": "ap-reviewer",
+            "approved": True,
+            "note": "PDF looks fine",
+            "acknowledged_checks": ["erp_link_required"],
+        },
     )
     # Approval is not even reachable: a held invoice is not an escalated one, so there is no
     # review path that could acknowledge the missing link away.

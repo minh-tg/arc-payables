@@ -51,9 +51,7 @@ DRAFT_MARKDOWN = re.compile(
     r"(?m)^\s{0,3}(?:#{1,6}(?:\s|$)|>|[-+*]\s|\d+[.)]\s)|`|"
     r"(?:\*{1,2}[^*\n]+\*{1,2}|_{1,2}[^_\n]+_{1,2})"
 )
-DRAFT_CONFUSABLES = frozenset(
-    "АаВвЕеКкМмНнОоРрСсТтУуХхІіЈјЅѕӀӏΑΒΕΖΗΙΚΜΝΟΡΤΥΧαβεζηικμνορτυχ"
-)
+DRAFT_CONFUSABLES = frozenset("АаВвЕеКкМмНнОоРрСсТтУуХхІіЈјЅѕӀӏΑΒΕΖΗΙΚΜΝΟΡΤΥΧαβεζηικμνορτυχ")
 
 #: The deterministic note, used when no planner is configured or the model answer is unusable. The
 #: text names the record to correct and never carries invoice-derived text, which is untrusted.
@@ -142,7 +140,7 @@ def _source_id(code: str, source_type: str, refs: Any, invoice: InvoiceRecord) -
     if source_type == "Supplier":
         for ref in refs:
             if str(ref).startswith("supplier:"):
-                return str(ref)[len("supplier:"):].removesuffix(":wallet")
+                return str(ref)[len("supplier:") :].removesuffix(":wallet")
         return None
     if source_type == "Purchase Invoice":
         return _after(refs, "erp:purchase-invoice:") or invoice.purchase_invoice_id
@@ -152,7 +150,7 @@ def _source_id(code: str, source_type: str, refs: Any, invoice: InvoiceRecord) -
 def _after(refs: Any, prefix: str) -> str | None:
     for ref in refs:
         if str(ref).startswith(prefix):
-            return str(ref)[len(prefix):]
+            return str(ref)[len(prefix) :]
     return None
 
 
@@ -255,7 +253,7 @@ def _repeats_invoice_text(text: str, untrusted: str) -> bool:
         return True
     if len(hostile) < 20:
         return False
-    return any(plain.find(hostile[start:start + 40]) >= 0 for start in range(0, max(0, len(hostile) - 39), 20))
+    return any(plain.find(hostile[start : start + 40]) >= 0 for start in range(0, max(0, len(hostile) - 39), 20))
 
 
 def case_summary(row: dict[str, Any], items: list[dict[str, Any]]) -> dict[str, Any]:
@@ -286,7 +284,10 @@ def case_alert(case: dict[str, Any], items: list[dict[str, Any]], invoice_number
     reviews = [item for item in items if item["fix"] == HUMAN_REVIEW]
     parts: list[str] = []
     if records:
-        named = [f"{item['source_type']} {item['source_id']}" if item["source_id"] else item["source_type"] for item in records]
+        named = [
+            f"{item['source_type']} {item['source_id']}" if item["source_id"] else item["source_type"]
+            for item in records
+        ]
         parts.append(f"{_count(len(records), 'record')} to correct ({', '.join(named)})")
     if reviews:
         parts.append(f"{_count(len(reviews), 'review')} to acknowledge")

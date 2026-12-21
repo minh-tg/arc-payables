@@ -80,7 +80,14 @@ class EvidenceDecisionAgent:
         return AgentRecommendation(
             DecisionAction.PAY_NOW.value,
             "Supplier, invoice, order, receipt, payee, screening, due-date and treasury evidence support payment now.",
-            ("trusted supplier record", "invoice total", "purchase order", "receipt", "treasury balance", "payment terms"),
+            (
+                "trusted supplier record",
+                "invoice total",
+                "purchase order",
+                "receipt",
+                "treasury balance",
+                "payment terms",
+            ),
             decided_by=self.name,
             rationale="Every recorded evidence check passed and the invoice is due within the policy window.",
             confidence="high",
@@ -108,19 +115,41 @@ class EvidenceDecisionAgent:
             observations.append({"code": code, "severity": "judgement", "claim": claim, "detail": detail})
 
         if evidence.duplicate_invoice_id:
-            blocker("duplicate_invoice", "duplicate invoice reference exists", "An accounting invoice already carries this supplier invoice reference.")
+            blocker(
+                "duplicate_invoice",
+                "duplicate invoice reference exists",
+                "An accounting invoice already carries this supplier invoice reference.",
+            )
         if evidence.invoice_status.upper() not in PAYABLE_INVOICE_STATUSES:
-            blocker("invoice_not_payable", "accounting invoice is not in a payable state", f"The accounting invoice state is {evidence.invoice_status}.")
+            blocker(
+                "invoice_not_payable",
+                "accounting invoice is not in a payable state",
+                f"The accounting invoice state is {evidence.invoice_status}.",
+            )
         if not context.get("accounting_source_consistent", False):
-            blocker("source_mismatch", "invoice does not match the linked accounting source", "The captured invoice and the linked accounting payable disagree on amount, currency, supplier, or lines.")
+            blocker(
+                "source_mismatch",
+                "invoice does not match the linked accounting source",
+                "The captured invoice and the linked accounting payable disagree on amount, currency, supplier, or lines.",
+            )
         if evidence.supplier is None:
-            blocker("supplier_missing", "trusted supplier record is missing", "No trusted supplier record was retrieved.")
+            blocker(
+                "supplier_missing", "trusted supplier record is missing", "No trusted supplier record was retrieved."
+            )
         if not evidence.purchase_orders:
-            blocker("missing_purchase_order", "purchase order evidence is missing", "No purchase order supports this invoice.")
+            blocker(
+                "missing_purchase_order",
+                "purchase order evidence is missing",
+                "No purchase order supports this invoice.",
+            )
         if not evidence.receipts:
             blocker("missing_receipt", "receipt evidence is missing", "No receipt covers the invoiced lines.")
         if evidence.supplier and not evidence.supplier.approved_wallet:
-            blocker("wallet_missing", "trusted supplier wallet is missing", "The supplier record carries no approved wallet address.")
+            blocker(
+                "wallet_missing",
+                "trusted supplier wallet is missing",
+                "The supplier record carries no approved wallet address.",
+            )
         if evidence.supplier and evidence.supplier.payment_blocked:
             blocker(
                 "supplier_blocked",
@@ -128,51 +157,85 @@ class EvidenceDecisionAgent:
                 evidence.supplier.blocked_reason or "The accounting system blocks this supplier.",
             )
         if evidence.supplier and not evidence.supplier.wallet_verified:
-            blocker("wallet_unverified", "supplier wallet is unverified", "A human has not verified the supplier's wallet address.")
+            blocker(
+                "wallet_unverified",
+                "supplier wallet is unverified",
+                "A human has not verified the supplier's wallet address.",
+            )
         if evidence.supplier and invoice.invoice_payee_address and evidence.supplier.approved_wallet:
             if invoice.invoice_payee_address.lower() != evidence.supplier.approved_wallet.lower():
-                blocker("payee_mismatch", "invoice payee differs from supplier's trusted wallet", "The invoice names a different payee; only the supplier record may supply a destination.")
+                blocker(
+                    "payee_mismatch",
+                    "invoice payee differs from supplier's trusted wallet",
+                    "The invoice names a different payee; only the supplier record may supply a destination.",
+                )
         if context["screening"].status.value != "CLEAR":
             if context.get("screening_handled_by_limit"):
                 # Configured as a reduced limit rather than a review: the amount check carries the
                 # consequence, so this is context rather than a reason to stop.
-                observations.append({
-                    "code": "screening_reduced_limit",
-                    "severity": "info",
-                    "claim": "address screening is unclear",
-                    "detail": (
-                        f"Address screening returned {context['screening'].status.value}; by configuration this "
-                        "reduces the automatic limit instead of requiring a reviewer."
-                    ),
-                })
+                observations.append(
+                    {
+                        "code": "screening_reduced_limit",
+                        "severity": "info",
+                        "claim": "address screening is unclear",
+                        "detail": (
+                            f"Address screening returned {context['screening'].status.value}; by configuration this "
+                            "reduces the automatic limit instead of requiring a reviewer."
+                        ),
+                    }
+                )
             else:
-                blocker("screening_not_clear", "address screening is not clear", f"Address screening returned {context['screening'].status.value}.")
+                blocker(
+                    "screening_not_clear",
+                    "address screening is not clear",
+                    f"Address screening returned {context['screening'].status.value}.",
+                )
         if not context.get("settlement_supported", False):
-            blocker("unsupported_currency", "invoice currency has no configured settlement conversion", "The invoice currency has no explicit USDC settlement rate.")
+            blocker(
+                "unsupported_currency",
+                "invoice currency has no configured settlement conversion",
+                "The invoice currency has no explicit USDC settlement rate.",
+            )
 
         if context.get("over_limit"):
-            judgement("amount_above_automatic_limit", "configured payment limit", "The amount exceeds the automatic limit and needs a human decision.")
+            judgement(
+                "amount_above_automatic_limit",
+                "configured payment limit",
+                "The amount exceeds the automatic limit and needs a human decision.",
+            )
         if context.get("reserve_breach"):
-            judgement("treasury_reserve_pressure", "treasury balance and reserve", "Paying now would leave less than the configured treasury reserve.")
+            judgement(
+                "treasury_reserve_pressure",
+                "treasury balance and reserve",
+                "Paying now would leave less than the configured treasury reserve.",
+            )
         if context.get("discount_due"):
             # Supporting information, not a reason to hesitate: an expiring discount argues for
             # paying now, which is what the policy's early_discount check also concludes.
-            observations.append({
-                "code": "discount_opportunity",
-                "severity": "info",
-                "claim": "early-payment discount window",
-                "detail": "An early-payment discount is expiring inside the payment window.",
-            })
+            observations.append(
+                {
+                    "code": "discount_opportunity",
+                    "severity": "info",
+                    "claim": "early-payment discount window",
+                    "detail": "An early-payment discount is expiring inside the payment window.",
+                }
+            )
         if invoice.due_date > context["today"] + context["due_window"] and not context.get("discount_due"):
-            judgement("not_due_yet", "invoice due date", f"The invoice is due {invoice.due_date.isoformat()}, outside the {context['due_window']} day window.")
+            judgement(
+                "not_due_yet",
+                "invoice due date",
+                f"The invoice is due {invoice.due_date.isoformat()}, outside the {context['due_window']} day window.",
+            )
 
         if not observations:
-            observations.append({
-                "code": "evidence_complete",
-                "severity": "info",
-                "claim": "trusted supplier record",
-                "detail": "Supplier, invoice, order, receipt, payee, screening and treasury evidence are all present and consistent.",
-            })
+            observations.append(
+                {
+                    "code": "evidence_complete",
+                    "severity": "info",
+                    "claim": "trusted supplier record",
+                    "detail": "Supplier, invoice, order, receipt, payee, screening and treasury evidence are all present and consistent.",
+                }
+            )
         return observations
 
     @staticmethod

@@ -39,7 +39,9 @@ def _demo_module():
     return module
 
 
-def _workspace(tmp_path: Path, *, balance_units: int = 2_500 * USDC_SCALE, reserve: Decimal = Decimal("2000"), **overrides):
+def _workspace(
+    tmp_path: Path, *, balance_units: int = 2_500 * USDC_SCALE, reserve: Decimal = Decimal("2000"), **overrides
+):
     settings = Settings(_env_file=None, database_path=tmp_path / "plan.sqlite3", min_reserve_usdc=reserve, **overrides)
     store = SQLiteEvidenceStore(settings.database_path)
     store.initialize()
@@ -56,7 +58,16 @@ def _workspace(tmp_path: Path, *, balance_units: int = 2_500 * USDC_SCALE, reser
     return settings, store, workflow, provider
 
 
-def _add_invoice(workflow, store, *, amount: int, due_in_days: int, number: str, discount_percent: str | None = None, discount_in_days: int | None = None):
+def _add_invoice(
+    workflow,
+    store,
+    *,
+    amount: int,
+    due_in_days: int,
+    number: str,
+    discount_percent: str | None = None,
+    discount_in_days: int | None = None,
+):
     """A payable invoice with a matching accounting payable, so it is genuinely eligible.
 
     The amount change is applied through the same helper the seed data uses, so the invoice
@@ -158,7 +169,15 @@ def test_a_plan_never_spends_below_the_reserve_floor(tmp_path):
 def test_expiring_discounts_are_ordered_first_then_lateness(tmp_path):
     _, store, workflow, _ = _workspace(tmp_path, balance_units=1_000 * USDC_SCALE, reserve=Decimal("0"))
     plain = _add_invoice(workflow, store, amount=100 * USDC_SCALE, due_in_days=0, number="PLAN-PLAIN")
-    discounted = _add_invoice(workflow, store, amount=100 * USDC_SCALE, due_in_days=10, number="PLAN-DISC", discount_percent="2.00", discount_in_days=1)
+    discounted = _add_invoice(
+        workflow,
+        store,
+        amount=100 * USDC_SCALE,
+        due_in_days=10,
+        number="PLAN-DISC",
+        discount_percent="2.00",
+        discount_in_days=1,
+    )
     overdue = _add_invoice(workflow, store, amount=100 * USDC_SCALE, due_in_days=-5, number="PLAN-LATE")
 
     plan = PaymentPrioritiser(workflow).plan()
@@ -227,10 +246,11 @@ def _fixed_order_planner(settings, order: list[str]):
     """A scripted planner that returns exactly the order it was given, valid or not."""
 
     def handler(request: httpx.Request) -> httpx.Response:
-        payload = {"order": [
-            {"invoice_id": invoice_id, "reason": f"Position {index + 1}."}
-            for index, invoice_id in enumerate(order)
-        ]}
+        payload = {
+            "order": [
+                {"invoice_id": invoice_id, "reason": f"Position {index + 1}."} for index, invoice_id in enumerate(order)
+            ]
+        }
         return httpx.Response(200, json={"choices": [{"message": {"content": json.dumps(payload)}}]})
 
     return DeliberatingPlanner(_planner_settings(), client=httpx.Client(transport=httpx.MockTransport(handler)))
@@ -239,7 +259,15 @@ def _fixed_order_planner(settings, order: list[str]):
 def _queue_scenario(tmp_path):
     """300 USDC spendable and four competing payables, the shape of the tight-treasury case."""
     settings, store, workflow, _ = _workspace(tmp_path, balance_units=300 * USDC_SCALE, reserve=Decimal("0"))
-    discount = _add_invoice(workflow, store, amount=150 * USDC_SCALE, due_in_days=20, number="PLAN-DISCOUNT", discount_percent="2.00", discount_in_days=1)
+    discount = _add_invoice(
+        workflow,
+        store,
+        amount=150 * USDC_SCALE,
+        due_in_days=20,
+        number="PLAN-DISCOUNT",
+        discount_percent="2.00",
+        discount_in_days=1,
+    )
     overdue = _add_invoice(workflow, store, amount=150 * USDC_SCALE, due_in_days=-5, number="PLAN-OVERDUE")
     today = _add_invoice(workflow, store, amount=100 * USDC_SCALE, due_in_days=0, number="PLAN-TODAY")
     legitimate = store.get_invoice("demo-invoice-legitimate")
@@ -302,7 +330,10 @@ def test_an_invalid_or_padded_order_falls_back_to_the_rule_order(tmp_path):
     settings, _, workflow, legitimate, discount, overdue, today = _queue_scenario(tmp_path)
     baseline_ids = [entry.invoice_id for entry in PaymentPrioritiser(workflow).plan().ordered]
     for order, expected_outcome in (
-        ([legitimate.id, discount.id, overdue.id, today.id, "invoice-not-offered"], "rejected:unknown_or_missing_invoice"),
+        (
+            [legitimate.id, discount.id, overdue.id, today.id, "invoice-not-offered"],
+            "rejected:unknown_or_missing_invoice",
+        ),
         ([discount.id, discount.id, overdue.id, today.id], "rejected:duplicate_invoice"),
     ):
         plan = PaymentPrioritiser(workflow, planner=_fixed_order_planner(settings, order)).plan()
@@ -328,7 +359,12 @@ def test_the_demo_ordering_block_names_both_selections_and_the_spend():
             {"invoice": "PLAN-OVERDUE", "amount_usdc": "150", "rule": "paid, 2nd", "model": "paid, 1st"},
             {"invoice": "PLAN-TODAY", "amount_usdc": "100", "rule": "not paid", "model": "paid, 2nd"},
             {"invoice": "PLAN-DISCOUNT", "amount_usdc": "150", "rule": "paid, 1st", "model": "not paid, over budget"},
-            {"invoice": "ACME-INV-2026-001", "amount_usdc": "250", "rule": "not paid", "model": "not paid, over budget"},
+            {
+                "invoice": "ACME-INV-2026-001",
+                "amount_usdc": "250",
+                "rule": "not paid",
+                "model": "not paid, over budget",
+            },
         ],
         "model_left_unpaid": [
             {"invoice": "PLAN-DISCOUNT", "overdue_days": None, "discount_deadline": "2026-10-16"},
@@ -384,11 +420,16 @@ def test_a_planner_cannot_add_an_invoice_it_was_not_given(tmp_path):
     settings, store, workflow, _ = _workspace(tmp_path, balance_units=1_000 * USDC_SCALE, reserve=Decimal("0"))
     first = _add_invoice(workflow, store, amount=100 * USDC_SCALE, due_in_days=0, number="PLAN-1")
     second = _add_invoice(workflow, store, amount=100 * USDC_SCALE, due_in_days=0, number="PLAN-2")
-    planner = _planner(settings, {"order": [
-        {"invoice_id": "invoice-that-was-never-offered", "reason": "pay me"},
-        {"invoice_id": first.id, "reason": "ok"},
-        {"invoice_id": second.id, "reason": "ok"},
-    ]})
+    planner = _planner(
+        settings,
+        {
+            "order": [
+                {"invoice_id": "invoice-that-was-never-offered", "reason": "pay me"},
+                {"invoice_id": first.id, "reason": "ok"},
+                {"invoice_id": second.id, "reason": "ok"},
+            ]
+        },
+    )
 
     plan = PaymentPrioritiser(workflow, planner=planner).plan()
 
@@ -405,12 +446,20 @@ def test_a_planner_cannot_omit_or_duplicate_invoices(tmp_path):
     second = _add_invoice(workflow, store, amount=100 * USDC_SCALE, due_in_days=0, number="PLAN-4")
     for reply, expected in (
         ({"order": [{"invoice_id": first.id, "reason": "only one"}]}, "rejected:unknown_or_missing_invoice"),
-        ({"order": [
-            {"invoice_id": first.id, "reason": "a"},
-            {"invoice_id": first.id, "reason": "b"},
-            {"invoice_id": second.id, "reason": "c"},
-        ]}, "rejected:duplicate_invoice"),
-        ({"order": [{"invoice_id": first.id, "reason": ""}, {"invoice_id": second.id, "reason": "b"}]}, "rejected:missing_reason"),
+        (
+            {
+                "order": [
+                    {"invoice_id": first.id, "reason": "a"},
+                    {"invoice_id": first.id, "reason": "b"},
+                    {"invoice_id": second.id, "reason": "c"},
+                ]
+            },
+            "rejected:duplicate_invoice",
+        ),
+        (
+            {"order": [{"invoice_id": first.id, "reason": ""}, {"invoice_id": second.id, "reason": "b"}]},
+            "rejected:missing_reason",
+        ),
     ):
         plan = PaymentPrioritiser(workflow, planner=_planner(settings, reply)).plan()
         assert plan.deliberations[0]["outcome"] == expected
@@ -434,10 +483,15 @@ def test_a_planner_reordering_cannot_increase_the_spend(tmp_path):
     baseline = PaymentPrioritiser(workflow).plan()
 
     # A planner asks to put both first; only the first is affordable, so only one is payable.
-    planner = _planner(settings, {"order": [
-        {"invoice_id": large.id, "reason": "first"},
-        {"invoice_id": small.id, "reason": "second"},
-    ]})
+    planner = _planner(
+        settings,
+        {
+            "order": [
+                {"invoice_id": large.id, "reason": "first"},
+                {"invoice_id": small.id, "reason": "second"},
+            ]
+        },
+    )
     plan = PaymentPrioritiser(workflow, planner=planner).plan()
 
     assert Decimal(plan.planned_spend_usdc) <= Decimal(plan.spendable_usdc)
@@ -449,7 +503,9 @@ def test_a_planner_reordering_cannot_increase_the_spend(tmp_path):
 def test_order_planner_is_only_built_when_deliberation_is_configured(tmp_path):
     assert build_order_planner(Settings(_env_file=None, decision_layer="heuristics")) is None
     assert build_order_planner(Settings(_env_file=None, decision_layer="dual_process")) is None  # no endpoint
-    configured = Settings(_env_file=None, decision_layer="dual_process", planner_base_url="https://planner.test/v1", planner_model="m")
+    configured = Settings(
+        _env_file=None, decision_layer="dual_process", planner_base_url="https://planner.test/v1", planner_model="m"
+    )
     assert build_order_planner(configured) is not None
 
 
@@ -463,10 +519,20 @@ def test_the_plan_endpoint_requires_a_key_and_reports_the_plan(tmp_path):
 
     from arc_payables.api import create_app
 
-    settings = Settings(_env_file=None, database_path=tmp_path / "api-plan.sqlite3", api_key="k", min_reserve_usdc=Decimal("0"))
+    settings = Settings(
+        _env_file=None, database_path=tmp_path / "api-plan.sqlite3", api_key="k", min_reserve_usdc=Decimal("0")
+    )
     app = create_app(settings=settings)
     client = TestClient(app)
     assert client.get("/plan").status_code == 401
     body = client.get("/plan", headers={"X-API-Key": "k"}).json()
-    assert {"ordered", "excluded", "balance_usdc", "reserve_floor_usdc", "spendable_usdc", "planned_spend_usdc", "rationale"} <= set(body)
+    assert {
+        "ordered",
+        "excluded",
+        "balance_usdc",
+        "reserve_floor_usdc",
+        "spendable_usdc",
+        "planned_spend_usdc",
+        "rationale",
+    } <= set(body)
     assert Decimal(body["planned_spend_usdc"]) <= Decimal(body["spendable_usdc"])

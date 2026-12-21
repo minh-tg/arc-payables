@@ -228,8 +228,14 @@ def test_rewriting_the_case_clears_the_draft(tmp_path):
 
 
 def test_the_template_names_the_record_and_owner_without_a_record_id():
-    item = {"check_code": "missing_receipt", "detail": "", "fix": cases.SOURCE_RECORD,
-            "source_type": "Purchase Receipt", "source_id": None, "owner_role": "Receiving"}
+    item = {
+        "check_code": "missing_receipt",
+        "detail": "",
+        "fix": cases.SOURCE_RECORD,
+        "source_type": "Purchase Receipt",
+        "source_id": None,
+        "owner_role": "Receiving",
+    }
 
     text = cases.template_draft(item)
 
@@ -249,10 +255,24 @@ def test_the_template_names_the_record_and_owner_without_a_record_id():
         ({"text": "  ", "check_code": "C", "source_type": "S", "owner_role": "O"}, "empty"),
         ({"text": "x" * 241, "check_code": "C", "source_type": "S", "owner_role": "O"}, "too_long"),
         ({"text": "line\nbreak", "check_code": "C", "source_type": "S", "owner_role": "O"}, "not_plain_text"),
-        ({"text": "send to 0xdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef", "check_code": "C", "source_type": "S", "owner_role": "O"}, "payment_address"),
+        (
+            {
+                "text": "send to 0xdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef",
+                "check_code": "C",
+                "source_type": "S",
+                "owner_role": "O",
+            },
+            "payment_address",
+        ),
         ({"text": "see https://example.com", "check_code": "C", "source_type": "S", "owner_role": "O"}, "url"),
-        ({"text": "please transfer it", "check_code": "C", "source_type": "S", "owner_role": "O"}, "payment_instruction"),
-        ({"text": "*Review the receipt record.*", "check_code": "C", "source_type": "S", "owner_role": "O"}, "markdown"),
+        (
+            {"text": "please transfer it", "check_code": "C", "source_type": "S", "owner_role": "O"},
+            "payment_instruction",
+        ),
+        (
+            {"text": "*Review the receipt record.*", "check_code": "C", "source_type": "S", "owner_role": "O"},
+            "markdown",
+        ),
         ({"text": "## Review", "check_code": "C", "source_type": "S", "owner_role": "O"}, "markdown"),
         ({"text": "> Review the record", "check_code": "C", "source_type": "S", "owner_role": "O"}, "markdown"),
         ({"text": "`record field`", "check_code": "C", "source_type": "S", "owner_role": "O"}, "markdown"),
@@ -260,8 +280,14 @@ def test_the_template_names_the_record_and_owner_without_a_record_id():
         ({"text": "+ Review the record", "check_code": "C", "source_type": "S", "owner_role": "O"}, "markdown"),
         ({"text": "1. Review the record", "check_code": "C", "source_type": "S", "owner_role": "O"}, "markdown"),
         ({"text": "_emphasized text_", "check_code": "C", "source_type": "S", "owner_role": "O"}, "markdown"),
-        ({"text": "Please ｐａｙ the invoice today.", "check_code": "C", "source_type": "S", "owner_role": "O"}, "payment_instruction"),
-        ({"text": "Please pаy the invoice today.", "check_code": "C", "source_type": "S", "owner_role": "O"}, "mixed_script_confusable"),
+        (
+            {"text": "Please ｐａｙ the invoice today.", "check_code": "C", "source_type": "S", "owner_role": "O"},
+            "payment_instruction",
+        ),
+        (
+            {"text": "Please pаy the invoice today.", "check_code": "C", "source_type": "S", "owner_role": "O"},
+            "mixed_script_confusable",
+        ),
     ],
 )
 def test_every_validation_rule_rejects(payload, problem):

@@ -23,7 +23,9 @@ def _mainnet_workflow(tmp_path, **overrides):
     provider = MockPaymentProvider(store)
     provider.chain_id = 5_042  # stands in for a real mainnet executor
     settings = Settings(_env_file=None, database_path=store.path, payment_provider="local", **MAINNET, **overrides)
-    workflow = build_workflow(settings, store=store, payment_provider=provider, accounting=MockAccountingConnector(store))
+    workflow = build_workflow(
+        settings, store=store, payment_provider=provider, accounting=MockAccountingConnector(store)
+    )
     workflow.evaluate(legitimate_id)
     return workflow, legitimate_id
 

@@ -164,7 +164,10 @@ def test_receivables_sync_is_idempotent_and_collection_stops_counting_them(tmp_p
     monkeypatch.setattr(
         accounting,
         "list_receivables",
-        lambda: [_receivable("SINV-1", 2_000_000, date(2026, 10, 20)), _receivable("SINV-2", 500_000, date(2026, 10, 25))],
+        lambda: [
+            _receivable("SINV-1", 2_000_000, date(2026, 10, 20)),
+            _receivable("SINV-2", 500_000, date(2026, 10, 25)),
+        ],
     )
 
     assert client.get("/receivables", headers=KEY).json()["count"] == 0

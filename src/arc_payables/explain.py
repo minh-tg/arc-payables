@@ -127,8 +127,12 @@ CHECKS: dict[str, dict[str, Any]] = {
         "Check the invoice against its purchase order, then acknowledge if it is right.",
     ),
     "duplicate_number_other_supplier": _row("Another supplier used this invoice number. This is a note, not a block."),
-    "similar_amount_recent": _row("A recent invoice from this supplier has a similar amount. This is a note, not a block."),
-    "history_insufficient": _row("Too few past payments to compare this amount. No amount check ran, and nothing was blocked."),
+    "similar_amount_recent": _row(
+        "A recent invoice from this supplier has a similar amount. This is a note, not a block."
+    ),
+    "history_insufficient": _row(
+        "Too few past payments to compare this amount. No amount check ran, and nothing was blocked."
+    ),
 }
 
 #: Every screening status, with what it means for payment.
@@ -150,13 +154,19 @@ SCREENING: dict[str, dict[str, Any]] = {
 
 #: Every attention item the operator console can show.
 ATTENTION: dict[str, dict[str, Any]] = {
-    "invoice_escalated": _row("A policy check needs a human decision.", "Open the invoice, read the failing checks, acknowledge and approve."),
-    "invoice_held": _row("Held until a human links it or supplies evidence.", "Link the accounting payable, then re-evaluate."),
+    "invoice_escalated": _row(
+        "A policy check needs a human decision.", "Open the invoice, read the failing checks, acknowledge and approve."
+    ),
+    "invoice_held": _row(
+        "Held until a human links it or supplies evidence.", "Link the accounting payable, then re-evaluate."
+    ),
     "invoice_needs_reconciliation": _row(
         "An uncertain settlement needs a person to resolve it. The money may have moved.",
         "Ask the chain what really happened, then write back the result by hand. Never resend it.",
     ),
-    "invoice_failed": _row("A payment attempt failed and the agent stopped.", "Read the failure code and fix the cause."),
+    "invoice_failed": _row(
+        "A payment attempt failed and the agent stopped.", "Read the failure code and fix the cause."
+    ),
     "settlements_unconfirmed": _row(
         "A settlement nobody confirmed. The chain has the answer; our record does not.",
         "Wait for confirmation, or reconcile. Never resend an uncertain payment.",
@@ -248,9 +258,13 @@ CONFIRMATIONS: dict[str, dict[str, Any]] = {
 
 #: Every step of a worker pass.
 STEPS: dict[str, dict[str, Any]] = {
-    "reconcile": _row("Asks the chain again about settlements whose confirmation never arrived, or could not be read at the time."),
+    "reconcile": _row(
+        "Asks the chain again about settlements whose confirmation never arrived, or could not be read at the time."
+    ),
     "writeback": _row("Finishes confirmed payments the ledger has not accepted yet, fee entry included."),
-    "intake": _row("Reads what the ledger still owes, captures what nobody imported, evaluates it, and re-evaluates anything it parked until a due date."),
+    "intake": _row(
+        "Reads what the ledger still owes, captures what nobody imported, evaluates it, and re-evaluates anything it parked until a due date."
+    ),
     "autopay": _row("Pays only what policy already authorized. Never approves anything."),
     "rescreen": _row("Re-screens counterparties past their cadence and moves their risk tier."),
     "observe": _row("Reads the treasury balance, the reserve headroom and the guard's budgets. Writes nothing."),
@@ -310,7 +324,9 @@ GUARD: dict[str, dict[str, Any]] = {
         "Returning funds does not restore a spent allowance. The allowance counts payments made, not money currently held.",
         "When a recipient's allowance is spent, pay a different recipient or wait for the window to roll.",
     ),
-    "permit": _row("A payment authorization names its payer, token, recipient, amount, evidence hash and expiry, and the guard refuses anything outside them."),
+    "permit": _row(
+        "A payment authorization names its payer, token, recipient, amount, evidence hash and expiry, and the guard refuses anything outside them."
+    ),
     "pauser": _row("A separate address can freeze and unfreeze payments. It cannot move, redirect or resize anything."),
 }
 
@@ -450,7 +466,10 @@ def look_up(table: dict[str, dict[str, Any]], code: str) -> dict[str, Any]:
     """The plain words for one code, or a stated admission that no words were written."""
     entry = table.get(str(code or ""))
     if entry is None:
-        return {"plain": f"No explanation was written for {code!r}. That is a documentation gap, not a verdict.", "action": None}
+        return {
+            "plain": f"No explanation was written for {code!r}. That is a documentation gap, not a verdict.",
+            "action": None,
+        }
     return {"plain": entry["plain"], "action": entry.get("action")}
 
 

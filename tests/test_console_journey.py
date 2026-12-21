@@ -1,4 +1,5 @@
 """The guided console is a real workflow, never a shortcut around payment safety."""
+
 from pathlib import Path
 import json
 import shutil
@@ -23,9 +24,14 @@ def test_empty_demo_can_be_started_without_credentials_and_never_pays(tmp_path):
     client, store = client_for(tmp_path)
     context = client.get("/setup").json()["deployment"]
     assert context == {
-        "hosted": False, "mode": "demo", "payment_provider": "mock", "accounting_provider": "mock",
-        "screening_provider": "fixture", "demo_available": True,
-        "network": "testnet", "network_label": "Arc Testnet",
+        "hosted": False,
+        "mode": "demo",
+        "payment_provider": "mock",
+        "accounting_provider": "mock",
+        "screening_provider": "fixture",
+        "demo_available": True,
+        "network": "testnet",
+        "network_label": "Arc Testnet",
     }
     assert client.post("/demo/start").json()["seeded"] is True
     assert len(store.list_invoices()) == 2
@@ -68,11 +74,16 @@ def test_demo_initialization_respects_configured_api_auth(tmp_path):
     assert client.post("/demo/start", headers={"X-API-Key": "private-demo"}).status_code == 200
 
 
-@pytest.mark.parametrize("overrides", [
-    {"payment_provider": "circle"}, {"payment_provider": "local"},
-    {"accounting_provider": "frappe"},
-    {"screening_provider": "opensanctions"}, {"decision_layer": "dual_process"},
-])
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"payment_provider": "circle"},
+        {"payment_provider": "local"},
+        {"accounting_provider": "frappe"},
+        {"screening_provider": "opensanctions"},
+        {"decision_layer": "dual_process"},
+    ],
+)
 def test_demo_initialization_refuses_external_or_mixed_configuration(tmp_path, overrides):
     client, store = client_for(tmp_path, api_key="test-access", auth_mode="testnet_tokens", **overrides)
     headers = {"X-API-Key": "test-access"}
@@ -111,7 +122,7 @@ def test_console_safety_helpers_and_failure_boundaries(tmp_path):
         shutil.copy(module, tmp_path / module.name)
     (tmp_path / "package.json").write_text(json.dumps({"type": "module"}))
     runner = tmp_path / "check.mjs"
-    runner.write_text(r'''
+    runner.write_text(r"""
 import assert from 'node:assert/strict';
 globalThis.document = { addEventListener() {} };
 globalThis.window = { addEventListener() {} };
@@ -151,6 +162,6 @@ globalThis.fetch = async () => ({ok: false, status: 401, text: async () => JSON.
 await assert.rejects(app.api('/test'), /unauthorized: Key required/);
 globalThis.fetch = async () => ({ok: true, text: async () => JSON.stringify({})});
 await assert.rejects(app.deploymentContext(), /environment_unknown/);
-''')
+""")
     result = subprocess.run([shutil.which("node"), str(runner)], capture_output=True, text=True, timeout=30)
     assert result.returncode == 0, result.stderr

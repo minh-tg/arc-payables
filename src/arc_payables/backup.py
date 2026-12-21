@@ -230,7 +230,9 @@ def create_backup(
         # Verify the copy itself, before it is allowed to look like a backup.
         report = verify_database(temporary, deep=verify)
         if not report["ok"]:
-            raise BackupError(f"the copy did not verify: {report.get('audit', {}).get('reason') or report['integrity_check']}")
+            raise BackupError(
+                f"the copy did not verify: {report.get('audit', {}).get('reason') or report['integrity_check']}"
+            )
         if report["journal_mode"].lower() != "delete":
             # A backup that is not a single file cannot be checksummed or copied faithfully.
             raise BackupError(f"the backup is not self-contained (journal_mode={report['journal_mode']})")
@@ -320,14 +322,16 @@ def list_backups(directory: Path | str) -> list[dict[str, Any]]:
             manifest = None
         manifest = manifest if isinstance(manifest, dict) else {}
         database = manifest.get("database") if isinstance(manifest.get("database"), dict) else {}
-        rows.append({
-            "name": path.name,
-            "complete": bool(manifest),
-            "created_at": manifest.get("created_at"),
-            "size_bytes": manifest.get("size_bytes"),
-            "sha256": manifest.get("sha256"),
-            "data_reaches": data_reaches(database.get("recovery_point")),
-        })
+        rows.append(
+            {
+                "name": path.name,
+                "complete": bool(manifest),
+                "created_at": manifest.get("created_at"),
+                "size_bytes": manifest.get("size_bytes"),
+                "sha256": manifest.get("sha256"),
+                "data_reaches": data_reaches(database.get("recovery_point")),
+            }
+        )
     return rows
 
 
@@ -382,8 +386,14 @@ def prune_backups(directory: Path | str, keep: int) -> list[str]:
     return removed
 
 
-def restore_drill(backup: Path | str, scratch: Path | str, *, now: Callable[[], datetime] | None = None,
-                  live_database: Path | str | None = None, force: bool = False) -> dict[str, Any]:
+def restore_drill(
+    backup: Path | str,
+    scratch: Path | str,
+    *,
+    now: Callable[[], datetime] | None = None,
+    live_database: Path | str | None = None,
+    force: bool = False,
+) -> dict[str, Any]:
     """Restore a backup into a scratch path and prove it is usable; never touch the live paths.
 
     Returns the measured restore time and the verification of the *restored* copy, because a
@@ -403,9 +413,7 @@ def restore_drill(backup: Path | str, scratch: Path | str, *, now: Callable[[], 
             "Overwriting it would destroy current records that no backup contains."
         )
     if destination.exists() and not force:
-        raise BackupError(
-            f"{destination} already exists; pass --force to overwrite it, or choose an empty path"
-        )
+        raise BackupError(f"{destination} already exists; pass --force to overwrite it, or choose an empty path")
     manifest_path = destination.parent / f"{source.stem}{MANIFEST_SUFFIX}"
     if not manifest_path.exists():
         manifest_path = source.parent / f"{source.stem}{MANIFEST_SUFFIX}"
@@ -424,7 +432,9 @@ def restore_drill(backup: Path | str, scratch: Path | str, *, now: Callable[[], 
     report = verify_database(destination, deep=True)
     elapsed = time.monotonic() - started
     if not report["ok"]:
-        raise BackupError(f"the restored copy did not verify: {report.get('audit', {}).get('reason') or report['integrity_check']}")
+        raise BackupError(
+            f"the restored copy did not verify: {report.get('audit', {}).get('reason') or report['integrity_check']}"
+        )
 
     expected = (manifest.get("database") or {}).get("counts") or {}
     mismatches = {
@@ -455,14 +465,10 @@ def _format_report(report: dict[str, Any]) -> str:
         f"({report['database']['audit']['signed_entries']} signed, self-consistent)",
         "  row counts: "
         + ", ".join(
-            f"{table}={count}"
-            for table, count in sorted(report["database"]["counts"].items())
-            if count is not None
+            f"{table}={count}" for table, count in sorted(report["database"]["counts"].items()) if count is not None
         )
         + (
-            "  (absent: "
-            + ", ".join(sorted(t for t, c in report["database"]["counts"].items() if c is None))
-            + ")"
+            "  (absent: " + ", ".join(sorted(t for t, c in report["database"]["counts"].items() if c is None)) + ")"
             if any(c is None for c in report["database"]["counts"].values())
             else ""
         ),
@@ -488,16 +494,14 @@ def drill_main(argv: list[str] | None = None) -> int:
         help="Where to restore. Use a disposable path: the file is overwritten each drill and the "
         "live database must never be named here.",
     )
-    parser.add_argument("--force", action="store_true",
-                        help="Overwrite the scratch path if it already exists")
+    parser.add_argument("--force", action="store_true", help="Overwrite the scratch path if it already exists")
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
 
     from .settings import get_settings
 
     try:
-        report = restore_drill(args.backup, args.scratch, force=args.force,
-                               live_database=get_settings().database_path)
+        report = restore_drill(args.backup, args.scratch, force=args.force, live_database=get_settings().database_path)
     except BackupError as exc:
         print(f"FAIL  {exc}", file=sys.stderr)
         return 1
@@ -519,8 +523,12 @@ def main(argv: list[str] | None = None) -> int:
         help="Command run with the backup path after it is verified (for example: rclone copy or age). "
         "Its failure fails the run, because a backup that stayed on the host is not an off-host backup.",
     )
-    parser.add_argument("--hook-timeout-seconds", type=int, default=300,
-                        help="Give up on the off-host hook after this long (default: 300)")
+    parser.add_argument(
+        "--hook-timeout-seconds",
+        type=int,
+        default=300,
+        help="Give up on the off-host hook after this long (default: 300)",
+    )
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
 
@@ -529,7 +537,11 @@ def main(argv: list[str] | None = None) -> int:
     database = Path(args.database) if args.database else Path(get_settings().database_path)
     try:
         result = create_backup(
-            database, args.destination, keep=args.keep, label=args.label, hook=args.hook,
+            database,
+            args.destination,
+            keep=args.keep,
+            label=args.label,
+            hook=args.hook,
             hook_timeout_seconds=args.hook_timeout_seconds,
         )
     except BackupError as exc:

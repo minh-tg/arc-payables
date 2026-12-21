@@ -54,7 +54,10 @@ def _screener(payload, *, status_code: int = 200, settings=None, record=None):
 
 
 def _results(*rows) -> dict:
-    return {"responses": {ENTITY_QUERY_KEY: {"status": 200, "results": list(rows), "total": {"value": len(rows)}}}, "limit": 5}
+    return {
+        "responses": {ENTITY_QUERY_KEY: {"status": 200, "results": list(rows), "total": {"value": len(rows)}}},
+        "limit": 5,
+    }
 
 
 def _row(**overrides) -> dict:
@@ -112,7 +115,9 @@ def test_screening_flags_a_risk_topic_match_regardless_of_the_target_flag():
 
 
 def test_screening_treats_a_matched_non_risk_entity_as_ambiguous():
-    result = _screener(_results(_row(target=False, properties={"topics": ["role.pep"]}))).screen(SUPPLIER, APPROVED_WALLET)
+    result = _screener(_results(_row(target=False, properties={"topics": ["role.pep"]}))).screen(
+        SUPPLIER, APPROVED_WALLET
+    )
     assert result.status == ScreeningStatus.INCONCLUSIVE
     assert "Ambiguous screening match" in result.reason
 
@@ -130,7 +135,9 @@ def test_screening_ignores_results_below_the_review_threshold():
 
 
 def test_screening_threshold_is_configurable():
-    screener = _screener(_results(_row(match=False, score=0.45, properties={})), settings=_settings(opensanctions_review_threshold=0.4))
+    screener = _screener(
+        _results(_row(match=False, score=0.45, properties={})), settings=_settings(opensanctions_review_threshold=0.4)
+    )
     assert screener.screen(SUPPLIER, APPROVED_WALLET).status == ScreeningStatus.INCONCLUSIVE
 
 
@@ -179,9 +186,15 @@ def test_provider_factory_selects_by_configuration():
     with TemporaryDirectory() as tmp:
         store = SQLiteEvidenceStore(Path(tmp) / "s.sqlite3")
         store.initialize()
-        assert isinstance(build_screening_provider(_settings(screening_provider="opensanctions"), store), OpenSanctionsScreener)
-        assert isinstance(build_screening_provider(_settings(screening_provider="unavailable"), store), UnavailableScreeningProvider)
-        assert isinstance(build_screening_provider(_settings(screening_provider="fixture"), store), FixtureScreeningProvider)
+        assert isinstance(
+            build_screening_provider(_settings(screening_provider="opensanctions"), store), OpenSanctionsScreener
+        )
+        assert isinstance(
+            build_screening_provider(_settings(screening_provider="unavailable"), store), UnavailableScreeningProvider
+        )
+        assert isinstance(
+            build_screening_provider(_settings(screening_provider="fixture"), store), FixtureScreeningProvider
+        )
 
 
 # --------------------------------------------------------------------------------------
@@ -223,10 +236,28 @@ def _result(status: ScreeningStatus, reason: str = "test result") -> ScreeningRe
 
     matches = ()
     if status == ScreeningStatus.FLAGGED:
-        matches = (ScreeningMatch("supplier_entity", "NK-1", "Blocked Entity", "Company", 0.95, True, True, ("us_ofac_sdn",), ("sanction",)),)
+        matches = (
+            ScreeningMatch(
+                "supplier_entity",
+                "NK-1",
+                "Blocked Entity",
+                "Company",
+                0.95,
+                True,
+                True,
+                ("us_ofac_sdn",),
+                ("sanction",),
+            ),
+        )
     elif status == ScreeningStatus.INCONCLUSIVE:
-        matches = (ScreeningMatch("supplier_entity", "NK-2", "Possible Entity", "Company", 0.8, True, False, ("peps",), ("role.pep",)),)
-    return ScreeningResult(status=status, provider="stub", subject=SUPPLIER.name, wallet=APPROVED_WALLET, matches=matches, reason=reason)
+        matches = (
+            ScreeningMatch(
+                "supplier_entity", "NK-2", "Possible Entity", "Company", 0.8, True, False, ("peps",), ("role.pep",)
+            ),
+        )
+    return ScreeningResult(
+        status=status, provider="stub", subject=SUPPLIER.name, wallet=APPROVED_WALLET, matches=matches, reason=reason
+    )
 
 
 def test_clear_screening_allows_payment():
@@ -248,7 +279,12 @@ def test_flagged_screening_blocks_payment_by_default():
         with pytest.raises(WorkflowError) as error:
             workflow.approve(
                 invoice_id,
-                {"reviewer": "ap", "approved": True, "note": "cleared out of band", "acknowledged_checks": ["screening_flagged"]},
+                {
+                    "reviewer": "ap",
+                    "approved": True,
+                    "note": "cleared out of band",
+                    "acknowledged_checks": ["screening_flagged"],
+                },
             )
         assert error.value.code == "invalid_review_scope"
         with pytest.raises(WorkflowError):
@@ -267,7 +303,12 @@ def test_flagged_screening_can_be_configured_as_reviewable_but_still_needs_a_hum
         assert evaluated["decision"]["action"] == DecisionAction.ESCALATE.value
         approved = workflow.approve(
             invoice_id,
-            {"reviewer": "ap", "approved": True, "note": "verified false positive", "acknowledged_checks": ["screening_flagged"]},
+            {
+                "reviewer": "ap",
+                "approved": True,
+                "note": "verified false positive",
+                "acknowledged_checks": ["screening_flagged"],
+            },
         )
         assert approved["decision"]["action"] == DecisionAction.PAY_NOW.value
 
@@ -302,7 +343,9 @@ def test_ambiguous_and_unavailable_screening_require_review():
 
 def test_screening_result_is_recorded_as_evidence_and_binds_the_hash():
     with TemporaryDirectory() as tmp:
-        settings, store, payment, workflow, invoice_id = _workflow(tmp, _result(ScreeningStatus.CLEAR, "clear per stub"))
+        settings, store, payment, workflow, invoice_id = _workflow(
+            tmp, _result(ScreeningStatus.CLEAR, "clear per stub")
+        )
         first = workflow.evaluate(invoice_id)
         assert first["decision"]["evidence_hash"]
         snapshot = store.get_evidence_snapshot(invoice_id)
@@ -333,8 +376,13 @@ def test_screening_provider_exception_fails_closed():
         accounting = MockAccountingConnector(store)
         payment = MockPaymentProvider(store)
         workflow = APWorkflow(
-            store, accounting, payment, payment.signer,
-            DeterministicPolicy(settings, USDCOnlyConverter("USD")), settings, screener=BrokenScreener(),
+            store,
+            accounting,
+            payment,
+            payment.signer,
+            DeterministicPolicy(settings, USDCOnlyConverter("USD")),
+            settings,
+            screener=BrokenScreener(),
         )
         evaluated = workflow.evaluate(legitimate_id)
         assert evaluated["decision"]["action"] == DecisionAction.ESCALATE.value

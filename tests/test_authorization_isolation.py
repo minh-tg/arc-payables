@@ -155,8 +155,9 @@ def test_signer_backend_factory_uses_env_key_and_fails_closed_for_kms():
 
 def test_signer_backend_rejects_a_wrong_pinned_address():
     with pytest.raises(SignerBackendUnavailable, match="does not match PERMIT_SIGNING_ADDRESS"):
-        build_permit_signer(Settings(_env_file=None, permit_signing_private_key=PERMIT_KEY,
-                                     permit_signing_address="0x" + "00" * 20))
+        build_permit_signer(
+            Settings(_env_file=None, permit_signing_private_key=PERMIT_KEY, permit_signing_address="0x" + "00" * 20)
+        )
     with pytest.raises(SignerBackendUnavailable):
         build_permit_signer(Settings(_env_file=None, signer_backend="pkcs11"))
 

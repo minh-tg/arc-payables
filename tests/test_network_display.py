@@ -40,14 +40,27 @@ def _mainnet_client(tmp_path):
     from oidc_fixture import FakeOIDC
 
     provider = FakeOIDC()
-    settings = Settings(_env_file=None, database_path=tmp_path / "db.sqlite3", payment_provider="local",
-                        **{**MAINNET, "oidc_issuer": provider.issuer, "oidc_client_id": provider.client_id,
-                           "oidc_redirect_uri": "https://console.example/auth/callback",
-                           "oidc_subject_roles": {"reader": ("reader",)}})
-    client = TestClient(create_app(settings=settings, oidc_client=provider.client()), base_url="https://console.example")
+    settings = Settings(
+        _env_file=None,
+        database_path=tmp_path / "db.sqlite3",
+        payment_provider="local",
+        **{
+            **MAINNET,
+            "oidc_issuer": provider.issuer,
+            "oidc_client_id": provider.client_id,
+            "oidc_redirect_uri": "https://console.example/auth/callback",
+            "oidc_subject_roles": {"reader": ("reader",)},
+        },
+    )
+    client = TestClient(
+        create_app(settings=settings, oidc_client=provider.client()), base_url="https://console.example"
+    )
     start = client.get("/auth/login", follow_redirects=False)
     code, state = provider.code_for(start.headers["location"], "reader")
-    assert client.get("/auth/callback?" + urlencode({"code": code, "state": state}), follow_redirects=False).status_code == 303
+    assert (
+        client.get("/auth/callback?" + urlencode({"code": code, "state": state}), follow_redirects=False).status_code
+        == 303
+    )
     return client
 
 
@@ -77,7 +90,10 @@ def _console(source_names: tuple[str, ...], cases: str) -> str:
 @pytest.mark.skipif(NODE is None, reason="node is required for console behavior checks")
 def test_the_console_names_mainnet_in_the_label_and_the_payment_dialog(tmp_path):
     script = tmp_path / "network.mjs"
-    script.write_text(_console(("deploymentLabel", "paymentDialogText"), """
+    script.write_text(
+        _console(
+            ("deploymentLabel", "paymentDialogText"),
+            """
 const mainnet = {mode: 'mainnet', network: 'mainnet', payment_provider: 'circle', accounting_provider: 'frappe'};
 const mixedMainnet = {mode: 'mixed', network: 'mainnet', payment_provider: 'local', accounting_provider: 'mock'};
 const testnet = {mode: 'testnet', network: 'testnet', payment_provider: 'circle', accounting_provider: 'frappe'};
@@ -90,7 +106,9 @@ for (const d of [mainnet, mixedMainnet]) {
 }
 assert.match(paymentDialogText(testnet).warning, /Arc Testnet/);
 assert.match(paymentDialogText(demo).title, /simulated/);
-"""))
+""",
+        )
+    )
     result = subprocess.run([NODE, str(script)], capture_output=True, text=True, timeout=15)
     assert result.returncode == 0, result.stderr
 
@@ -104,8 +122,9 @@ def test_the_settlement_log_links_each_payment_to_its_own_network(runtime):
     from arc_payables.audit_log import list_payments, payment_report
 
     for chain_id, explorer in ((5_042, "https://explorer.arc.io"), (5_042_002, "https://testnet.arcscan.app")):
-        runtime["store"].update_payment(invoice_id, {"permit": {**payment["permit"], "chain_id": chain_id}},
-                                        payment["state"], "TEST_SETUP")
+        runtime["store"].update_payment(
+            invoice_id, {"permit": {**payment["permit"], "chain_id": chain_id}}, payment["state"], "TEST_SETUP"
+        )
         row = list_payments(runtime["workflow"])["payments"][0]
         report = payment_report(runtime["workflow"], invoice_id)
         assert row["explorer_url"].startswith(explorer)
@@ -118,11 +137,15 @@ def test_the_console_pays_through_a_plugin_connector_and_names_it(tmp_path):
     match = re.search(r"export async function deploymentContext\(.*?\n\}\n", source, re.S)
     assert match, "deploymentContext not found"
     script = tmp_path / "plugin.mjs"
-    script.write_text(_console(("ledgerLabel",), "") + """
+    script.write_text(
+        _console(("ledgerLabel",), "")
+        + """
 class ApiError extends Error { constructor(status, body) { super(body.message); this.body = body; } }
 let setup;
 async function api() { return setup; }
-""" + match.group().replace("export ", "", 1) + """
+"""
+        + match.group().replace("export ", "", 1)
+        + """
 setup = {deployment: {payment_provider: 'circle', accounting_provider: 'xero', network: 'testnet'}};
 const deployment = await deploymentContext();
 assert.equal(deployment.accounting_provider, 'xero');
@@ -131,6 +154,7 @@ assert.match(ledgerLabel({accounting_provider: 'frappe'}), /ERPNext/);
 assert.equal(ledgerLabel({accounting_provider: 'mock'}), 'Simulated ledger');
 setup = {deployment: {payment_provider: 'circle', accounting_provider: ''}};
 await assert.rejects(deploymentContext());
-""")
+"""
+    )
     result = subprocess.run([NODE, str(script)], capture_output=True, text=True, timeout=15)
     assert result.returncode == 0, result.stderr

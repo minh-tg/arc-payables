@@ -266,12 +266,19 @@ def test_a_failing_hook_leaves_the_previous_backup_alone(tmp_path):
     """Pruning before shipping can delete the last good copy while the new one never leaves."""
     store, _ = _live_database(tmp_path)
     destination = tmp_path / "backups"
-    keep_me = create_backup(store.path, destination, label="older",
-                            now=lambda: datetime(2026, 1, 1, tzinfo=timezone.utc))
+    keep_me = create_backup(
+        store.path, destination, label="older", now=lambda: datetime(2026, 1, 1, tzinfo=timezone.utc)
+    )
 
     with pytest.raises(BackupError, match="NOT shipped"):
-        create_backup(store.path, destination, keep=1, label="newer",
-                      now=lambda: datetime(2026, 1, 2, tzinfo=timezone.utc), hook="false")
+        create_backup(
+            store.path,
+            destination,
+            keep=1,
+            label="newer",
+            now=lambda: datetime(2026, 1, 2, tzinfo=timezone.utc),
+            hook="false",
+        )
 
     assert keep_me.path.exists(), "the previous backup was pruned even though nothing shipped"
     assert (destination / f"{keep_me.path.stem}.manifest.json").exists()
@@ -345,10 +352,15 @@ def test_a_successful_hook_still_prunes(tmp_path):
     """The ordering fix must not disable retention."""
     store, _ = _live_database(tmp_path)
     destination = tmp_path / "backups"
-    create_backup(store.path, destination, label="older",
-                  now=lambda: datetime(2026, 1, 1, tzinfo=timezone.utc))
-    newest = create_backup(store.path, destination, keep=1, label="newer", hook="true",
-                           now=lambda: datetime(2026, 1, 2, tzinfo=timezone.utc))
+    create_backup(store.path, destination, label="older", now=lambda: datetime(2026, 1, 1, tzinfo=timezone.utc))
+    newest = create_backup(
+        store.path,
+        destination,
+        keep=1,
+        label="newer",
+        hook="true",
+        now=lambda: datetime(2026, 1, 2, tzinfo=timezone.utc),
+    )
     remaining = sorted(path.stem for path in destination.glob("*.sqlite3"))
     assert remaining == [newest.path.stem]
 
@@ -382,10 +394,8 @@ def test_retention_follows_the_recorded_time_not_the_file_name(tmp_path):
 
     store, _ = _live_database(tmp_path)
     destination = tmp_path / "backups"
-    first = create_backup(store.path, destination,
-                          now=lambda: datetime(2026, 1, 2, tzinfo=timezone.utc))
-    second = create_backup(store.path, destination,
-                           now=lambda: datetime(2026, 1, 3, tzinfo=timezone.utc))
+    first = create_backup(store.path, destination, now=lambda: datetime(2026, 1, 2, tzinfo=timezone.utc))
+    second = create_backup(store.path, destination, now=lambda: datetime(2026, 1, 3, tzinfo=timezone.utc))
     # Make the recorded times disagree with the file names: "first" now claims to be newer.
     manifest_path = destination / f"{first.path.stem}.manifest.json"
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))

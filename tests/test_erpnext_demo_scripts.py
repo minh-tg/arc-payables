@@ -25,7 +25,9 @@ def test_a_remote_erpnext_url_is_refused_before_any_request(script, tmp_path):
     env_file = tmp_path / "remote.env"
     env_file.write_text(f"FRAPPE_URL=https://erp.example.com\nFRAPPE_API_KEY=k\nFRAPPE_API_SECRET={SECRET}\n")
     result = subprocess.run(
-        ["bash", str(script)], capture_output=True, text=True,
+        ["bash", str(script)],
+        capture_output=True,
+        text=True,
         env={"PATH": os.environ["PATH"], "HOME": str(tmp_path), "ERP_ENV_FILE": str(env_file)},
     )
     assert result.returncode == 2
@@ -35,7 +37,9 @@ def test_a_remote_erpnext_url_is_refused_before_any_request(script, tmp_path):
 
 def test_a_missing_credentials_file_is_a_clear_error(tmp_path):
     result = subprocess.run(
-        ["bash", str(DEMO)], capture_output=True, text=True,
+        ["bash", str(DEMO)],
+        capture_output=True,
+        text=True,
         env={"PATH": os.environ["PATH"], "HOME": str(tmp_path), "ERP_ENV_FILE": str(tmp_path / "absent.env")},
     )
     assert result.returncode == 2 and "No sandbox credentials" in result.stderr
@@ -60,9 +64,7 @@ def test_neither_script_prints_the_key_or_secret():
 
 
 def test_the_credentials_file_lives_in_a_git_ignored_directory():
-    ignored = subprocess.run(
-        ["git", "check-ignore", "-q", ".secret/erpnext-sandbox.env"], cwd=ROOT
-    ).returncode
+    ignored = subprocess.run(["git", "check-ignore", "-q", ".secret/erpnext-sandbox.env"], cwd=ROOT).returncode
     assert ignored == 0
 
 
@@ -72,7 +74,9 @@ def test_the_live_launcher_refuses_a_remote_erpnext_before_any_request(tmp_path)
     live = tmp_path / "live.env"
     live.write_text(f"CIRCLE_API_KEY={SECRET}\nPERMIT_SIGNING_PRIVATE_KEY={SECRET}\n")
     result = subprocess.run(
-        ["bash", str(LIVE)], capture_output=True, text=True,
+        ["bash", str(LIVE)],
+        capture_output=True,
+        text=True,
         env={"PATH": os.environ["PATH"], "HOME": str(tmp_path), "ERP_ENV_FILE": str(erp), "LIVE_ENV_FILE": str(live)},
     )
     assert result.returncode == 2
@@ -95,6 +99,10 @@ def test_the_live_launcher_says_plainly_that_confirming_spends_test_usdc():
 
 def test_the_reset_script_takes_only_a_small_decimal_amount():
     for bad in ("abc", "1.234", "-5", ""):
-        result = subprocess.run(["bash", str(RESET), "--amount", bad], capture_output=True, text=True,
-                                env={"PATH": os.environ["PATH"], "HOME": "/nonexistent"})
+        result = subprocess.run(
+            ["bash", str(RESET), "--amount", bad],
+            capture_output=True,
+            text=True,
+            env={"PATH": os.environ["PATH"], "HOME": "/nonexistent"},
+        )
         assert result.returncode == 2 and "--amount takes a USD figure" in result.stderr

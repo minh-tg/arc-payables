@@ -141,7 +141,13 @@ def _open_library(path: str):
     loader.C_Initialize.restype = _CK_RV
     loader.C_GetSlotList.argtypes = [ctypes.c_ubyte, ctypes.POINTER(_CK_SLOT_ID), ctypes.POINTER(_CK_ULONG)]
     loader.C_GetSlotList.restype = _CK_RV
-    loader.C_OpenSession.argtypes = [_CK_SLOT_ID, _CK_ULONG, ctypes.c_void_p, ctypes.c_void_p, ctypes.POINTER(_CK_SESSION_HANDLE)]
+    loader.C_OpenSession.argtypes = [
+        _CK_SLOT_ID,
+        _CK_ULONG,
+        ctypes.c_void_p,
+        ctypes.c_void_p,
+        ctypes.POINTER(_CK_SESSION_HANDLE),
+    ]
     loader.C_OpenSession.restype = _CK_RV
     loader.C_Login.argtypes = [_CK_SESSION_HANDLE, _CK_ULONG, ctypes.c_char_p, _CK_ULONG]
     loader.C_Login.restype = _CK_RV
@@ -151,7 +157,12 @@ def _open_library(path: str):
     loader.C_CloseSession.restype = _CK_RV
     loader.C_FindObjectsInit.argtypes = [_CK_SESSION_HANDLE, ctypes.POINTER(_Attribute), _CK_ULONG]
     loader.C_FindObjectsInit.restype = _CK_RV
-    loader.C_FindObjects.argtypes = [_CK_SESSION_HANDLE, ctypes.POINTER(_CK_OBJECT_HANDLE), _CK_ULONG, ctypes.POINTER(_CK_ULONG)]
+    loader.C_FindObjects.argtypes = [
+        _CK_SESSION_HANDLE,
+        ctypes.POINTER(_CK_OBJECT_HANDLE),
+        _CK_ULONG,
+        ctypes.POINTER(_CK_ULONG),
+    ]
     loader.C_FindObjects.restype = _CK_RV
     loader.C_FindObjectsFinal.argtypes = [_CK_SESSION_HANDLE]
     loader.C_FindObjectsFinal.restype = _CK_RV
@@ -159,7 +170,13 @@ def _open_library(path: str):
     loader.C_GetAttributeValue.restype = _CK_RV
     loader.C_SignInit.argtypes = [_CK_SESSION_HANDLE, ctypes.POINTER(_Mechanism), _CK_OBJECT_HANDLE]
     loader.C_SignInit.restype = _CK_RV
-    loader.C_Sign.argtypes = [_CK_SESSION_HANDLE, ctypes.c_char_p, _CK_ULONG, ctypes.c_char_p, ctypes.POINTER(_CK_ULONG)]
+    loader.C_Sign.argtypes = [
+        _CK_SESSION_HANDLE,
+        ctypes.c_char_p,
+        _CK_ULONG,
+        ctypes.c_char_p,
+        ctypes.POINTER(_CK_ULONG),
+    ]
     loader.C_Sign.restype = _CK_RV
     _initialize(loader)
     return loader
@@ -233,7 +250,10 @@ class _Session:
             if slot is None and len(available) > 1:
                 raise PKCS11Error("PKCS#11 found several tokens; set PKCS11_SLOT to pin one. Refusing to guess.")
             handle = _CK_SESSION_HANDLE(0)
-            _rv("C_OpenSession", self._lib.C_OpenSession(self._slot, _CKF_SERIAL_SESSION, None, None, ctypes.byref(handle)))
+            _rv(
+                "C_OpenSession",
+                self._lib.C_OpenSession(self._slot, _CKF_SERIAL_SESSION, None, None, ctypes.byref(handle)),
+            )
             self.handle = handle.value
             self._open = True
             try:
@@ -406,18 +426,22 @@ class PKCS11PermitSigner:
 
     def _key_handles(self, session: _Session) -> tuple[int, int]:
         label = self._locator.label.encode()
-        private = session.find([
-            (_CKA_CLASS, bytes(_CK_OBJECT_CLASS(_CKO_PRIVATE_KEY))),
-            (_CKA_KEY_TYPE, bytes(_CK_KEY_TYPE(_CKK_EC))),
-            (_CKA_LABEL, label),
-            (_CKA_ID, self._locator.key_id),
-        ])
-        public = session.find([
-            (_CKA_CLASS, bytes(_CK_OBJECT_CLASS(_CKO_PUBLIC_KEY))),
-            (_CKA_KEY_TYPE, bytes(_CK_KEY_TYPE(_CKK_EC))),
-            (_CKA_LABEL, label),
-            (_CKA_ID, self._locator.key_id),
-        ])
+        private = session.find(
+            [
+                (_CKA_CLASS, bytes(_CK_OBJECT_CLASS(_CKO_PRIVATE_KEY))),
+                (_CKA_KEY_TYPE, bytes(_CK_KEY_TYPE(_CKK_EC))),
+                (_CKA_LABEL, label),
+                (_CKA_ID, self._locator.key_id),
+            ]
+        )
+        public = session.find(
+            [
+                (_CKA_CLASS, bytes(_CK_OBJECT_CLASS(_CKO_PUBLIC_KEY))),
+                (_CKA_KEY_TYPE, bytes(_CK_KEY_TYPE(_CKK_EC))),
+                (_CKA_LABEL, label),
+                (_CKA_ID, self._locator.key_id),
+            ]
+        )
         if len(private) != 1 or len(public) != 1:
             raise PKCS11Error(f"PKCS#11 key {self._locator.label!r} is missing or ambiguous; refusing to sign.")
         return private[0], public[0]

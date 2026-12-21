@@ -34,7 +34,9 @@ def _runtime(tmp_path: Path, *, signed: bool = True):
     from arc_payables.mock_adapters import MockPaymentProvider
 
     payment = MockPaymentProvider(store)
-    workflow = APWorkflow(store, accounting, payment, signer, DeterministicPolicy(settings, USDCOnlyConverter()), settings)
+    workflow = APWorkflow(
+        store, accounting, payment, signer, DeterministicPolicy(settings, USDCOnlyConverter()), settings
+    )
     workflow.evaluate(legitimate_id)
     workflow.submit_payment(legitimate_id)
     return store, legitimate_id, suspicious_id
@@ -158,7 +160,10 @@ def test_a_rewritten_chain_without_the_key_is_detected(tmp_path):
     result = store.verify_audit_chain()
     # The chain is self-consistent, but the recorded signer is not the configured one.
     assert result["ok"] is False
-    assert result["reason"] in {"signature_is_not_from_the_configured_signer", "recorded_signer_is_not_the_configured_signer"}
+    assert result["reason"] in {
+        "signature_is_not_from_the_configured_signer",
+        "recorded_signer_is_not_the_configured_signer",
+    }
 
 
 def test_an_unsigned_chain_verifies_but_reports_no_signatures(tmp_path):
@@ -185,7 +190,10 @@ def test_recovered_signer_matches_the_configured_key(tmp_path):
     store, _, _ = _runtime(tmp_path)
     rows = _chain_rows(store)
     signer = EIP712PermitSigner(POLICY_KEY)
-    assert recover_digest_signer(bytes.fromhex(rows[0]["event_hash"][2:]), rows[0]["signature"]).lower() == signer.address.lower()
+    assert (
+        recover_digest_signer(bytes.fromhex(rows[0]["event_hash"][2:]), rows[0]["signature"]).lower()
+        == signer.address.lower()
+    )
     assert all(row["signer"].lower() == signer.address.lower() for row in rows)
 
 
@@ -252,4 +260,3 @@ def test_the_verify_endpoint_reports_tampered_audit_chain_with_broken_id(tmp_pat
     assert body["ok"] is False
     assert body["first_broken_id"] == target["id"]
     assert body["reason"] == "entry_contents_do_not_match_its_hash"
-

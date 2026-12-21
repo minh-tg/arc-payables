@@ -38,9 +38,9 @@ PAUSED_SELECTOR = "0x" + selector("paused()").hex()
 
 # Standard EntryPoint v0.7 UserOperationEvent. The paymaster is the third indexed argument
 # (userOpHash, sender, paymaster, ...), so it travels as topics[3], the low 20 bytes of the word.
-USER_OPERATION_EVENT_TOPIC = "0x" + keccak(
-    text="UserOperationEvent(bytes32,address,address,uint256,bool,uint256,uint256)"
-).hex()
+USER_OPERATION_EVENT_TOPIC = (
+    "0x" + keccak(text="UserOperationEvent(bytes32,address,address,uint256,bool,uint256,uint256)").hex()
+)
 ARC_TESTNET_ENTRYPOINT = "0x0000000071727de22e5e9d8baf0edac6f37da032"
 ZERO_ADDRESS = "0x" + "00" * 20
 # The documented Circle SCA settlement in docs/evidence/arc-testnet-allowance-history.json.
@@ -151,7 +151,9 @@ def verify(
         findings.append(f"OK    chain id is {network.label} ({chain_id})")
     else:
         ok = False
-        findings.append(f"FAIL  chain id is {chain_id}, expected {network.label} ({network.chain_id}); refusing to use this endpoint")
+        findings.append(
+            f"FAIL  chain id is {chain_id}, expected {network.label} ({network.chain_id}); refusing to use this endpoint"
+        )
 
     code = rpc.call("eth_getCode", [usdc, "latest"])
     if isinstance(code, str) and code not in {"0x", "0x0"}:
@@ -193,12 +195,18 @@ def verify(
 
         # A guard with no cap is not a guarded guard: the whole point is that the budget
         # cannot be exceeded by the caller, so verify the budget is actually set.
-        per_payment = decode_uint256(rpc.call("eth_call", [{"to": view.guard_address, "data": PER_PAYMENT_CAP_SELECTOR}, "latest"]))
-        epoch_cap = decode_uint256(rpc.call("eth_call", [{"to": view.guard_address, "data": EPOCH_CAP_SELECTOR}, "latest"]))
+        per_payment = decode_uint256(
+            rpc.call("eth_call", [{"to": view.guard_address, "data": PER_PAYMENT_CAP_SELECTOR}, "latest"])
+        )
+        epoch_cap = decode_uint256(
+            rpc.call("eth_call", [{"to": view.guard_address, "data": EPOCH_CAP_SELECTOR}, "latest"])
+        )
         recipient_cap = decode_uint256(
             rpc.call("eth_call", [{"to": view.guard_address, "data": RECIPIENT_EPOCH_CAP_SELECTOR}, "latest"])
         )
-        epoch_length = decode_uint256(rpc.call("eth_call", [{"to": view.guard_address, "data": EPOCH_LENGTH_SELECTOR}, "latest"]))
+        epoch_length = decode_uint256(
+            rpc.call("eth_call", [{"to": view.guard_address, "data": EPOCH_LENGTH_SELECTOR}, "latest"])
+        )
         findings.append(
             f"INFO  guard budgets: per payment {_usdc(per_payment)} USDC, per epoch {_usdc(epoch_cap)} USDC, "
             f"per recipient {_usdc(recipient_cap)} USDC, epoch {epoch_length}s"
@@ -211,7 +219,9 @@ def verify(
             findings.append("FAIL  guard has no per-epoch cap; the budget cannot bound spending over time")
         if per_payment and epoch_cap and epoch_cap < per_payment:
             guard_ok = False
-            findings.append("FAIL  guard epoch cap is smaller than the per-payment cap, so no payment could ever succeed")
+            findings.append(
+                "FAIL  guard epoch cap is smaller than the per-payment cap, so no payment could ever succeed"
+            )
         if recipient_cap and epoch_cap and recipient_cap > epoch_cap:
             guard_ok = False
             findings.append("FAIL  guard per-recipient cap exceeds the epoch cap")
@@ -360,13 +370,9 @@ def check_paymaster(
         if isinstance(receipt, dict):
             break
     if unreachable:
-        return PaymasterCheck(
-            "INCONCLUSIVE", transaction_hash, "not read (RPC unreachable)", None, "unverified"
-        )
+        return PaymasterCheck("INCONCLUSIVE", transaction_hash, "not read (RPC unreachable)", None, "unverified")
     if not isinstance(receipt, dict):
-        return PaymasterCheck(
-            "INCONCLUSIVE", transaction_hash, "not read (no receipt returned)", None, "unverified"
-        )
+        return PaymasterCheck("INCONCLUSIVE", transaction_hash, "not read (no receipt returned)", None, "unverified")
     if str(receipt.get("status", "")) not in {"0x1", "1"}:
         return PaymasterCheck("FAIL", transaction_hash, "receipt status is not success", None, "unavailable")
     paymaster = user_operation_paymaster(receipt)
@@ -374,7 +380,11 @@ def check_paymaster(
         return PaymasterCheck("FAIL", transaction_hash, "missing or malformed", None, "unavailable")
     if paymaster == ZERO_ADDRESS:
         return PaymasterCheck(
-            "FAIL", transaction_hash, "UserOperationEvent found, paymaster is the zero address", None, "none (zero address)"
+            "FAIL",
+            transaction_hash,
+            "UserOperationEvent found, paymaster is the zero address",
+            None,
+            "none (zero address)",
         )
     return PaymasterCheck(
         "VERIFIED",
@@ -397,7 +407,9 @@ def _decode_string(data: str) -> str:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Verify the configured Arc network deployment (read-only, no credentials)")
+    parser = argparse.ArgumentParser(
+        description="Verify the configured Arc network deployment (read-only, no credentials)"
+    )
     parser.add_argument("--rpc-url", default=None, help="Override the configured RPC URL for this check")
     args = parser.parse_args()
     settings = get_settings()
