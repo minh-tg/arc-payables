@@ -1,4 +1,4 @@
-import { actionButton, api, badge, can, collapsible, concept, h, humanizeCode, lede, nextStep, panel, refresh, registerView, sectionHeading, stateTone, table, formatDate, money } from './app.js';
+import { actionButton, api, apiPage, badge, can, collapsible, concept, h, humanizeCode, lede, nextStep, panel, refresh, registerView, sectionHeading, stateTone, table, formatDate, money } from './app.js';
 
 // Two ways in. Importing adopts the accounting record, which is the normal route. Recording a document
 // holds it until a person links it to a payable, because a captured document is not a payable.
@@ -47,7 +47,12 @@ function addPayablePanel() {
 }
 
 async function renderQueue(root) {
-  const [plan, invoices, history] = await Promise.all([api('/plan'), api('/invoices'), api('/plans')]);
+  // The invoice list is paged: the first 50, newest change first, and more on request.
+  const PAGE = 50;
+  const [plan, first, history] = await Promise.all([api('/plan'), apiPage(`/invoices?limit=${PAGE}`), api('/plans')]);
+  const invoices = [...first.items];
+  let nextCursor = first.next;
+  const total = first.total ?? invoices.length;
   // Names read better than ids. /suppliers reads the accounting system per supplier, so the queue
   // renders with ids first and fills names in when that answer arrives, never waiting on it.
   const supplierCells = [];
@@ -65,7 +70,7 @@ async function renderQueue(root) {
   // The plan runs a live, read-only decision for every invoice. One nobody has evaluated yet is a
   // preview, and the row says so.
   const unevaluated = new Set(invoices.filter(({ state }) => state === 'RECEIVED').map(({ invoice }) => invoice.id));
-  root.append(sectionHeading({ title: 'Payment queue', count: invoices.length }));
+  root.append(sectionHeading({ title: 'Payment queue', count: total }));
 
   const feedback = h('div', { role: 'status', 'aria-live': 'polite' });
   const evaluate = async (invoiceId) => {
@@ -73,7 +78,7 @@ async function renderQueue(root) {
     await refresh();
   };
 
-  const invoiceRows = invoices.map(({ invoice, state, payment }) =>
+  const invoiceRow = ({ invoice, state, payment }) =>
     h(
       'tr',
       {},
@@ -96,14 +101,38 @@ async function renderQueue(root) {
             ? actionButton('Evaluate', () => evaluate(invoice.id), feedback)
             : h('span', { class: 'muted' }, 'Operator role required'),
       ),
-    ),
-  );
+    );
+
+  const headers = ['Invoice', 'Supplier', 'Amount', 'Due', 'State', 'Action'];
+  let invoiceTable = table(headers, invoices.map(invoiceRow));
+  const more = h('div', { class: 'action-row' });
+  const showMore = () => {
+    if (!nextCursor) {
+      more.replaceChildren(invoices.length < total ? h('p', { class: 'muted' }, `${invoices.length} of ${total} shown.`) : '');
+      return;
+    }
+    more.replaceChildren(
+      actionButton(`Show ${Math.min(PAGE, total - invoices.length)} more`, async () => {
+        const page = await apiPage(`/invoices?limit=${PAGE}&cursor=${encodeURIComponent(nextCursor)}`);
+        invoices.push(...page.items);
+        nextCursor = page.next;
+        const replacement = table(headers, invoices.map(invoiceRow));
+        invoiceTable.replaceWith(replacement);
+        invoiceTable = replacement;
+        showMore();
+        fillSupplierNames();
+      }, feedback),
+      h('span', { class: 'muted' }, ` ${invoices.length} of ${total} shown`),
+    );
+  };
+  showMore();
 
   root.append(
     panel(
       'Invoices in queue',
       lede('Open an invoice to see its evidence and what it still needs.'),
-      table(['Invoice', 'Supplier', 'Amount', 'Due', 'State', 'Action'], invoiceRows),
+      invoiceTable,
+      more,
       feedback,
     ),
   );

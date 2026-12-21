@@ -30,9 +30,14 @@ function activityLines(status) {
 }
 
 async function renderOverview(root) {
-  const [forecast, attention, worker, setup, plan, invoices] = await Promise.all([
-    api('/forecast?days=30'), api('/attention'), optional('/worker/status'), optional('/setup'), optional('/plan'), optional('/invoices'),
+  const [forecast, attention, worker, setup, plan] = await Promise.all([
+    api('/forecast?days=30'), api('/attention'), optional('/worker/status'), optional('/setup'), optional('/plan'),
   ]);
+  // The guided demo needs only its two invoices, so the overview reads those, and only in the demo,
+  // rather than the whole invoice list.
+  const invoices = setup?.deployment?.demo_available
+    ? (await Promise.all(['demo-invoice-legitimate', 'demo-invoice-suspicious'].map((id) => optional(`/invoices/${id}`)))).filter(Boolean)
+    : [];
   // Count what the list below shows, so the card and the list never disagree. The tone stays calm
   // when nothing listed is a warning or worse.
   const listed = (attention.items || []).length;
