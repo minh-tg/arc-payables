@@ -48,7 +48,16 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          build_type="$(gh api "repos/$GITHUB_REPOSITORY/pages" --jq .build_type 2>/dev/null || true)"
+          # Only a 404 means Pages is off. Any other error fails the run, so a rate limit or an
+          # outage cannot skip the deploy behind a green run.
+          if ! build_type="$(gh api "repos/$GITHUB_REPOSITORY/pages" --jq .build_type 2>err.txt)"; then
+            if grep -q 'HTTP 404' err.txt; then
+              build_type=none
+            else
+              cat err.txt
+              exit 1
+            fi
+          fi
           if [ "$build_type" = workflow ]; then
             echo "deploy=true" >> "$GITHUB_OUTPUT"
           else
