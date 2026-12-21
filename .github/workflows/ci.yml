@@ -50,11 +50,12 @@ jobs:
       # Fails below fail_under in pyproject.toml.
       - name: Run tests with coverage
         run: uv run pytest -q --cov --cov-report=
+      # pytest-cov above enforces the gate; these only report, so a drop still gets its table.
       - name: Coverage report
         if: always()
         run: |
-          uv run coverage report
-          uv run coverage report --format=markdown >> "$GITHUB_STEP_SUMMARY"
+          uv run coverage report --fail-under=0
+          uv run coverage report --fail-under=0 --format=markdown >> "$GITHUB_STEP_SUMMARY"
       - name: Verify release archives and extracted wheel
         run: uv run --frozen python script/check-package.py
 
