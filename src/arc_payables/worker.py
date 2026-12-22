@@ -266,7 +266,7 @@ def _deliver_case_alerts(
         invoice = workflow.store.get_invoice(row["invoice_id"])
         alert = case_alert(
             row,
-            workflow.store.case_items(row["invoice_id"]),
+            workflow.case_items(row["invoice_id"]),
             invoice.invoice_number if invoice else row["invoice_id"],
         )
         log_alerts([alert])

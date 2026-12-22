@@ -49,6 +49,10 @@ a release renames that section to the new version.
   `next_actions` answers `resolve_blocking_evidence` with only the blocking checks.
 - An invoice held because screening flagged its supplier now says not to pay and to investigate the
   match. The case card, the alert and the draft note used to ask for a record to be corrected.
+- After `SCREENING_POSITIVE_MATCH_POLICY` was changed from `review` to `block`, an invoice evaluated
+  before the change still offered to approve its sanctions match, and the approval was recorded
+  before the fresh check refused the payment. The setting now applies at once, and such an approval
+  is refused with 422 `invalid_review_scope`.
 - An invoice whose supplier record is missing offered an approval form that the server always
   refused. It now asks for the record.
 - The forecast called the total of unpayable invoices a shortfall, as if that much cash were

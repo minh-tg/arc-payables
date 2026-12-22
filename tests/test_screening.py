@@ -316,6 +316,45 @@ def test_flagged_screening_can_be_configured_as_reviewable_but_still_needs_a_hum
         assert approved["decision"]["action"] == DecisionAction.PAY_NOW.value
 
 
+def test_tightening_the_screening_policy_applies_to_invoices_evaluated_before_it():
+    """The setting is not part of the evidence, so nothing re-evaluates these invoices by itself."""
+    from arc_payables.attention import build_attention
+    from arc_payables.cases import add_case_summaries, case_alert
+
+    with TemporaryDirectory() as tmp:
+        settings, store, payment, workflow, invoice_id = _workflow(
+            tmp, _result(ScreeningStatus.FLAGGED), approval_token="tok", screening_positive_match_policy="review"
+        )
+        assert workflow.evaluate(invoice_id)["next_actions"][0]["action"] == "review"
+        assert workflow.get_case(invoice_id)["items"][0]["fix"] == "human_review"
+
+        settings.screening_positive_match_policy = "block"
+
+        served = workflow.get_invoice(invoice_id)
+        check = next(item for item in served["decision"]["policy_checks"] if item["code"] == "screening_flagged")
+        assert check["overridable"] is False
+        (action,) = served["next_actions"]
+        assert action["action"] == "resolve_blocking_evidence" and action["reason"].startswith("Do not pay")
+        assert workflow.get_case(invoice_id)["items"][0]["fix"] == "source_record"
+        alert = case_alert(store.case_row(invoice_id), workflow.case_items(invoice_id), "INV-1")
+        assert "do not pay" in alert.summary
+        listed = [
+            row["case"]
+            for item in add_case_summaries(workflow, build_attention(workflow))["items"]
+            for row in (item.get("detail") or {}).get("invoices") or []
+            if row["invoice_id"] == invoice_id
+        ]
+        assert listed and all(case["screening_matches"] == 1 and case["reviews"] == 0 for case in listed)
+
+        with pytest.raises(WorkflowError) as error:
+            workflow.approve(
+                invoice_id,
+                {"reviewer": "ap", "approved": True, "note": "n", "acknowledged_checks": ["screening_flagged"]},
+            )
+        assert error.value.code == "invalid_review_scope"
+        assert not store.get_approval(invoice_id)
+
+
 def test_ambiguous_and_unavailable_screening_require_review():
     for status in (ScreeningStatus.INCONCLUSIVE, ScreeningStatus.UNAVAILABLE):
         with TemporaryDirectory() as tmp:

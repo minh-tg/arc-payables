@@ -34,6 +34,7 @@ from .policy import (
     accounting_source_consistency,
     invoice_history,
     load_invoice_history,
+    reviewable_checks,
     reviewer_may_clear,
 )
 from .ports import AccountingConnector, AgentRecommendation, DecisionAgent, PaymentProvider, PermitSigner, Settlement
@@ -107,12 +108,12 @@ def invoice_fingerprint(invoice: InvoiceRecord) -> str:
     return hashlib.sha256(canonical_json(raw).encode()).hexdigest()
 
 
-def _served_decision(decision: dict[str, Any] | None) -> dict[str, Any] | None:
+def _served_decision(decision: dict[str, Any] | None, reviewable: frozenset[str]) -> dict[str, Any] | None:
     """A stored decision as readers see it, marking as overridable only what approve() can accept."""
     if not decision:
         return decision
     checks = [
-        {**check, "overridable": reviewer_may_clear(check)} if "overridable" in check else check
+        {**check, "overridable": reviewer_may_clear(check, reviewable)} if "overridable" in check else check
         for check in decision.get("policy_checks", [])
     ]
     return {**decision, "policy_checks": checks}
@@ -304,6 +305,12 @@ class APWorkflow:
         self.store.set_case_checked(invoice_id)
         return {"changed": True, "status": OPEN if failing else CLEARED, "action": decision.get("action")}
 
+    def case_items(self, invoice_id: str) -> list[dict[str, Any]]:
+        """The case's items by today's rule, for anything that shows them."""
+        from .cases import current_items
+
+        return current_items(self.store.case_items(invoice_id), reviewable_checks(self.settings))
+
     def get_case(self, invoice_id: str) -> dict[str, Any] | None:
         """The invoice's exception case, or None when it has none. Read-only."""
         from .cases import case_payload
@@ -311,7 +318,7 @@ class APWorkflow:
         row = self.store.case_row(invoice_id)
         if row is None:
             return None
-        return case_payload(row, self.store.case_items(invoice_id), self.store.case_events(invoice_id))
+        return case_payload(row, self.case_items(invoice_id), self.store.case_events(invoice_id))
 
     def _active_approval(self, invoice_id: str, approvals: list | None = None) -> list | None:
         approvals = self.store.get_approval(invoice_id) if approvals is None else approvals
@@ -334,10 +341,13 @@ class APWorkflow:
         decision = self.store.get_decision(invoice_id)
         if not decision or decision.get("action") != DecisionAction.ESCALATE.value:
             raise WorkflowError(409, "not_escalated", "Only an escalated invoice can receive human review.")
+        # By the settings in force now: a decision stored before screening was tightened still marks its
+        # match as reviewable, and accepting that would put a meaningless approval in the audit trail.
+        reviewable = reviewable_checks(self.settings)
         required = {
             check["code"]
             for check in decision.get("policy_checks", [])
-            if check.get("requires_human") and check.get("overridable") and not check.get("passed")
+            if check.get("requires_human") and reviewer_may_clear(check, reviewable) and not check.get("passed")
         }
         supplied = set(approval.get("acknowledged_checks", []))
         if not supplied.issubset(OVERRIDABLE_CHECKS):
@@ -1247,7 +1257,7 @@ class APWorkflow:
                 "source_text_hash": invoice.source_text_hash,
             },
             "state": state,
-            "decision": _served_decision(self.store.get_decision(invoice_id)),
+            "decision": _served_decision(self.store.get_decision(invoice_id), reviewable_checks(self.settings)),
             "evidence": self.store.get_evidence_snapshot(invoice_id),
             "approvals": self.store.get_approval(invoice_id) or [],
             "payment": self._public_payment(self.store.get_payment(invoice_id)),
@@ -1314,7 +1324,8 @@ class APWorkflow:
             ]
 
         failed = [code for code, check in checks.items() if not check.get("passed")]
-        if "screening_flagged" in failed and not reviewer_may_clear(checks["screening_flagged"]):
+        reviewable = reviewable_checks(self.settings)
+        if "screening_flagged" in failed and not reviewer_may_clear(checks["screening_flagged"], reviewable):
             return [
                 {
                     "action": "resolve_blocking_evidence",
@@ -1344,15 +1355,17 @@ class APWorkflow:
                 }
             ]
         if decision["action"] == DecisionAction.ESCALATE.value:
-            reviewable = sorted(
+            to_review = sorted(
                 check["code"]
                 for check in decision["policy_checks"]
-                if check.get("requires_human") and check.get("overridable") and not check.get("passed")
+                if check.get("requires_human") and reviewer_may_clear(check, reviewable) and not check.get("passed")
             )
             # An approval cannot release the invoice while one of these fails, so correcting it comes
             # first. An invoice that is not due yet only waits, exactly as the policy treats it.
-            blocking = [code for code in failed if code != "payment_timing" and not reviewer_may_clear(checks[code])]
-            if reviewable and not blocking:
+            blocking = [
+                code for code in failed if code != "payment_timing" and not reviewer_may_clear(checks[code], reviewable)
+            ]
+            if to_review and not blocking:
                 return [
                     {
                         "action": "review",
@@ -1360,7 +1373,7 @@ class APWorkflow:
                         "path": f"{base}/approval",
                         "reason": "A human must acknowledge each listed exception.",
                         "requires_human_token": True,
-                        "acknowledged_checks": reviewable,
+                        "acknowledged_checks": to_review,
                         "note": "A reviewer cannot change the payment destination.",
                     }
                 ]
