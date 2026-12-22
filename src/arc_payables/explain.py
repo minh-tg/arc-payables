@@ -31,7 +31,7 @@ STATES: dict[str, dict[str, Any]] = {
     "WAITING": _row("Not due yet, or only worth paying later. Waiting is a decision, not an oversight."),
     "HELD": _row(
         "Held: a check failed that no approval can clear, or a reviewer rejected it. The agent will not pay it.",
-        "Correct the records the failed checks name, then evaluate it again. Approval does not release a hold.",
+        "Open the invoice and follow its next action. Approval does not release a hold.",
     ),
     "ESCALATED": _row(
         "Stopped for a human. One or more checks need a person to clear them.",
@@ -58,7 +58,7 @@ DECISIONS: dict[str, dict[str, Any]] = {
     "WAIT": _row("Do nothing yet. It is not due, or paying early is not worth it."),
     "HOLD": _row(
         "Hold it. A check failed that approval cannot clear, so the agent must not pay it.",
-        "Correct the records the failed checks name, then evaluate it again. Approval does not release a hold.",
+        "Open the invoice and follow its next action. Approval does not release a hold.",
     ),
     "ESCALATE": _row(
         "Needs a human before anything else happens.",
@@ -136,8 +136,8 @@ CHECKS: dict[str, dict[str, Any]] = {
         "Look at the possible match, then have a reviewer decide.",
     ),
     "screening_unavailable": _row(
-        "Screening never ran for this counterparty, so nobody can say it cleared.",
-        "Configure a screening provider, or have a reviewer decide.",
+        "Screening gave no result for this counterparty, so nobody can say it cleared.",
+        "If a screening provider is configured, check its connection and evaluate again. Otherwise configure one, or have a reviewer decide.",
     ),
     "amount_limit": _row(
         "Checks the amount is within the automatic limit for this counterparty's risk tier. Above it, a person decides.",
@@ -205,7 +205,8 @@ ATTENTION: dict[str, dict[str, Any]] = {
         "Open the invoice and follow its next action. A reviewer can acknowledge checks only when nothing else blocks it.",
     ),
     "invoice_held": _row(
-        "Held until a human links it or supplies evidence.", "Link the accounting payable, then re-evaluate."
+        "Held: a check failed that no approval can clear, or a reviewer rejected it.",
+        "Open the invoice and follow its next action. Approval does not release a hold.",
     ),
     "invoice_needs_reconciliation": _row(
         "An uncertain settlement needs a person to resolve it. The money may have moved.",

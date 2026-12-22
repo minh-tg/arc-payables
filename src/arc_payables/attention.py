@@ -25,7 +25,7 @@ MAX_ITEMS = 25
 #: States that are waiting on a person rather than on the machine.
 HUMAN_STATES: dict[str, tuple[str, str]] = {
     WorkflowState.ESCALATED.value: (WARNING, "a policy check needs a human decision"),
-    WorkflowState.HELD.value: (WARNING, "held until a human links it or supplies evidence"),
+    WorkflowState.HELD.value: (WARNING, "held by something approval cannot clear"),
     WorkflowState.NEEDS_RECONCILIATION.value: (CRITICAL, "an uncertain settlement needs a person to resolve it"),
     WorkflowState.FAILED.value: (WARNING, "a payment attempt failed"),
 }

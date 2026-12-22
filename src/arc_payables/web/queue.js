@@ -187,10 +187,14 @@ async function renderQueue(root) {
 
   if (total === 0) {
     const setup = await api('/setup').catch(() => null);
+    // The guided demo is offered to operators only, like the import form.
+    const demo = Boolean(setup?.deployment?.demo_available) && can('operate');
     root.append(panel('No invoices yet',
-      h('p', {}, 'Invoices come from your accounting system. Import one under Add a payable, or start the worker, which brings in every payable the ledger still owes.'),
-      setup?.deployment?.demo_available ? h('p', { class: 'muted' }, 'Just looking around? The demo on the Overview loads two example invoices.') : null,
-      setup?.deployment?.demo_available ? h('a', { class: 'btn', href: '#/overview' }, 'Open overview') : null,
+      h('p', {}, can('operate')
+        ? 'Invoices come from your accounting system. Import one under Add a payable, or start the worker, which brings in every payable the ledger still owes.'
+        : 'Invoices come from your accounting system. An operator imports them, or the worker brings in every payable the ledger still owes.'),
+      demo ? h('p', { class: 'muted' }, 'Just looking around? The demo on the Overview loads two example invoices.') : null,
+      demo ? h('a', { class: 'btn', href: '#/overview' }, 'Open overview') : null,
     ));
   } else root.append(
     panel(

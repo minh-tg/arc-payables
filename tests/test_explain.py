@@ -263,6 +263,16 @@ def test_what_to_do_about_an_escalation_never_promises_that_approving_works():
         assert "only when nothing else blocks it" in action
 
 
+def test_what_to_do_about_a_hold_leaves_the_step_to_the_invoice():
+    """A hold can be a sanctions match, so generic advice to link or correct records would be wrong."""
+    from arc_payables import explain
+
+    for table, code in ((explain.STATES, "HELD"), (explain.DECISIONS, "HOLD"), (explain.ATTENTION, "invoice_held")):
+        action = table[code]["action"].lower()
+        assert "follow its next action" in action
+        assert "correct" not in action and "link" not in action
+
+
 def test_the_action_for_a_failed_check_reads_as_an_instruction():
     """The console shows it only beside a check that failed, so "If it fails" would be a riddle there."""
     from arc_payables.explain import CHECKS
