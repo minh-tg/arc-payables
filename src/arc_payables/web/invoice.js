@@ -150,6 +150,7 @@ async function renderInvoice(root, [invoiceId]) {
   const snapshot = detail.evidence?.supplier;
   const supplier = liveSupplier || (snapshot ? { supplier_id: snapshot.id, name: snapshot.name, wallet: snapshot.approved_wallet, wallet_verified: snapshot.wallet_verified, fromSnapshot: true } : undefined);
   const actions = invoiceActions(detail);
+  const flagged = actions.blocking.some((check) => check.code === 'screening_flagged');
   const base = `/invoices/${encodeURIComponent(invoiceId)}`;
   const feedback = h('div', { role: 'status', 'aria-live': 'polite' });
   const mutate = async (path, options = {}) => { await api(path, { method: 'POST', ...options }); await refresh(); };
@@ -205,7 +206,8 @@ async function renderInvoice(root, [invoiceId]) {
   ));
 
   let linkPanel = null;
-  if (!invoice.purchase_invoice_id && !detail.payment && can('operate')) {
+  // While the supplier is flagged, linking is not the next step, so the form is not offered.
+  if (!invoice.purchase_invoice_id && !detail.payment && !flagged && can('operate')) {
     const payable = field('ERPNext Purchase Invoice', 'linked-payable', 'Purchase Invoice name');
     const reviewer = usesOIDC() ? null : field('Reviewer', 'link-reviewer', 'Your name');
     linkPanel = panel('Link independent accounting evidence',
@@ -221,7 +223,7 @@ async function renderInvoice(root, [invoiceId]) {
   const next = panel('Your next action',
     h('p', { class: 'muted' }, deploymentLabel(setup?.deployment)),
     h('p', {}, detail.state === 'ERP_RECORDED' ? 'Settlement and ledger writeback are complete. You can inspect the entries and verify the history below.'
-      : actions.blocking.some((check) => check.code === 'screening_flagged') ? 'Do not pay. Screening flagged this supplier. Investigate the match against the original list; approval cannot override it.'
+      : flagged ? 'Do not pay. Screening flagged this supplier. Investigate the match against the original list; approval cannot override it.'
       : actions.blocking.length ? 'Correct the conflicting or missing evidence before payment. Human approval cannot override these blocks.'
         : actions.writeback ? 'The payment settled. Retry only the ledger writeback; this cannot send funds again.'
           : actions.reconcile ? 'The payment outcome is uncertain. Reconcile the existing attempt before doing anything else.'
