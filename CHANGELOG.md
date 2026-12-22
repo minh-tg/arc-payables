@@ -55,8 +55,10 @@ a release renames that section to the new version.
   payment. The setting now applies at once to every unpaid invoice, such an approval is refused with
   422 `invalid_review_scope`, and the worker's next pass evaluates those invoices again, which
   reopens their cases and sends the alert.
-- A payment that was authorized but never sent could still go out after its supplier's sanctions match
-  stopped being acceptable. It is now withheld with `SCREENING_MATCH_STANDS` until its authorization
+- A payment that was refused because the evidence had changed left the invoice without an exception
+  case, so no alert was sent. It now opens one, as an evaluation does.
+- A payment that was authorized but never sent could still go out after its supplier was flagged and no
+  reviewer had accepted the match. It is now withheld with `SCREENING_MATCH_STANDS` until its authorization
   expires, and then closed as failed.
 - `POST /invoices/{id}/approval` recorded an approval that could not release the invoice, because a
   check no approval can clear was also failing. It now answers 409 `blocked_by_evidence` and names

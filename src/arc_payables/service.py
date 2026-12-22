@@ -206,12 +206,15 @@ class APWorkflow:
                 "evidence_unavailable",
                 "Required accounting or treasury evidence is unavailable; payment remains blocked.",
             ) from exc
-        state = self._state_for_decision(decision.action)
-        snapshot = self._snapshot(invoice, context)
-        decision_dict = decision.to_dict()
-        self.store.save_evaluation(invoice_id, decision_dict, state.value, snapshot)
-        self._sync_case(invoice, decision_dict)
+        self._record_decision(invoice, decision, context)
         return self.get_invoice(invoice_id)
+
+    def _record_decision(self, invoice: InvoiceRecord, decision: Any, context: dict[str, Any]) -> None:
+        """Store a decision and bring the case in step, so a refused payment opens one as well."""
+        recorded = decision.to_dict()
+        state = self._state_for_decision(decision.action)
+        self.store.save_evaluation(invoice.id, recorded, state.value, self._snapshot(invoice, context))
+        self._sync_case(invoice, recorded)
 
     def _sync_case(self, invoice: InvoiceRecord, decision: dict[str, Any]) -> None:
         """Keep the invoice's case file in step with the decision that was just recorded.
@@ -300,6 +303,12 @@ class APWorkflow:
             return False
         if _match_stands((decision or {}).get("policy_checks", [])):
             return False
+        approvals = self.store.get_approval(invoice_id) or []
+        held = self.store.get_state(invoice_id) == WorkflowState.HELD.value
+        if held and approvals and not approvals[-1].get("approved"):
+            # A reviewer rejected it, so it is not going to be paid. Evaluating it would put it back in
+            # front of a reviewer.
+            return False
         payment = self.store.get_payment(invoice_id)
         return payment is None or payment.get("state") == WorkflowState.FAILED.value
 
@@ -320,14 +329,9 @@ class APWorkflow:
         """
         from .policy import compute_evidence_hash
 
-        if self._behind_screening_policy(invoice_id, self.store.get_decision(invoice_id)):
-            self.evaluate(invoice_id)
-            case = self.store.case_row(invoice_id)
-            self.store.set_case_checked(invoice_id)
-            decision = self.store.get_decision(invoice_id) or {}
-            return {"changed": True, "status": case["status"] if case else None, "action": decision.get("action")}
         case = self.store.case_row(invoice_id)
-        if case is None or case["status"] != OPEN:
+        behind = self._behind_screening_policy(invoice_id, self.store.get_decision(invoice_id))
+        if not behind and (case is None or case["status"] != OPEN):
             return {"changed": False, "status": case["status"] if case else None, "action": None}
         invoice = self._invoice_or_404(invoice_id)
         try:
@@ -341,11 +345,12 @@ class APWorkflow:
                 "Required accounting or treasury evidence is unavailable; the case stands.",
             ) from exc
         fingerprint = compute_evidence_hash(invoice, context["accounting"], context["treasury"], context["screening"])
-        if fingerprint == case["fingerprint"]:
+        if not behind and case is not None and fingerprint == case["fingerprint"]:
             self.store.set_case_checked(invoice_id)
             decision = self.store.get_decision(invoice_id) or {}
             return {"changed": False, "status": OPEN, "action": decision.get("action")}
-        self.store.record_case_event(invoice_id, "source_changed")
+        # A changed policy counts as a new opening for alerts: the last one asked for a review.
+        self.store.record_case_event(invoice_id, "screening_policy_changed" if behind else "source_changed")
         self.evaluate(invoice_id)
         decision = self.store.get_decision(invoice_id) or {}
         failing = any(not check.get("passed") for check in decision.get("policy_checks", []))
@@ -625,10 +630,7 @@ class APWorkflow:
             concurrent = self._raced_payment(invoice, replaces)
             if concurrent is not None:
                 return concurrent
-            state = self._state_for_decision(fresh_decision.action)
-            self.store.save_evaluation(
-                invoice_id, fresh_decision.to_dict(), state.value, self._snapshot(invoice, context)
-            )
+            self._record_decision(invoice, fresh_decision, context)
             raise WorkflowError(
                 409,
                 "invoice_changed_after_evaluation",
@@ -641,22 +643,14 @@ class APWorkflow:
             concurrent = self._raced_payment(invoice, replaces)
             if concurrent is not None:
                 return concurrent
-            state = self._state_for_decision(fresh_decision.action)
-            self.store.save_evaluation(
-                invoice_id, fresh_decision.to_dict(), state.value, self._snapshot(invoice, context)
-            )
+            self._record_decision(invoice, fresh_decision, context)
             raise WorkflowError(
                 409,
                 "evidence_changed_after_evaluation",
                 "Material evidence changed after evaluation; review the updated decision before payment.",
             )
         if fresh_decision.action != DecisionAction.PAY_NOW:
-            self.store.save_evaluation(
-                invoice_id,
-                fresh_decision.to_dict(),
-                self._state_for_decision(fresh_decision.action).value,
-                self._snapshot(invoice, context),
-            )
+            self._record_decision(invoice, fresh_decision, context)
             raise WorkflowError(409, "payment_not_eligible", "Fresh deterministic policy checks do not permit payment.")
 
         supplier = context["accounting"].supplier
@@ -921,10 +915,11 @@ class APWorkflow:
                 {"expiry": expiry},
             )
             return self.get_invoice(invoice.id)
-        if _match_stands(_current_checks(self.store.get_decision(invoice.id), self.settings)):
-            # Authorized, never sent, and forbidden since: the screening policy was tightened, or a later
-            # evaluation found the match. The permit stays valid until it expires, so the attempt stays
-            # unresolved, and the expiry branch above closes it.
+        checks = _current_checks(self.store.get_decision(invoice.id), self.settings)
+        if any(check["code"] == "screening_flagged" and not check.get("passed") for check in checks):
+            # Authorized, never sent, and flagged since without a reviewer accepting it: the screening
+            # policy was tightened, or a later evaluation found the match. The permit stays valid until it
+            # expires, so the attempt stays unresolved, and the expiry branch above closes it.
             self._update_payment(
                 invoice.id,
                 payment,
@@ -1320,6 +1315,7 @@ class APWorkflow:
                 # An accepted match that no longer counts. The worker evaluates the invoice again; until
                 # then a reader must not see an instruction to pay next to the check that forbids it.
                 decision |= {"action": DecisionAction.ESCALATE.value, "reason": FLAGGED_REASON}
+                state = WorkflowState.ESCALATED.value if state == WorkflowState.ELIGIBLE.value else state
         return {
             "invoice": {
                 "id": invoice.id,

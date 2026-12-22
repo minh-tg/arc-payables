@@ -391,37 +391,139 @@ def test_tightening_the_screening_policy_withdraws_a_match_already_approved():
         assert served["next_actions"][0]["reason"].startswith("Do not pay")
         assert served["decision"]["action"] == DecisionAction.ESCALATE.value
         assert served["decision"]["reason"].startswith("Do not pay")
+        assert served["state"] == "ESCALATED"
         assert store.get_decision(invoice_id)["action"] == DecisionAction.PAY_NOW.value, "reading writes nothing"
         with pytest.raises(WorkflowError):
             workflow.submit_payment(invoice_id)
         assert payment.submission_calls == 0
 
 
-def test_the_worker_reopens_a_match_approved_before_the_policy_was_tightened():
-    """Its case had cleared, so without this nobody would be told until someone opened the invoice."""
+ACCEPT_MATCH = {"reviewer": "ap", "approved": True, "note": "n", "acknowledged_checks": ["screening_flagged"]}
+
+
+def _reviewable_match(tmp):
+    """An evaluated invoice whose supplier is flagged, where a reviewer may accept the match."""
+    built = _workflow(
+        tmp,
+        _result(ScreeningStatus.FLAGGED),
+        approval_token="tok",
+        screening_positive_match_policy="review",
+    )
+    built[3].evaluate(built[4])
+    return built
+
+
+def _cases_pass(workflow, **options):
+    """The cases step of one worker pass."""
+    from arc_payables import worker
+
+    report = worker.run_pass(workflow, rescreen=False, **options)
+    return next(step for step in report.steps if step.name == "cases")
+
+
+class _Sink:
+    """A destination that accepts everything, so an alert counts as sent."""
+
+    def send(self, alerts):
+        return []
+
+
+@pytest.mark.parametrize("already", ["accepted", "accepted, then refused", "waiting for review"])
+def test_the_worker_says_not_to_pay_once_after_the_policy_is_tightened(already):
+    """Whatever a reviewer had done by then, the last alert must not be one that asks for a review."""
     from arc_payables import worker
 
     with TemporaryDirectory() as tmp:
-        settings, store, payment, workflow, invoice_id = _workflow(
-            tmp, _result(ScreeningStatus.FLAGGED), approval_token="tok", screening_positive_match_policy="review"
-        )
-        workflow.evaluate(invoice_id)
-        approval = {"reviewer": "ap", "approved": True, "note": "n", "acknowledged_checks": ["screening_flagged"]}
-        workflow.approve(invoice_id, approval)
-        assert store.case_row(invoice_id)["status"] == "cleared"
+        settings, store, payment, workflow, invoice_id = _reviewable_match(tmp)
+        worker.run_pass(workflow, rescreen=False, alerts_sink=_Sink())
+        assert not store.cases_awaiting_alert(), "the request for a review went out"
+        if already.startswith("accepted"):
+            workflow.approve(invoice_id, ACCEPT_MATCH)
+            assert store.case_row(invoice_id)["status"] == "cleared"
         settings.screening_positive_match_policy = "block"
+        if already.endswith("refused"):
+            with pytest.raises(WorkflowError):
+                workflow.submit_payment(invoice_id)
 
-        def cases_step():
-            return next(step for step in worker.run_pass(workflow, rescreen=False).steps if step.name == "cases")
+        reports = [worker.run_pass(workflow, rescreen=False, alerts_sink=_Sink()) for _ in range(2)]
 
-        first, second = cases_step(), cases_step()
-
-        assert (first.acted, second.acted) == (1, 0), "one evaluation brings it up to date"
+        alerts = [[a["summary"] for a in r.alerts if a["code"] == "exception_case"] for r in reports]
+        assert len(alerts[0]) == 1 and "do not pay" in alerts[0][0]
+        assert alerts[1] == [], "told once"
+        assert next(step for step in reports[1].steps if step.name == "cases").acted == 0
         assert store.case_row(invoice_id)["status"] == "open"
         assert store.get_state(invoice_id) == "ESCALATED"
         assert store.get_decision(invoice_id)["reason"].startswith("Do not pay")
-        assert [event["type"] for event in store.case_events(invoice_id)].count("case_opened") == 2
         assert payment.submission_calls == 0
+
+
+def test_a_withdrawn_match_is_evaluated_before_the_open_cases_use_up_the_pass():
+    from dataclasses import replace
+
+    with TemporaryDirectory() as tmp:
+        settings, store, payment, workflow, invoice_id = _reviewable_match(tmp)
+        workflow.approve(invoice_id, ACCEPT_MATCH)
+        other = replace(store.get_invoice(invoice_id), id="older-case", invoice_number="OTHER-1")
+        store.create_invoice(other, "older-case")
+        workflow.evaluate("older-case")
+        settings.screening_positive_match_policy = "block"
+        workflow.evaluate("older-case")
+        assert [row["invoice_id"] for row in store.open_case_rows()] == ["older-case"]
+
+        _cases_pass(workflow, max_actions=1)
+
+        assert store.case_row(invoice_id)["status"] == "open"
+
+
+def test_an_outage_leaves_a_withdrawn_match_for_the_next_pass(monkeypatch):
+    """Failing to read evidence must not make an invoice nobody paid look like an uncertain payment."""
+    with TemporaryDirectory() as tmp:
+        settings, store, payment, workflow, invoice_id = _reviewable_match(tmp)
+        workflow.approve(invoice_id, ACCEPT_MATCH)
+        settings.screening_positive_match_policy = "block"
+
+        def down(*_args, **_kwargs):
+            raise RuntimeError("accounting system unreachable")
+
+        with monkeypatch.context() as patched:
+            patched.setattr(workflow, "_load_context", down)
+            assert _cases_pass(workflow).failed == 1
+            assert store.get_state(invoice_id) == "ELIGIBLE"
+
+        assert _cases_pass(workflow).acted == 1
+
+
+def test_a_rejected_match_stays_rejected_when_the_policy_is_tightened():
+    with TemporaryDirectory() as tmp:
+        settings, store, payment, workflow, invoice_id = _reviewable_match(tmp)
+        workflow.approve(invoice_id, {**ACCEPT_MATCH, "approved": False, "acknowledged_checks": []})
+        settings.screening_positive_match_policy = "block"
+
+        _cases_pass(workflow)
+
+        assert store.get_state(invoice_id) == "HELD"
+
+
+def test_an_unsent_payment_is_withheld_when_its_supplier_is_flagged_afterwards():
+    """Even where a reviewer could accept the match: nobody has."""
+    with TemporaryDirectory() as tmp:
+        settings, store, payment, workflow, invoice_id = _reviewable_match(tmp)
+        unreviewed = store.get_decision(invoice_id)
+        workflow.approve(invoice_id, ACCEPT_MATCH)
+        real = payment.submit_authorized
+
+        def outage(*_args, **_kwargs):
+            raise RuntimeError("nothing broadcast")
+
+        payment.submit_authorized = outage
+        workflow.submit_payment(invoice_id)
+        payment.submit_authorized = real
+        state = store.get_state(invoice_id)
+        store.save_evaluation(invoice_id, unreviewed, state, store.get_evidence_snapshot(invoice_id))
+
+        workflow.submit_payment(invoice_id)
+
+        assert store.get_payment(invoice_id)["failure_code"] == "SCREENING_MATCH_STANDS"
 
 
 def test_a_payment_authorized_but_not_sent_is_withheld_once_the_policy_is_tightened():
