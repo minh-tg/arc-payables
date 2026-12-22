@@ -182,7 +182,8 @@ async function renderInvoice(root, [invoiceId]) {
     [['Evidence', Boolean(decision)], ['Authorized', Boolean(detail.payment)], ['Settled', detail.payment?.confirmation_status === 'CONFIRMED'], ['Ledger recorded', detail.state === 'ERP_RECORDED']].map(([label, complete]) => h('li', { class: complete ? 'done' : '' }, `${complete ? '✓ ' : ''}${label}`)),
   );
   root.append(stages);
-  const caseNodes = casePanel(caseResult, actions.blocking.length > 0, setup?.deployment?.approval !== 'off', actions.approve);
+  // A case that cleared because its match was accepted says the checks pass, which no longer holds.
+  const caseNodes = flagged && caseResult?.status === 'cleared' ? [] : casePanel(caseResult, actions.blocking.length > 0, setup?.deployment?.approval !== 'off', actions.approve);
   root.append(...caseNodes);
   const addressesMatch = supplier?.wallet && invoice.invoice_payee_address && supplier.wallet.toLowerCase() === invoice.invoice_payee_address.toLowerCase();
   const addressBadge = !invoice.invoice_payee_address

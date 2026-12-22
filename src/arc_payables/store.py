@@ -466,6 +466,20 @@ class SQLiteEvidenceStore:
             row = connection.execute("SELECT decision_json FROM invoices WHERE id=?", (invoice_id,)).fetchone()
         return json.loads(row["decision_json"]) if row and row["decision_json"] else None
 
+    def decisions_with_check(self, code: str) -> list[tuple[str, dict]]:
+        """Every stored decision that recorded this check, whatever its result, oldest invoice first."""
+        with self._connect() as connection:
+            rows = connection.execute(
+                "SELECT id,decision_json FROM invoices WHERE instr(decision_json, ?) > 0 ORDER BY rowid",
+                (f'"{code}"',),
+            ).fetchall()
+        found = [(row["id"], json.loads(row["decision_json"])) for row in rows]
+        return [
+            (invoice_id, decision)
+            for invoice_id, decision in found
+            if any(check.get("code") == code for check in decision.get("policy_checks", []))
+        ]
+
     def get_evidence_snapshot(self, invoice_id: str) -> dict | None:
         with self._connect() as connection:
             row = connection.execute("SELECT evidence_snapshot_json FROM invoices WHERE id=?", (invoice_id,)).fetchone()

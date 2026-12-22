@@ -295,25 +295,27 @@ def _recheck_cases(
 ) -> StepReport:
     """Re-read the evidence behind open cases, then alert on the ones nobody has been told about.
 
-    Only a change in the evidence causes another evaluation, so a pass that finds nothing new
-    writes nothing. Re-evaluating is the same call a person would make; no case can approve,
+    Only a change in the evidence, or a tightened screening policy, causes another evaluation, so a
+    pass that finds nothing new writes nothing. Re-evaluating is the same call a person would make; no case can approve,
     waive or pay anything, and a case that clears only leaves the invoice in the eligible state it
     would have reached on its own.
     """
     step = StepReport(name="cases")
     try:
-        open_cases = workflow.store.open_case_rows()
+        to_check = [row["invoice_id"] for row in workflow.store.open_case_rows()]
+        # A match accepted before the screening policy was tightened has no open case to find it by.
+        to_check += [item for item in workflow.invoices_behind_screening_policy() if item not in to_check]
     except Exception as exc:
         step.error = _bounded(exc)
         step.failed += 1
         return step
-    for row in open_cases:
+    for invoice_id in to_check:
         step.examined += 1
         if remaining <= 0:
             step.detail["deferred"] = step.detail.get("deferred", 0) + 1
             continue
         try:
-            outcome = workflow.recheck_case(row["invoice_id"])
+            outcome = workflow.recheck_case(invoice_id)
         except WorkflowError as exc:
             step.failed += 1
             step.detail.setdefault("refusals", {})
@@ -323,7 +325,7 @@ def _recheck_cases(
             step.failed += 1
             step.detail.setdefault("errors", [])
             if len(step.detail["errors"]) < 5:
-                step.detail["errors"].append({"invoice_id": row["invoice_id"], "error": _bounded(exc)})
+                step.detail["errors"].append({"invoice_id": invoice_id, "error": _bounded(exc)})
             continue
         remaining -= 1
         if not outcome.get("changed"):
@@ -333,7 +335,7 @@ def _recheck_cases(
         step.detail.setdefault("rechecked", [])
         if len(step.detail["rechecked"]) < 5:
             step.detail["rechecked"].append(
-                {"invoice_id": row["invoice_id"], "status": outcome.get("status"), "action": outcome.get("action")}
+                {"invoice_id": invoice_id, "status": outcome.get("status"), "action": outcome.get("action")}
             )
     _deliver_case_alerts(workflow, step, alerts_sink, alerts, delivery)
     return step

@@ -52,8 +52,12 @@ a release renames that section to the new version.
 - After `SCREENING_POSITIVE_MATCH_POLICY` was changed from `review` to `block`, an invoice evaluated
   before the change still offered to approve its sanctions match, and the approval was recorded
   before the fresh check refused the payment. A match approved before the change still offered the
-  payment. The setting now applies at once to every unpaid invoice, and such an approval is refused
-  with 422 `invalid_review_scope`.
+  payment. The setting now applies at once to every unpaid invoice, such an approval is refused with
+  422 `invalid_review_scope`, and the worker's next pass evaluates those invoices again, which
+  reopens their cases and sends the alert.
+- A payment that was authorized but never sent could still go out after its supplier's sanctions match
+  stopped being acceptable. It is now withheld with `SCREENING_MATCH_STANDS` until its authorization
+  expires, and then closed as failed.
 - `POST /invoices/{id}/approval` recorded an approval that could not release the invoice, because a
   check no approval can clear was also failing. It now answers 409 `blocked_by_evidence` and names
   the check. Rejecting such an invoice still works.

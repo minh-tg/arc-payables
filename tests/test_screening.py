@@ -389,9 +389,69 @@ def test_tightening_the_screening_policy_withdraws_a_match_already_approved():
             "screening_flagged"
         ]
         assert served["next_actions"][0]["reason"].startswith("Do not pay")
+        assert served["decision"]["action"] == DecisionAction.ESCALATE.value
+        assert served["decision"]["reason"].startswith("Do not pay")
+        assert store.get_decision(invoice_id)["action"] == DecisionAction.PAY_NOW.value, "reading writes nothing"
         with pytest.raises(WorkflowError):
             workflow.submit_payment(invoice_id)
         assert payment.submission_calls == 0
+
+
+def test_the_worker_reopens_a_match_approved_before_the_policy_was_tightened():
+    """Its case had cleared, so without this nobody would be told until someone opened the invoice."""
+    from arc_payables import worker
+
+    with TemporaryDirectory() as tmp:
+        settings, store, payment, workflow, invoice_id = _workflow(
+            tmp, _result(ScreeningStatus.FLAGGED), approval_token="tok", screening_positive_match_policy="review"
+        )
+        workflow.evaluate(invoice_id)
+        approval = {"reviewer": "ap", "approved": True, "note": "n", "acknowledged_checks": ["screening_flagged"]}
+        workflow.approve(invoice_id, approval)
+        assert store.case_row(invoice_id)["status"] == "cleared"
+        settings.screening_positive_match_policy = "block"
+
+        def cases_step():
+            return next(step for step in worker.run_pass(workflow, rescreen=False).steps if step.name == "cases")
+
+        first, second = cases_step(), cases_step()
+
+        assert (first.acted, second.acted) == (1, 0), "one evaluation brings it up to date"
+        assert store.case_row(invoice_id)["status"] == "open"
+        assert store.get_state(invoice_id) == "ESCALATED"
+        assert store.get_decision(invoice_id)["reason"].startswith("Do not pay")
+        assert [event["type"] for event in store.case_events(invoice_id)].count("case_opened") == 2
+        assert payment.submission_calls == 0
+
+
+def test_a_payment_authorized_but_not_sent_is_withheld_once_the_policy_is_tightened():
+    with TemporaryDirectory() as tmp:
+        settings, store, payment, workflow, invoice_id = _workflow(
+            tmp, _result(ScreeningStatus.FLAGGED), approval_token="tok", screening_positive_match_policy="review"
+        )
+        workflow.evaluate(invoice_id)
+        approval = {"reviewer": "ap", "approved": True, "note": "n", "acknowledged_checks": ["screening_flagged"]}
+        workflow.approve(invoice_id, approval)
+        real = payment.submit_authorized
+
+        def outage(*_args, **_kwargs):
+            raise RuntimeError("nothing broadcast")
+
+        payment.submit_authorized = outage
+        workflow.submit_payment(invoice_id)
+        payment.submit_authorized = real
+        sent = payment.submission_calls
+
+        settings.screening_positive_match_policy = "block"
+        workflow.submit_payment(invoice_id)
+        assert payment.submission_calls == sent
+        held = store.get_payment(invoice_id)
+        assert held["failure_code"] == "SCREENING_MATCH_STANDS"
+        assert held["state"] == "NEEDS_RECONCILIATION"
+
+        settings.screening_positive_match_policy = "review"
+        workflow.submit_payment(invoice_id)
+        assert payment.submission_calls == sent + 1, "the same authorization goes out where it is allowed"
 
 
 def test_a_payment_made_before_the_policy_was_tightened_keeps_its_recorded_decision():

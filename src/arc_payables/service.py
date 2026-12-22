@@ -125,6 +125,14 @@ def _current_checks(decision: dict[str, Any] | None, settings: Settings) -> list
     return current
 
 
+def _match_stands(checks: list[dict[str, Any]]) -> bool:
+    """Whether a sanctions match fails that nobody may accept, among current checks."""
+    return any(
+        check["code"] == "screening_flagged" and not check.get("passed") and not check.get("overridable")
+        for check in checks
+    )
+
+
 def _beyond_approval(checks: list[dict[str, Any]]) -> list[str]:
     """The failed current checks no approval can clear. An invoice that is not due yet only waits."""
     return [
@@ -279,6 +287,22 @@ class APWorkflow:
             },
         )
 
+    def invoices_behind_screening_policy(self) -> list[str]:
+        """Unpaid invoices whose stored decision accepts, or offers, a match the settings now forbid."""
+        return [
+            invoice_id
+            for invoice_id, decision in self.store.decisions_with_check("screening_flagged")
+            if self._behind_screening_policy(invoice_id, decision)
+        ]
+
+    def _behind_screening_policy(self, invoice_id: str, decision: dict[str, Any] | None) -> bool:
+        if not _match_stands(_current_checks(decision, self.settings)):
+            return False
+        if _match_stands((decision or {}).get("policy_checks", [])):
+            return False
+        payment = self.store.get_payment(invoice_id)
+        return payment is None or payment.get("state") == WorkflowState.FAILED.value
+
     def recheck_case(self, invoice_id: str) -> dict[str, Any]:
         """Re-read the evidence behind an open case, and re-evaluate only when it changed.
 
@@ -288,11 +312,20 @@ class APWorkflow:
         hash, the approval binding and the state machine are untouched, and nothing here approves,
         waives, authorizes or pays anything.
 
-        Returns whether the evidence changed and what the case looks like afterwards. An invoice
+        A tightened screening policy is the one other reason, because the evidence does not show it.
+        It applies to an invoice whose case had cleared too, since the match was accepted then.
+
+        Returns whether anything changed and what the case looks like afterwards. Any other invoice
         without an open case is left alone.
         """
         from .policy import compute_evidence_hash
 
+        if self._behind_screening_policy(invoice_id, self.store.get_decision(invoice_id)):
+            self.evaluate(invoice_id)
+            case = self.store.case_row(invoice_id)
+            self.store.set_case_checked(invoice_id)
+            decision = self.store.get_decision(invoice_id) or {}
+            return {"changed": True, "status": case["status"] if case else None, "action": decision.get("action")}
         case = self.store.case_row(invoice_id)
         if case is None or case["status"] != OPEN:
             return {"changed": False, "status": case["status"] if case else None, "action": None}
@@ -888,6 +921,19 @@ class APWorkflow:
                 {"expiry": expiry},
             )
             return self.get_invoice(invoice.id)
+        if _match_stands(_current_checks(self.store.get_decision(invoice.id), self.settings)):
+            # Authorized, never sent, and forbidden since: the screening policy was tightened, or a later
+            # evaluation found the match. The permit stays valid until it expires, so the attempt stays
+            # unresolved, and the expiry branch above closes it.
+            self._update_payment(
+                invoice.id,
+                payment,
+                {"confirmation_status": "UNCERTAIN", "failure_code": "SCREENING_MATCH_STANDS"},
+                WorkflowState.NEEDS_RECONCILIATION.value,
+                "PERMIT_WITHHELD_FOR_SCREENING",
+                {"expiry": expiry},
+            )
+            return self.get_invoice(invoice.id)
         return self._send_existing_permit(invoice, payment)
 
     def _send_existing_permit(self, invoice: InvoiceRecord, payment: dict) -> dict[str, Any]:
@@ -1270,6 +1316,10 @@ class APWorkflow:
         if decision and (payment is None or payment.get("state") == WorkflowState.FAILED.value):
             # Once a payment exists the decision is history, and is shown as it was recorded.
             decision = {**decision, "policy_checks": _current_checks(decision, self.settings)}
+            if decision.get("action") == DecisionAction.PAY_NOW.value and _match_stands(decision["policy_checks"]):
+                # An accepted match that no longer counts. The worker evaluates the invoice again; until
+                # then a reader must not see an instruction to pay next to the check that forbids it.
+                decision |= {"action": DecisionAction.ESCALATE.value, "reason": FLAGGED_REASON}
         return {
             "invoice": {
                 "id": invoice.id,
