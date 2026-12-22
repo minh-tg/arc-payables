@@ -14,7 +14,7 @@ import pytest
 
 from arc_payables.currency import USDCOnlyConverter
 from arc_payables.domain import USDC_SCALE, WorkflowState
-from arc_payables.fake_circle import DEFAULT_POLICY_KEY, AnvilChain
+from arc_payables.fake_circle import DEFAULT_POLICY_KEY, SINGLE_EPOCH_LENGTH, AnvilChain
 from arc_payables.local_payment import LocalKeyPaymentProvider, LocalPaymentError
 from arc_payables.mock_adapters import MockAccountingConnector
 from arc_payables.policy import DeterministicPolicy
@@ -31,7 +31,7 @@ INVOICE_USDC = 250
 @pytest.fixture(scope="module")
 def chain():
     with AnvilChain() as running:
-        running.deploy_suite(EIP712PermitSigner(DEFAULT_POLICY_KEY).address)
+        running.deploy_suite(EIP712PermitSigner(DEFAULT_POLICY_KEY).address, epoch_length=SINGLE_EPOCH_LENGTH)
         running.fund_native(running.wallet.address, 10**18)
         running.mint(running.wallet.address, 5_000 * USDC_SCALE)
         yield running
@@ -215,6 +215,8 @@ def test_guard_budget_and_spend_are_read_back_off_the_chain(tmp_path, chain):
             workflow.evaluate(invoice_id)
             workflow.submit_payment(invoice_id)
             assert live_provider.guard_epoch_spent() == before + INVOICE_USDC * USDC_SCALE
+            # The refusal tests read the budget this way, so it has to see a payment that did land.
+            assert chain.epoch_spent() == before + INVOICE_USDC * USDC_SCALE
         finally:
             live_provider.close()
     finally:
@@ -227,6 +229,7 @@ def test_a_paused_guard_is_refused_before_anything_is_sent(tmp_path, chain):
     try:
         workflow.evaluate(invoice_id)
         before = chain.erc20_balance(SUPPLIER)
+        spent_before = chain.epoch_spent()
         chain.set_guard_paused(True)
         try:
             assert provider._guard_paused() is True
@@ -237,7 +240,7 @@ def test_a_paused_guard_is_refused_before_anything_is_sent(tmp_path, chain):
             # Nothing moved and no budget was consumed, which is the point of refusing early.
             assert chain.erc20_balance(SUPPLIER) == before
             assert chain.guard_used(permit["payment_id"]) is False
-            assert chain.epoch_spent(0) == 0
+            assert chain.epoch_spent() == spent_before
         finally:
             chain.set_guard_paused(False)
         assert provider._guard_paused() is False
@@ -276,6 +279,7 @@ def test_on_chain_budget_refuses_a_payment_the_policy_approves(tmp_path):
             per_payment_cap=100 * USDC_SCALE,
             epoch_cap=500 * USDC_SCALE,
             recipient_epoch_cap=500 * USDC_SCALE,
+            epoch_length=SINGLE_EPOCH_LENGTH,
         )
         bounded.fund_native(bounded.wallet.address, 10**18)
         bounded.mint(bounded.wallet.address, 5_000 * USDC_SCALE)
@@ -291,7 +295,7 @@ def test_on_chain_budget_refuses_a_payment_the_policy_approves(tmp_path):
             assert result["state"] == WorkflowState.FAILED.value
             assert result["payment"]["failure_code"] == "GUARD_PER_PAYMENT_CAP_EXCEEDED"
             assert bounded.erc20_balance(SUPPLIER) == before
-            assert bounded.epoch_spent(0) == 0
+            assert bounded.epoch_spent() == 0
             assert store.get_payment(invoice_id)["erp_status"] != "RECORDED"
         finally:
             provider.close()
