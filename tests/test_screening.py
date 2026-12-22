@@ -374,6 +374,9 @@ def test_tightening_the_screening_policy_applies_to_invoices_evaluated_before_it
 
 def test_tightening_the_screening_policy_withdraws_a_match_already_approved():
     """The accepted match is stored as passed, so the payment stayed on offer until it was refused."""
+    from arc_payables.attention import build_attention
+    from arc_payables.cases import add_case_summaries
+
     with TemporaryDirectory() as tmp:
         settings, store, payment, workflow, invoice_id = _workflow(
             tmp, _result(ScreeningStatus.FLAGGED), approval_token="tok", screening_positive_match_policy="review"
@@ -392,6 +395,10 @@ def test_tightening_the_screening_policy_withdraws_a_match_already_approved():
         assert served["decision"]["action"] == DecisionAction.ESCALATE.value
         assert served["decision"]["reason"].startswith("Do not pay")
         assert served["state"] == "ESCALATED"
+        body = add_case_summaries(workflow, build_attention(workflow))
+        waiting = next(item for item in body["items"] if item["code"] == "invoice_escalated")
+        (row,) = waiting["detail"]["invoices"]
+        assert row["invoice_id"] == invoice_id and row["case"]["screening_matches"] == 1
         assert store.get_decision(invoice_id)["action"] == DecisionAction.PAY_NOW.value, "reading writes nothing"
         with pytest.raises(WorkflowError):
             workflow.submit_payment(invoice_id)
@@ -428,7 +435,9 @@ class _Sink:
         return []
 
 
-@pytest.mark.parametrize("already", ["accepted", "accepted, then refused", "waiting for review"])
+@pytest.mark.parametrize(
+    "already", ["accepted", "accepted, then refused", "waiting for review", "waiting, then evaluated"]
+)
 def test_the_worker_says_not_to_pay_once_after_the_policy_is_tightened(already):
     """Whatever a reviewer had done by then, the last alert must not be one that asks for a review."""
     from arc_payables import worker
@@ -444,6 +453,8 @@ def test_the_worker_says_not_to_pay_once_after_the_policy_is_tightened(already):
         if already.endswith("refused"):
             with pytest.raises(WorkflowError):
                 workflow.submit_payment(invoice_id)
+        if already.endswith("evaluated"):
+            workflow.evaluate(invoice_id)
 
         reports = [worker.run_pass(workflow, rescreen=False, alerts_sink=_Sink()) for _ in range(2)]
 
@@ -493,6 +504,28 @@ def test_an_outage_leaves_a_withdrawn_match_for_the_next_pass(monkeypatch):
         assert _cases_pass(workflow).acted == 1
 
 
+def test_an_evaluation_that_keeps_failing_sends_no_alert_on_every_pass():
+    from arc_payables import worker
+
+    with TemporaryDirectory() as tmp:
+        settings, store, payment, workflow, invoice_id = _reviewable_match(tmp)
+        worker.run_pass(workflow, rescreen=False, alerts_sink=_Sink())
+        settings.screening_positive_match_policy = "block"
+
+        class Broken:
+            def recommend(self, _context):
+                raise RuntimeError("planner down")
+
+        real, workflow.agent = workflow.agent, Broken()
+        for _ in range(2):
+            report = worker.run_pass(workflow, rescreen=False, alerts_sink=_Sink())
+            assert not [alert for alert in report.alerts if alert["code"] == "exception_case"]
+
+        workflow.agent = real
+        report = worker.run_pass(workflow, rescreen=False, alerts_sink=_Sink())
+        assert len([alert for alert in report.alerts if alert["code"] == "exception_case"]) == 1
+
+
 def test_a_rejected_match_stays_rejected_when_the_policy_is_tightened():
     with TemporaryDirectory() as tmp:
         settings, store, payment, workflow, invoice_id = _reviewable_match(tmp)
@@ -504,12 +537,14 @@ def test_a_rejected_match_stays_rejected_when_the_policy_is_tightened():
         assert store.get_state(invoice_id) == "HELD"
 
 
-def test_an_unsent_payment_is_withheld_when_its_supplier_is_flagged_afterwards():
-    """Even where a reviewer could accept the match: nobody has."""
+@pytest.mark.parametrize("found_by", ["screening again", "the last rescreen, with the provider down"])
+def test_an_unsent_payment_is_withheld_when_its_supplier_is_flagged_afterwards(found_by):
+    """Nothing evaluates an invoice while its payment is live, so the stored decision still says clear."""
+    from arc_payables import worker
+
     with TemporaryDirectory() as tmp:
-        settings, store, payment, workflow, invoice_id = _reviewable_match(tmp)
-        unreviewed = store.get_decision(invoice_id)
-        workflow.approve(invoice_id, ACCEPT_MATCH)
+        settings, store, payment, workflow, invoice_id = _workflow(tmp, _result(ScreeningStatus.CLEAR))
+        workflow.evaluate(invoice_id)
         real = payment.submit_authorized
 
         def outage(*_args, **_kwargs):
@@ -518,12 +553,23 @@ def test_an_unsent_payment_is_withheld_when_its_supplier_is_flagged_afterwards()
         payment.submit_authorized = outage
         workflow.submit_payment(invoice_id)
         payment.submit_authorized = real
-        state = store.get_state(invoice_id)
-        store.save_evaluation(invoice_id, unreviewed, state, store.get_evidence_snapshot(invoice_id))
+        sent = payment.submission_calls
 
-        workflow.submit_payment(invoice_id)
+        workflow.screener = _StubScreener(_result(ScreeningStatus.FLAGGED))
+        if found_by.startswith("the last"):
+            from arc_payables.monitoring import rescreen_suppliers
 
+            rescreen_suppliers(workflow)
+            assert store.latest_screening(store.get_invoice(invoice_id).supplier_id)["status"] == "FLAGGED"
+            workflow.screener = _StubScreener(_result(ScreeningStatus.UNAVAILABLE))
+        worker.run_pass(workflow, rescreen=False)
+
+        assert payment.submission_calls == sent
         assert store.get_payment(invoice_id)["failure_code"] == "SCREENING_MATCH_STANDS"
+
+        workflow.screener = _StubScreener(_result(ScreeningStatus.CLEAR))
+        workflow.submit_payment(invoice_id)
+        assert payment.submission_calls == sent + 1
 
 
 def test_a_payment_authorized_but_not_sent_is_withheld_once_the_policy_is_tightened():

@@ -58,7 +58,7 @@ a release renames that section to the new version.
 - A payment that was refused because the evidence had changed left the invoice without an exception
   case, so no alert was sent. It now opens one, as an evaluation does.
 - A payment that was authorized but never sent could still go out after its supplier was flagged and no
-  reviewer had accepted the match. It is now withheld with `SCREENING_MATCH_STANDS` until its authorization
+  reviewer had accepted the match. The supplier is now screened again first, and the payment is withheld with `SCREENING_MATCH_STANDS` until its authorization
   expires, and then closed as failed.
 - `POST /invoices/{id}/approval` recorded an approval that could not release the invoice, because a
   check no approval can clear was also failing. It now answers 409 `blocked_by_evidence` and names

@@ -45,7 +45,11 @@ def build_attention(workflow: Any) -> dict[str, Any]:
 
     by_state: dict[str, list[dict[str, Any]]] = {}
     waiting_units: dict[str, int] = {}
+    # Stored as payable, but its accepted sanctions match no longer counts. get_invoice says so too.
+    withdrawn = set(workflow.invoices_behind_screening_policy())
     for invoice, state in store.list_invoices():
+        if state == WorkflowState.ELIGIBLE.value and invoice.id in withdrawn:
+            state = WorkflowState.ESCALATED.value
         if state not in HUMAN_STATES:
             # Evaluating a failed invoice again moves it to a decision state such as ELIGIBLE, but its
             # payment is still failed and only a person can authorize a new attempt.

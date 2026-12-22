@@ -9,7 +9,7 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
-from .cases import CLEARED, OPEN, case_items, draft_item, template_draft, validate_draft
+from .cases import CLEARED, HUMAN_REVIEW, OPEN, case_items, draft_item, template_draft, validate_draft
 from .deliberation import build_case_draft_planner, build_decision_agent
 from .domain import (
     AccountingEvidence,
@@ -133,6 +133,11 @@ def _match_stands(checks: list[dict[str, Any]]) -> bool:
     )
 
 
+def _offers_match(item: dict[str, Any]) -> bool:
+    """Whether a stored case item asks a reviewer to accept a sanctions match."""
+    return item["check_code"] == "screening_flagged" and item["fix"] == HUMAN_REVIEW
+
+
 def _beyond_approval(checks: list[dict[str, Any]]) -> list[str]:
     """The failed current checks no approval can clear. An invoice that is not due yet only waits."""
     return [
@@ -248,8 +253,15 @@ class APWorkflow:
             self.store.record_case_event(invoice.id, "case_opened")
             self._draft_case(invoice, items)
             return
-        if case["fingerprint"] != decision["evidence_hash"] or self.store.case_items(invoice.id) != items:
+        before = self.store.case_items(invoice.id)
+        if case["fingerprint"] != decision["evidence_hash"] or before != items:
             self.store.replace_case(invoice.id, OPEN, decision["evidence_hash"], items)
+            if any(_offers_match(item) for item in before) and any(
+                item["check_code"] == "screening_flagged" and not _offers_match(item) for item in items
+            ):
+                # Counts as a new opening for alerts, because the last one asked for a review. Recorded
+                # here so that it follows an evaluation that succeeded, whoever asked for it.
+                self.store.record_case_event(invoice.id, "screening_policy_changed")
             self._draft_case(invoice, items)
 
     def _draft_case(self, invoice: InvoiceRecord, items: list[dict[str, Any]]) -> None:
@@ -349,8 +361,8 @@ class APWorkflow:
             self.store.set_case_checked(invoice_id)
             decision = self.store.get_decision(invoice_id) or {}
             return {"changed": False, "status": OPEN, "action": decision.get("action")}
-        # A changed policy counts as a new opening for alerts: the last one asked for a review.
-        self.store.record_case_event(invoice_id, "screening_policy_changed" if behind else "source_changed")
+        if not behind:
+            self.store.record_case_event(invoice_id, "source_changed")
         self.evaluate(invoice_id)
         decision = self.store.get_decision(invoice_id) or {}
         failing = any(not check.get("passed") for check in decision.get("policy_checks", []))
@@ -915,10 +927,8 @@ class APWorkflow:
                 {"expiry": expiry},
             )
             return self.get_invoice(invoice.id)
-        checks = _current_checks(self.store.get_decision(invoice.id), self.settings)
-        if any(check["code"] == "screening_flagged" and not check.get("passed") for check in checks):
-            # Authorized, never sent, and flagged since without a reviewer accepting it: the screening
-            # policy was tightened, or a later evaluation found the match. The permit stays valid until it
+        if self._flagged_since_authorized(invoice, payment):
+            # Authorized, never sent, and flagged since without a reviewer accepting it. The permit stays valid until it
             # expires, so the attempt stays unresolved, and the expiry branch above closes it.
             self._update_payment(
                 invoice.id,
@@ -930,6 +940,26 @@ class APWorkflow:
             )
             return self.get_invoice(invoice.id)
         return self._send_existing_permit(invoice, payment)
+
+    def _flagged_since_authorized(self, invoice: InvoiceRecord, payment: dict) -> bool:
+        """Whether an unsent payment would now go to a flagged supplier no reviewer accepted.
+
+        A decision that recorded a match answers by itself. Otherwise the supplier is screened again,
+        because nothing evaluates an invoice while it has a live payment. If that cannot be done the
+        last recorded screening decides: the payment was authorized minutes ago against a clear one.
+        """
+        for check in _current_checks(self.store.get_decision(invoice.id), self.settings):
+            if check["code"] == "screening_flagged":
+                return not check.get("passed")
+        try:
+            supplier = self.accounting.get_invoice_evidence(invoice).supplier
+            screening = self.screener.screen(supplier, payment["permit"]["recipient"])
+            if screening.status != ScreeningStatus.UNAVAILABLE:
+                return screening.status == ScreeningStatus.FLAGGED
+        except Exception:
+            pass
+        latest = self.store.latest_screening(invoice.supplier_id)
+        return latest is not None and latest["status"] == ScreeningStatus.FLAGGED.value
 
     def _send_existing_permit(self, invoice: InvoiceRecord, payment: dict) -> dict[str, Any]:
         def record_transaction(stage: str, provider_tx_id: str) -> None:
