@@ -134,9 +134,9 @@ def _match_stands(checks: list[dict[str, Any]]) -> bool:
     )
 
 
-def _offers_match(item: dict[str, Any]) -> bool:
-    """Whether a stored case item asks a reviewer to accept a sanctions match."""
-    return item["check_code"] == "screening_flagged" and item["fix"] == HUMAN_REVIEW
+def _forbids_payment(items: list[dict[str, Any]]) -> bool:
+    """Whether case items hold a sanctions match no reviewer may accept."""
+    return any(item["check_code"] == "screening_flagged" and item["fix"] != HUMAN_REVIEW for item in items)
 
 
 def _beyond_approval(checks: list[dict[str, Any]]) -> list[str]:
@@ -257,12 +257,10 @@ class APWorkflow:
         before = self.store.case_items(invoice.id)
         if case["fingerprint"] != decision["evidence_hash"] or before != items:
             self.store.replace_case(invoice.id, OPEN, decision["evidence_hash"], items)
-            if any(_offers_match(item) for item in before) and any(
-                item["check_code"] == "screening_flagged" and not _offers_match(item) for item in items
-            ):
-                # Counts as a new opening for alerts, because the last one asked for a review. Recorded
-                # here so that it follows an evaluation that succeeded, whoever asked for it.
-                self.store.record_case_event(invoice.id, "screening_policy_changed")
+            if _forbids_payment(items) and not _forbids_payment(before):
+                # Counts as a new opening for alerts, because the last one asked for a review or a record.
+                # Recorded here so that it follows an evaluation that succeeded, whoever asked for it.
+                self.store.record_case_event(invoice.id, "screening_match_blocks")
             self._draft_case(invoice, items)
 
     def _draft_case(self, invoice: InvoiceRecord, items: list[dict[str, Any]]) -> None:
@@ -928,7 +926,7 @@ class APWorkflow:
                 {"expiry": expiry},
             )
             return self.get_invoice(invoice.id)
-        if not self._screening_still_allows(invoice):
+        if not self._screening_still_allows(invoice, payment):
             # Authorized, never sent, and its supplier no longer passes screening. The permit stays valid until it
             # expires, so the attempt stays unresolved, and the expiry branch above closes it.
             self._update_payment(
@@ -942,7 +940,7 @@ class APWorkflow:
             return self.get_invoice(invoice.id)
         return self._send_existing_permit(invoice, payment)
 
-    def _screening_still_allows(self, invoice: InvoiceRecord) -> bool:
+    def _screening_still_allows(self, invoice: InvoiceRecord, payment: dict) -> bool:
         """Whether the policy, on fresh evidence, still lets this supplier be paid as far as screening goes.
 
         Nothing evaluates an invoice while its payment is live, so the stored decision cannot answer. The
@@ -956,6 +954,11 @@ class APWorkflow:
             neutral = AgentRecommendation(DecisionAction.ESCALATE.value, "Screening before a resend.", ())
             decision = self._decide(invoice, context, neutral, self._active_approval(invoice.id))
         except Exception:
+            return False
+        supplier = context["accounting"].supplier
+        wallet = supplier.approved_wallet if supplier else None
+        if not wallet or wallet.lower() != payment["permit"]["recipient"].lower():
+            # The screening above is about the supplier's wallet now, and the permit pays the old one.
             return False
         required = set(SCREENING_CHECK_CODES.values())
         if context["screening"].status != ScreeningStatus.CLEAR:

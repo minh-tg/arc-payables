@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from decimal import Decimal
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -568,6 +569,50 @@ def test_an_unsent_payment_is_withheld_when_its_supplier_no_longer_screens_clear
         workflow.screener = _StubScreener(_result(ScreeningStatus.CLEAR))
         workflow.submit_payment(invoice_id)
         assert payment.submission_calls == sent + 1, "withheld, not cancelled"
+
+
+def test_an_unsent_payment_is_withheld_when_the_supplier_has_a_new_wallet():
+    """The new wallet screens clear, but the authorization still pays the old one."""
+    with TemporaryDirectory() as tmp:
+        settings, store, payment, workflow, invoice_id = _workflow(tmp, _result(ScreeningStatus.CLEAR))
+        workflow.evaluate(invoice_id)
+        sent = _authorize_without_sending(workflow, payment, invoice_id)
+        supplier_id = store.get_invoice(invoice_id).supplier_id
+        supplier = store.get_supplier_fixture(supplier_id)
+        store.seed_fixture("supplier", supplier_id, {**supplier, "approved_wallet": "0x" + "2" * 40})
+
+        workflow.submit_payment(invoice_id)
+
+        assert payment.submission_calls == sent
+        assert store.get_payment(invoice_id)["failure_code"] == "SCREENING_NOT_CLEARED"
+
+
+@pytest.mark.parametrize("opened_for", ["another check, after the match was accepted", "an unclear result"])
+def test_a_case_open_for_something_else_alerts_when_a_match_starts_to_block(opened_for):
+    from arc_payables import worker
+
+    def alerts():
+        report = worker.run_pass(workflow, rescreen=False, alerts_sink=_Sink())
+        return [alert["summary"] for alert in report.alerts if alert["code"] == "exception_case"]
+
+    with TemporaryDirectory() as tmp:
+        if opened_for == "an unclear result":
+            settings, store, payment, workflow, invoice_id = _workflow(tmp, _result(ScreeningStatus.INCONCLUSIVE))
+            workflow.evaluate(invoice_id)
+        else:
+            settings, store, payment, workflow, invoice_id = _reviewable_match(tmp)
+            workflow.approve(invoice_id, ACCEPT_MATCH)
+            settings.min_reserve_usdc = Decimal("1000000")
+            workflow.evaluate(invoice_id)
+        (first,) = alerts()
+        assert "to acknowledge" in first
+
+        settings.screening_positive_match_policy = "block"
+        workflow.screener = _StubScreener(_result(ScreeningStatus.FLAGGED))
+
+        (second,) = alerts()
+        assert "do not pay" in second
+        assert alerts() == []
 
 
 def test_accepting_one_match_does_not_release_an_unsent_payment_to_another():
