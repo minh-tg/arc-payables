@@ -113,7 +113,7 @@ async function renderTreasury(root) {
     panel(
       `Forward coverage · next ${forecast.horizon_days} days`,
       forecast.shortfall
-        ? h('p', { class: 'error' }, `Shortfall of ${money(forecast.shortfall_usdc)} from ${formatDate(forecast.shortfall_date)}: ${forecast.uncovered_invoice_ids.length} ${forecast.uncovered_invoice_ids.length === 1 ? 'obligation' : 'obligations'} the balance cannot cover while keeping the reserve.`)
+        ? h('p', { class: 'error' }, `From ${formatDate(forecast.shortfall_date)}, ${forecast.uncovered_invoice_ids.length} ${forecast.uncovered_invoice_ids.length === 1 ? 'obligation' : 'obligations'} worth ${money(forecast.shortfall_usdc)} cannot be paid without going below the reserve.`)
         : h('p', {}, badge('every obligation in the horizon is covered while keeping the reserve', 'good')),
       h('p', { class: 'muted' }, forecast.rationale),
       forecast.notes.length ? h('ul', { class: 'tight' }, forecast.notes.map((note) => h('li', {}, note))) : null,

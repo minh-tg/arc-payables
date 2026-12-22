@@ -20,6 +20,7 @@ from typing import Any
 
 from .alerting import WARNING, Alert
 from .domain import InvoiceRecord
+from .policy import OVERRIDABLE_CHECKS
 
 OPEN = "open"
 CLEARED = "cleared"
@@ -172,16 +173,39 @@ def case_payload(row: dict[str, Any], items: list[dict[str, Any]], events: list[
             {
                 "check_code": item["check_code"],
                 "detail": item["detail"],
-                "fix": item["fix"],
+                "fix": _fix(item),
                 "source_type": item["source_type"],
                 "source_id": item["source_id"],
                 "owner_role": item["owner_role"],
             }
             for item in items
         ],
-        "draft": json.loads(draft_json) if draft_json else None,
+        # A draft stored by an older version can still ask for a flagged supplier's record to be
+        # corrected, and an unchanged case keeps its draft, so the rule applies on reading too.
+        "draft": json.loads(draft_json) if draft_json and not _screening_flagged(items) else None,
         "events": [{"type": event["type"], "at": event["at"], "detail": event["detail"]} for event in events],
     }
+
+
+def _screening_flagged(items: list[dict[str, Any]]) -> bool:
+    """Whether a sanctions match nobody may approve is among the items."""
+    return any(item["check_code"] == "screening_flagged" and _fix(item) != HUMAN_REVIEW for item in items)
+
+
+def _fix(item: dict[str, Any]) -> str:
+    """Who can act on a stored item, leaving out reviews approve() would refuse."""
+    return HUMAN_REVIEW if item["fix"] == HUMAN_REVIEW and item["check_code"] in OVERRIDABLE_CHECKS else SOURCE_RECORD
+
+
+def _split(items: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
+    """Records to correct, reviews to acknowledge, and screening matches nobody may approve.
+
+    A match is not a record to correct. Where a deployment lets a reviewer accept one, it is a review.
+    """
+    reviews = [item for item in items if _fix(item) == HUMAN_REVIEW]
+    rest = [item for item in items if _fix(item) == SOURCE_RECORD]
+    matches = [item for item in rest if item["check_code"] == "screening_flagged"]
+    return [item for item in rest if item not in matches], reviews, matches
 
 
 def draft_item(items: list[dict[str, Any]]) -> dict[str, Any] | None:
@@ -189,7 +213,11 @@ def draft_item(items: list[dict[str, Any]]) -> dict[str, Any] | None:
 
     A case whose failing checks are all human-review items has no record to name, so it has no
     draft. That keeps the note pointing at an accounting record rather than at a decision.
+    A sanctions match has none either: asking anyone to correct records so the invoice passes its
+    next check is the wrong request while the supplier is flagged.
     """
+    if _screening_flagged(items):
+        return None
     for item in items:
         if item.get("fix") == SOURCE_RECORD:
             return item
@@ -264,10 +292,12 @@ def _repeats_invoice_text(text: str, untrusted: str) -> bool:
 
 def case_summary(row: dict[str, Any], items: list[dict[str, Any]]) -> dict[str, Any]:
     """The counts the attention queue shows, split by who can act on each item."""
+    records, reviews, matches = _split(items)
     return {
         "status": row["status"],
-        "source_fixes": sum(1 for item in items if item["fix"] == SOURCE_RECORD),
-        "reviews": sum(1 for item in items if item["fix"] == HUMAN_REVIEW),
+        "source_fixes": len(records),
+        "reviews": len(reviews),
+        "screening_matches": len(matches),
     }
 
 
@@ -286,9 +316,12 @@ def add_case_summaries(store: Any, body: dict[str, Any]) -> dict[str, Any]:
 
 def case_alert(case: dict[str, Any], items: list[dict[str, Any]], invoice_number: str) -> Alert:
     """One alert for one open case. Ids and counts only: no secret, no configured URL, no prose."""
-    records = [item for item in items if item["fix"] == SOURCE_RECORD]
-    reviews = [item for item in items if item["fix"] == HUMAN_REVIEW]
+    records, reviews, matches = _split(items)
     parts: list[str] = []
+    if matches:
+        # Said alone: asking for records or reviews as well would be asking to get it paid.
+        parts.append("do not pay, investigate the screening match")
+        records, reviews = [], []
     if records:
         named = [
             f"{item['source_type']} {item['source_id']}" if item["source_id"] else item["source_type"]

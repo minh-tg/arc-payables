@@ -37,6 +37,7 @@ function caseRecord(item, blocked, approvalOn = true, approvable = true) {
     if (!approvable) return 'A reviewer decides, once the rest of this invoice is cleared';
     return approvalOn ? 'A reviewer decides on this page' : 'A reviewer decides, once human approval is turned on';
   }
+  if (item.check_code === 'screening_flagged') return 'Nothing to correct. Investigate the match.';
   if (!item.source_id) {
     return item.source_type === 'Treasury balance' ? item.source_type : 'No record found. Create or link one.';
   }
@@ -52,9 +53,15 @@ function caseCard(caseFile, blocked, approvalOn = true, approvable = true) {
   // approvable is the console's own approve decision (invoiceActions), the same one that shows the form.
   const allReview = (caseFile.items || []).length > 0 && caseFile.items.every((item) => item.fix === 'human_review');
   const reviewOnly = !blocked && approvable && allReview;
-  const lead = open
+  // A sanctions match is not a record to correct, so nothing here may suggest fixing it and retrying.
+  const flagged = (caseFile.items || []).some((item) => item.check_code === 'screening_flagged' && item.fix !== 'human_review');
+  // Nor may any other row: whatever else is wrong with the invoice waits for the match.
+  const waits = (item) => open && flagged && item.check_code !== 'screening_flagged';
+  const lead = open && flagged
+    ? 'Do not pay this supplier while the match stands. No approval can clear it. Investigate the match first.'
+    : open
     ? allReview && !reviewOnly
-      ? 'Each check below is one a reviewer can accept, but this invoice is held for another reason first. Your next action below says what clears it.'
+      ? 'Each check below is one a reviewer can accept, but this invoice is held for another reason first. Your next action above says what clears it.'
       : reviewOnly
       ? approvalOn
         ? 'This invoice needs a reviewer. Each check below is one a reviewer can accept; nothing needs correcting in the accounting system.'
@@ -82,8 +89,8 @@ function caseCard(caseFile, blocked, approvalOn = true, approvable = true) {
           'tr',
           {},
           h('td', {}, h('div', { style: 'font-weight: 500;' }, humanizeCode(item.check_code)), h('p', { class: 'muted' }, item.detail),
-            explainAction('checks', item.check_code) ? h('p', { class: 'muted' }, explainAction('checks', item.check_code)) : null),
-          h('td', {}, caseRecord(item, blocked, approvalOn, approvable)),
+            !waits(item) && explainAction('checks', item.check_code) ? h('p', { class: 'muted' }, explainAction('checks', item.check_code)) : null),
+          h('td', {}, waits(item) ? 'Nothing to do while the screening match stands' : caseRecord(item, blocked, approvalOn, approvable)),
           h('td', {}, item.owner_role),
         ),
       ),
@@ -132,6 +139,22 @@ function casePanel(result, blocked, approvalOn = true, approvable = true) {
   return nodes;
 }
 
+// What to do next, in the server's order (service.py _next_actions): a payment that already exists comes
+// first, because money that moved needs its ledger entry whatever the checks say now.
+function nextActionText(detail, actions, flagged, approval) {
+  if (detail.state === 'ERP_RECORDED') return 'Settlement and ledger writeback are complete. You can inspect the entries and verify the history below.';
+  if (actions.writeback) return 'The payment settled. Retry only the ledger writeback; this cannot send funds again.';
+  if (actions.reconcile) return 'The payment outcome is uncertain. Reconcile the existing attempt before doing anything else.';
+  if (detail.payment && detail.payment.state !== 'FAILED') return 'A payment for this invoice is already under way. The settlement below shows where it stands.';
+  if (flagged) return 'Do not pay. Screening flagged this supplier. Investigate the match against the original list; approval cannot override it.';
+  if (actions.blocking.some((check) => check.code === 'erp_link_required')) return 'Link this invoice to its payable in the accounting system, then evaluate it again. Until then nothing can be paid, and approval cannot replace the link.';
+  if (actions.blocking.length) return 'Correct the conflicting or missing evidence before payment. Human approval cannot override these blocks.';
+  if (actions.pay) return 'Checks passed. Review the exact amount and trusted destination before confirming.';
+  if (actions.approve && approval === 'off') return 'Human approval is off in this deployment, so this invoice stays escalated. See Setup: APPROVAL_TOKEN.';
+  if (actions.approve) return 'A human must acknowledge the reviewable exceptions. Approval will trigger fresh evaluation, not an immediate payment.';
+  return detail.decision ? detail.decision.reason : 'Evaluate the independent evidence first. This action never moves funds.';
+}
+
 async function renderInvoice(root, [invoiceId]) {
   if (!invoiceId) { root.append(h('p', { class: 'muted' }, 'Pick an invoice from the payment queue.')); return; }
   const [detail, events, suppliers, setup, caseResult] = await Promise.all([
@@ -145,6 +168,7 @@ async function renderInvoice(root, [invoiceId]) {
   const snapshot = detail.evidence?.supplier;
   const supplier = liveSupplier || (snapshot ? { supplier_id: snapshot.id, name: snapshot.name, wallet: snapshot.approved_wallet, wallet_verified: snapshot.wallet_verified, fromSnapshot: true } : undefined);
   const actions = invoiceActions(detail);
+  const flagged = actions.blocking.some((check) => check.code === 'screening_flagged');
   const base = `/invoices/${encodeURIComponent(invoiceId)}`;
   const feedback = h('div', { role: 'status', 'aria-live': 'polite' });
   const mutate = async (path, options = {}) => { await api(path, { method: 'POST', ...options }); await refresh(); };
@@ -154,9 +178,10 @@ async function renderInvoice(root, [invoiceId]) {
     h('div', {}, badge(detail.state, stateTone(detail.state)), plainWords('states', detail.state), h('p', { class: 'muted' }, `${invoice.supplier_id}${supplier?.name ? ` · ${supplier.name}` : ''} · Due ${formatDate(invoice.due_date)}`)),
     h('div', { class: 'invoice-amount' }, formatAmount(invoice.amount), h('span', { class: 'muted' }, ' USDC')),
   ));
-  root.append(h('ol', { class: 'payment-stages', 'aria-label': 'Payment lifecycle' },
+  const stages = h('ol', { class: 'payment-stages', 'aria-label': 'Payment lifecycle' },
     [['Evidence', Boolean(decision)], ['Authorized', Boolean(detail.payment)], ['Settled', detail.payment?.confirmation_status === 'CONFIRMED'], ['Ledger recorded', detail.state === 'ERP_RECORDED']].map(([label, complete]) => h('li', { class: complete ? 'done' : '' }, `${complete ? '✓ ' : ''}${label}`)),
-  ));
+  );
+  root.append(stages);
   const caseNodes = casePanel(caseResult, actions.blocking.length > 0, setup?.deployment?.approval !== 'off', actions.approve);
   root.append(...caseNodes);
   const addressesMatch = supplier?.wallet && invoice.invoice_payee_address && supplier.wallet.toLowerCase() === invoice.invoice_payee_address.toLowerCase();
@@ -198,29 +223,24 @@ async function renderInvoice(root, [invoiceId]) {
     h('p', { class: 'guide-note' }, `Linked payable: ${invoice.purchase_invoice_id || 'Not linked'}. Supplier wallet changes must be verified in the accounting system, not on this screen.`),
   ));
 
-  if (!invoice.purchase_invoice_id && !detail.payment && can('operate')) {
+  let linkPanel = null;
+  // While the supplier is flagged, linking is not the next step, so the form is not offered.
+  if (!invoice.purchase_invoice_id && !detail.payment && !flagged && can('operate')) {
     const payable = field('ERPNext Purchase Invoice', 'linked-payable', 'Purchase Invoice name');
     const reviewer = usesOIDC() ? null : field('Reviewer', 'link-reviewer', 'Your name');
-    root.append(panel('Link independent accounting evidence',
+    linkPanel = panel('Link independent accounting evidence',
       h('p', { class: 'muted' }, usesOIDC() ? 'Linking requires your verified operator identity; the invoice cannot choose its own payable.' : 'A captured invoice is not payable until it matches an accounting payable. Linking requires a human approval token.'),
       h('div', { class: 'review-fields' }, payable.node, reviewer?.node),
       actionButton('Link to ERP payable', async () => {
         if (!payable.input.reportValidity() || (reviewer && !reviewer.input.reportValidity())) return;
         await mutate(`${base}/link`, { approval: true, body: { purchase_invoice_id: payable.input.value.trim(), ...(reviewer ? { reviewer: reviewer.input.value.trim() } : {}) } });
       }, feedback),
-    ));
+    );
   }
 
   const next = panel('Your next action',
     h('p', { class: 'muted' }, deploymentLabel(setup?.deployment)),
-    h('p', {}, detail.state === 'ERP_RECORDED' ? 'Settlement and ledger writeback are complete. You can inspect the entries and verify the history below.'
-      : actions.blocking.length ? 'Correct the conflicting or missing evidence before payment. Human approval cannot override these blocks.'
-        : actions.writeback ? 'The payment settled. Retry only the ledger writeback; this cannot send funds again.'
-          : actions.reconcile ? 'The payment outcome is uncertain. Reconcile the existing attempt before doing anything else.'
-            : actions.pay ? 'Checks passed. Review the exact amount and trusted destination before confirming.'
-              : actions.approve && setup?.deployment?.approval === 'off' ? 'Human approval is off in this deployment, so this invoice stays escalated. See Setup: APPROVAL_TOKEN.'
-                : actions.approve ? 'A human must acknowledge the reviewable exceptions. Approval will trigger fresh evaluation, not an immediate payment.'
-                : decision ? decision.reason : 'Evaluate the independent evidence first. This action never moves funds.'),
+    h('p', {}, nextActionText(detail, actions, flagged, setup?.deployment?.approval)),
   );
   const controls = h('div', { class: 'action-row' });
   if (actions.evaluate && can('operate')) controls.append(actionButton(decision ? 'Re-evaluate evidence' : 'Evaluate invoice', () => mutate(`${base}/evaluate`), feedback, { class: !decision ? 'btn-primary' : '', 'data-action': 'evaluate' }));
@@ -234,7 +254,10 @@ async function renderInvoice(root, [invoiceId]) {
   if (actions.reconcile && can('pay')) controls.append(actionButton('Reconcile existing payment', () => mutate(`${base}/payment/reconcile`), feedback));
   if (detail.payment) controls.append(h('a', { class: 'btn', href: `#/payments/${encodeURIComponent(invoice.id)}` }, 'Open settlement report'));
   next.append(controls, feedback);
-  root.append(next);
+  // What to do comes before the evidence for it: a held invoice can list a dozen checks.
+  stages.after(next, ...(linkPanel ? [linkPanel] : []));
+  // The approval form answers the case, so it sits directly under it.
+  const placeReview = (node) => (caseNodes.at(-1) || linkPanel || next).after(node);
 
   if (decision) {
     const ADVISORY_CHECKS = new Set(['duplicate_number_other_supplier', 'similar_amount_recent', 'history_insufficient']);
@@ -271,15 +294,15 @@ async function renderInvoice(root, [invoiceId]) {
             h('div', { style: 'font-weight: 500;' }, humanizeCode(check.code)),
           ),
           h('td', {}, advisoryCheck ? badge('Noted', 'neutral') : badge(check.passed ? 'Passed' : 'Failed', check.passed ? 'good' : 'bad')),
-          h('td', {}, advisoryCheck ? 'Nothing required. Does not change the decision.' : check.passed ? 'Nothing needed' : check.code === 'payment_timing' ? 'Nothing to correct · not due yet' : check.overridable && check.requires_human ? 'Human review permitted' : 'Correct evidence · no override'),
+          h('td', {}, advisoryCheck ? 'Nothing required. Does not change the decision.' : check.passed ? 'Nothing needed' : flagged && check.code !== 'screening_flagged' ? 'Nothing while the screening match stands' : check.code === 'payment_timing' ? 'Nothing to correct · not due yet' : check.overridable && check.requires_human ? 'Human review permitted' : check.code === 'screening_flagged' ? 'Do not pay · investigate the match' : 'Correct evidence · no override'),
           h('td', {}, check.detail,
             !check.passed || advisoryCheck ? h('p', { class: 'muted' }, explain('checks', check.code)) : null,
-            !check.passed && !advisoryCheck && explainAction('checks', check.code) ? h('p', { class: 'muted' }, explainAction('checks', check.code)) : null),
+            !check.passed && !advisoryCheck && !(flagged && check.code !== 'screening_flagged') && explainAction('checks', check.code) ? h('p', { class: 'muted' }, explainAction('checks', check.code)) : null),
         );
       })),
     ));
     if (actions.approve && setup?.deployment?.approval === 'off') {
-      root.append(panel('Human approval is off',
+      placeReview(panel('Human approval is off',
         h('p', {}, 'A reviewer could accept these exceptions, but this deployment has no approval credential, so the console does not offer the form. Set APPROVAL_TOKEN, or sign approvers in with OIDC, to turn approval on.'),
       ));
     } else if (actions.approve && can('approve')) {
@@ -292,7 +315,8 @@ async function renderInvoice(root, [invoiceId]) {
           h('span', { class: 'muted' }, ` · ${check.detail}`),
         ),
       ));
-      root.append(panel('Acknowledge reviewable exceptions',
+      const reviewFeedback = h('div', { role: 'status', 'aria-live': 'polite' });
+      placeReview(panel('Acknowledge reviewable exceptions',
         h('p', { class: 'muted' }, usesOIDC() ? 'Your verified approver identity will be recorded. Acknowledge every listed exception; amount and destination cannot change.' : 'A separate approval token is required. Acknowledge every listed exception and explain your judgement. Amount and destination cannot change.'),
         !usesOIDC() && !approvalToken() ? h('p', { class: 'warn-text' }, 'Add your approval token in the navigation credentials section. Do not paste it into a decision note.') : null,
         h('div', { class: 'checks' }, boxes), h('div', { class: 'review-fields' }, reviewer?.node, note.node),
@@ -301,7 +325,7 @@ async function renderInvoice(root, [invoiceId]) {
           const acknowledged = boxes.filter((box) => box.querySelector('input').checked).map((box) => box.querySelector('input').value);
           if (acknowledged.length !== boxes.length) throw new Error('Acknowledge every listed exception before recording approval.');
           await mutate(`${base}/approval`, { approval: true, body: { ...(reviewer ? { reviewer: reviewer.input.value.trim() } : {}), approved: true, note: note.input.value.trim(), acknowledged_checks: acknowledged } });
-        }, feedback, { 'data-action': 'record-approval' }),
+        }, reviewFeedback, { 'data-action': 'record-approval' }), reviewFeedback,
       ));
     }
     root.append(h('details', { class: 'card' }, h('summary', {}, 'Automated decision evaluation'),

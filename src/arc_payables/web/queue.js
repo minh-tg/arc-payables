@@ -185,7 +185,18 @@ async function renderQueue(root) {
   };
   showMore();
 
-  root.append(
+  if (total === 0) {
+    const setup = await api('/setup').catch(() => null);
+    // The guided demo is offered to operators only, like the import form.
+    const demo = Boolean(setup?.deployment?.demo_available) && can('operate');
+    root.append(panel('No invoices yet',
+      h('p', {}, can('operate')
+        ? 'Invoices come from your accounting system. Import one under Add a payable, or start the worker, which brings in every payable the ledger still owes.'
+        : 'Invoices come from your accounting system. An operator imports them, or the worker brings in every payable the ledger still owes.'),
+      demo ? h('p', { class: 'muted' }, 'Just looking around? The demo on the Overview loads two example invoices.') : null,
+      demo ? h('a', { class: 'btn', href: '#/overview' }, 'Open overview') : null,
+    ));
+  } else root.append(
     panel(
       'Invoices in queue',
       lede('Open an invoice to see its evidence and what it still needs.'),
@@ -209,7 +220,7 @@ async function renderQueue(root) {
       h('td', {}, entry.reason, unevaluated.has(entry.invoice_id) ? h('p', { class: 'muted' }, 'Not evaluated yet. This is a preview of its checks; evaluate it before paying.') : null),
     ),
   );
-  root.append(panel('Pay in this order', table(['#', 'Invoice', 'Supplier', 'Amount', 'Why', 'Balance after', 'Detail'], orderedRows)));
+  if (total) root.append(panel('Pay in this order', table(['#', 'Invoice', 'Supplier', 'Amount', 'Why', 'Balance after', 'Detail'], orderedRows)));
 
   const excludedRows = plan.excluded.map((entry) =>
     h(
@@ -221,7 +232,7 @@ async function renderQueue(root) {
       h('td', {}, entry.reason, nextStep('decisions', entry.decision_action)),
     ),
   );
-  root.append(panel('Not payable now', table(['Invoice', 'Amount', 'Policy', 'Reason'], excludedRows)));
+  if (total) root.append(panel('Not payable now', table(['Invoice', 'Amount', 'Policy', 'Reason'], excludedRows)));
   if (can('operate')) root.append(addPayablePanel());
 
   const capacity = h(

@@ -88,7 +88,7 @@ async function renderOverview(root) {
   const coverage = panel('Treasury coverage',
     h('p', {}, forecast.shortfall ? badge('Shortfall forecast', 'warn') : badge('Covered within horizon', 'good')),
     forecast.shortfall
-      ? h('p', { class: 'guide-note' }, `${money(forecast.shortfall_usdc)} shortfall from ${formatDate(forecast.shortfall_date)}. Review inflows and payment timing; do not bypass the reserve.`)
+      ? h('p', { class: 'guide-note' }, `From ${formatDate(forecast.shortfall_date)}, invoices worth ${money(forecast.shortfall_usdc)} cannot be paid without going below the reserve. Review inflows and payment timing.`)
       : h('p', { class: 'muted' }, 'Due obligations are covered while preserving the configured reserve.'),
     h('a', { class: 'btn', href: '#/treasury' }, 'Review cash coverage'),
     h('div', { class: 'health-summary' }, badge(health.label, health.tone === 'ok' ? 'good' : health.tone), h('a', { href: '#/worker' }, 'Worker history')),

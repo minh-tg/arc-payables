@@ -58,6 +58,22 @@ OVERRIDABLE_CHECKS = {
     "amount_outlier",
 }
 
+#: What to say about an invoice whose supplier screening flagged, whatever else is wrong with it. Never
+#: "correct it and try again": there is no record to fix, and the setting that would let it through is
+#: the one that loosens screening.
+FLAGGED_REASON = "Do not pay. Sanctions or watchlist screening flagged this counterparty; investigate the match."
+
+
+def reviewer_may_clear(check: dict[str, Any]) -> bool:
+    """Whether approve() can accept this recorded check.
+
+    A stored decision or case keeps the flag of the version that wrote it, so readers ask here. The
+    deployment's screening policy is not read: a match stored as reviewable stays so until the
+    invoice is evaluated again, which every approval and payment does.
+    """
+    return bool(check.get("overridable")) and check.get("code") in OVERRIDABLE_CHECKS
+
+
 #: Risk signals that are notes only. A passed advisory check never opens a case, an alert or an
 #: attention row; the console renders it with the neutral `Noted` badge. A test keeps this tuple
 #: and the console's own ADVISORY_CHECKS set from drifting apart.
@@ -732,7 +748,8 @@ class DeterministicPolicy:
 
         supplier = accounting.supplier
         if supplier is None:
-            checks.append(PolicyCheck("supplier_record", False, "Trusted supplier record is missing.", (), True, True))
+            # A reviewer cannot stand in for the record: the destination comes from it.
+            checks.append(PolicyCheck("supplier_record", False, "Trusted supplier record is missing.", (), True, False))
             missing.append("Trusted Supplier record.")
             recipient = None
         else:
@@ -1252,7 +1269,7 @@ class DeterministicPolicy:
             reason = "Payment is held because the accounting record is duplicate or not payable."
         elif non_overridable_blockers and any(check.requires_human for check in non_overridable_blockers):
             action = DecisionAction.ESCALATE
-            reason = "Human review or missing configuration is required for a deterministic policy blocker."
+            reason = "A failed check cannot be cleared by approval. Resolve what it names, then evaluate again."
         elif non_overridable_blockers:
             action = DecisionAction.HOLD
             reason = "Payment is blocked by a deterministic policy check that human approval cannot override."
@@ -1273,6 +1290,10 @@ class DeterministicPolicy:
             action = DecisionAction.ESCALATE
             reason = "The recommendation could not be safely supported by the recorded evidence."
             conflicts.append("The agent recommendation was not supportable from the deterministic policy result.")
+
+        # Said first whatever else blocks the invoice: linking or correcting it is not the next step.
+        if any(check.code == "screening_flagged" for check in non_overridable_blockers):
+            reason = FLAGGED_REASON
 
         material_check_count = sum(1 for check in checks if check.passed)
         if material_check_count == len(checks):

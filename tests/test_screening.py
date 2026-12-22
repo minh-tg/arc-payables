@@ -276,6 +276,9 @@ def test_flagged_screening_blocks_payment_by_default():
         assert evaluated["decision"]["action"] == DecisionAction.ESCALATE.value
         check = next(item for item in evaluated["decision"]["policy_checks"] if item["code"] == "screening_flagged")
         assert check["requires_human"] and not check["overridable"]
+        # There is no record to correct here, and the only setting involved loosens screening.
+        reason = evaluated["decision"]["reason"].lower()
+        assert reason.startswith("do not pay") and "correct" not in reason and "setting" not in reason
         with pytest.raises(WorkflowError) as error:
             workflow.approve(
                 invoice_id,

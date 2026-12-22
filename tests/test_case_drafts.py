@@ -185,6 +185,28 @@ def test_hostile_invoice_text_is_treated_as_data_and_never_copied(tmp_path):
     assert "0xdeadbeef" not in json.dumps(case)
 
 
+def test_a_sanctions_match_has_no_draft_asking_for_a_correction():
+    from arc_payables.cases import SOURCE_RECORD, draft_item
+
+    record = {"check_code": "accounting_invoice_match", "fix": SOURCE_RECORD}
+    assert draft_item([record]) == record
+    assert draft_item([record, {"check_code": "screening_flagged", "fix": SOURCE_RECORD}]) is None
+    # Where a deployment lets a reviewer accept a match, the other record still has to be corrected.
+    assert draft_item([record, {"check_code": "screening_flagged", "fix": cases.HUMAN_REVIEW}]) == record
+
+
+def test_a_draft_stored_before_the_upgrade_is_not_shown_for_a_flagged_supplier(tmp_path):
+    _, store, workflow, _, _, suspicious_id = _workspace(tmp_path)
+    _open_case(workflow, store, suspicious_id)
+    stored = store.case_row(suspicious_id)["draft_json"]
+    items = store.case_items(suspicious_id)
+    row = store.case_row(suspicious_id)
+    flagged = {**items[0], "check_code": "screening_flagged", "fix": cases.SOURCE_RECORD}
+
+    assert cases.case_payload(row, items, [])["draft"] == json.loads(stored)
+    assert cases.case_payload(row, [*items, flagged], [])["draft"] is None
+
+
 def test_a_case_with_only_reviews_has_no_draft(tmp_path):
     _, store, workflow, _, legitimate_id, _ = _workspace(tmp_path)
     supplier = store.get_supplier_fixture(SUPPLIER_ID)
