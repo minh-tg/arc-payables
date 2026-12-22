@@ -265,6 +265,9 @@ assert.match(text({ state: 'NEEDS_RECONCILIATION', payment: { state: 'SUBMITTED'
 assert.match(text({ state: 'SUBMITTED', payment: { state: 'SUBMITTED' } }, flagged), /already under way/);
 assert.match(text({ state: 'ESCALATED', payment: { state: 'FAILED' } }, flagged), /^Do not pay/);
 assert.match(text({ state: 'ESCALATED', payment: null }, flagged), /^Do not pay/);
+const unlinked = [failed('invoice_payable'), failed('erp_link_required')];
+assert.match(text({ state: 'HELD', payment: null }, unlinked), /^Link this invoice to its payable/);
+assert.match(text({ state: 'HELD', payment: null }, [...unlinked, ...flagged]), /^Do not pay/);
 assert.match(text({ state: 'ESCALATED', payment: null }, [failed('accounting_invoice_match')]), /^Correct the conflicting/);
 assert.match(text({ state: 'ESCALATED', payment: null }, [failed('amount_limit', true)]), /must acknowledge/);
 assert.match(text({ state: 'ESCALATED', payment: null }, [failed('amount_limit', true)], 'off'), /approval is off/);

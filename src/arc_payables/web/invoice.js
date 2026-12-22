@@ -147,6 +147,7 @@ function nextActionText(detail, actions, flagged, approval) {
   if (actions.reconcile) return 'The payment outcome is uncertain. Reconcile the existing attempt before doing anything else.';
   if (detail.payment && detail.payment.state !== 'FAILED') return 'A payment for this invoice is already under way. The settlement below shows where it stands.';
   if (flagged) return 'Do not pay. Screening flagged this supplier. Investigate the match against the original list; approval cannot override it.';
+  if (actions.blocking.some((check) => check.code === 'erp_link_required')) return 'Link this invoice to its payable in the accounting system, then evaluate it again. Until then nothing can be paid, and approval cannot replace the link.';
   if (actions.blocking.length) return 'Correct the conflicting or missing evidence before payment. Human approval cannot override these blocks.';
   if (actions.pay) return 'Checks passed. Review the exact amount and trusted destination before confirming.';
   if (actions.approve && approval === 'off') return 'Human approval is off in this deployment, so this invoice stays escalated. See Setup: APPROVAL_TOKEN.';
