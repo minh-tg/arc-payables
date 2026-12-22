@@ -119,6 +119,15 @@ def _served_decision(decision: dict[str, Any] | None, reviewable: frozenset[str]
     return {**decision, "policy_checks": checks}
 
 
+def _beyond_approval(checks: list[dict[str, Any]], reviewable: frozenset[str]) -> list[str]:
+    """The failed checks no approval can clear. An invoice that is not due yet only waits."""
+    return [
+        check["code"]
+        for check in checks
+        if not check.get("passed") and check["code"] != "payment_timing" and not reviewer_may_clear(check, reviewable)
+    ]
+
+
 class APWorkflow:
     def __init__(
         self,
@@ -361,6 +370,14 @@ class APWorkflow:
                 422,
                 "invalid_review_scope",
                 f"These checks are not human-reviewable for this decision: {', '.join(not_reviewable)}.",
+            )
+        blocking = _beyond_approval(decision.get("policy_checks", []), reviewable)
+        if approval.get("approved") and blocking:
+            # Such an approval releases nothing, so it must not stand in the audit trail as if it had.
+            raise WorkflowError(
+                409,
+                "blocked_by_evidence",
+                f"Approval cannot release this invoice while these checks fail: {', '.join(sorted(blocking))}.",
             )
         if approval.get("approved") and not required.issubset(supplied):
             missing = sorted(required - supplied)
@@ -1362,9 +1379,7 @@ class APWorkflow:
             )
             # An approval cannot release the invoice while one of these fails, so correcting it comes
             # first. An invoice that is not due yet only waits, exactly as the policy treats it.
-            blocking = [
-                code for code in failed if code != "payment_timing" and not reviewer_may_clear(checks[code], reviewable)
-            ]
+            blocking = _beyond_approval(decision["policy_checks"], reviewable)
             if to_review and not blocking:
                 return [
                     {

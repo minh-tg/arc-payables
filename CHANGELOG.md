@@ -53,6 +53,9 @@ a release renames that section to the new version.
   before the change still offered to approve its sanctions match, and the approval was recorded
   before the fresh check refused the payment. The setting now applies at once, and such an approval
   is refused with 422 `invalid_review_scope`.
+- `POST /invoices/{id}/approval` recorded an approval that could not release the invoice, because a
+  check no approval can clear was also failing. It now answers 409 `blocked_by_evidence` and names
+  the check. Rejecting such an invoice still works.
 - An invoice whose supplier record is missing offered an approval form that the server always
   refused. It now asks for the record.
 - The forecast called the total of unpayable invoices a shortfall, as if that much cash were

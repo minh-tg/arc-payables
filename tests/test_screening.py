@@ -352,7 +352,24 @@ def test_tightening_the_screening_policy_applies_to_invoices_evaluated_before_it
                 {"reviewer": "ap", "approved": True, "note": "n", "acknowledged_checks": ["screening_flagged"]},
             )
         assert error.value.code == "invalid_review_scope"
+        # Acknowledging nothing, or only the other exceptions, releases nothing either.
+        decision = store.get_decision(invoice_id)
+        other = {"code": "missing_receipt", "passed": False, "detail": "", "requires_human": True, "overridable": True}
+        for extra, acknowledged in (([], []), ([other], ["missing_receipt"])):
+            changed = {**decision, "policy_checks": [*decision["policy_checks"], *extra]}
+            store.save_evaluation(invoice_id, changed, "ESCALATED", store.get_evidence_snapshot(invoice_id))
+            with pytest.raises(WorkflowError) as error:
+                workflow.approve(
+                    invoice_id, {"reviewer": "ap", "approved": True, "note": "n", "acknowledged_checks": acknowledged}
+                )
+            assert error.value.code == "blocked_by_evidence" and "screening_flagged" in str(error.value)
         assert not store.get_approval(invoice_id)
+
+        # Rejecting it is still possible: that keeps the invoice held, which is what the match asks for.
+        rejected = workflow.approve(
+            invoice_id, {"reviewer": "ap", "approved": False, "note": "n", "acknowledged_checks": []}
+        )
+        assert rejected["state"] == "HELD"
 
 
 def test_ambiguous_and_unavailable_screening_require_review():
