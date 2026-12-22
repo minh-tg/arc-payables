@@ -55,6 +55,8 @@ function caseCard(caseFile, blocked, approvalOn = true, approvable = true) {
   const reviewOnly = !blocked && approvable && allReview;
   // A sanctions match is not a record to correct, so nothing here may suggest fixing it and retrying.
   const flagged = (caseFile.items || []).some((item) => item.check_code === 'screening_flagged' && item.fix !== 'human_review');
+  // Nor may any other row: whatever else is wrong with the invoice waits for the match.
+  const waits = (item) => open && flagged && item.check_code !== 'screening_flagged';
   const lead = open && flagged
     ? 'Do not pay this invoice. Screening flagged the supplier, and no approval can clear that. Investigate the match first.'
     : open
@@ -87,8 +89,8 @@ function caseCard(caseFile, blocked, approvalOn = true, approvable = true) {
           'tr',
           {},
           h('td', {}, h('div', { style: 'font-weight: 500;' }, humanizeCode(item.check_code)), h('p', { class: 'muted' }, item.detail),
-            explainAction('checks', item.check_code) ? h('p', { class: 'muted' }, explainAction('checks', item.check_code)) : null),
-          h('td', {}, caseRecord(item, blocked, approvalOn, approvable)),
+            !waits(item) && explainAction('checks', item.check_code) ? h('p', { class: 'muted' }, explainAction('checks', item.check_code)) : null),
+          h('td', {}, waits(item) ? 'Nothing to do while the screening match stands' : caseRecord(item, blocked, approvalOn, approvable)),
           h('td', {}, item.owner_role),
         ),
       ),
@@ -284,10 +286,10 @@ async function renderInvoice(root, [invoiceId]) {
             h('div', { style: 'font-weight: 500;' }, humanizeCode(check.code)),
           ),
           h('td', {}, advisoryCheck ? badge('Noted', 'neutral') : badge(check.passed ? 'Passed' : 'Failed', check.passed ? 'good' : 'bad')),
-          h('td', {}, advisoryCheck ? 'Nothing required. Does not change the decision.' : check.passed ? 'Nothing needed' : check.code === 'payment_timing' ? 'Nothing to correct · not due yet' : check.overridable && check.requires_human ? 'Human review permitted' : check.code === 'screening_flagged' ? 'Do not pay · investigate the match' : 'Correct evidence · no override'),
+          h('td', {}, advisoryCheck ? 'Nothing required. Does not change the decision.' : check.passed ? 'Nothing needed' : flagged && check.code !== 'screening_flagged' ? 'Nothing while the screening match stands' : check.code === 'payment_timing' ? 'Nothing to correct · not due yet' : check.overridable && check.requires_human ? 'Human review permitted' : check.code === 'screening_flagged' ? 'Do not pay · investigate the match' : 'Correct evidence · no override'),
           h('td', {}, check.detail,
             !check.passed || advisoryCheck ? h('p', { class: 'muted' }, explain('checks', check.code)) : null,
-            !check.passed && !advisoryCheck && explainAction('checks', check.code) ? h('p', { class: 'muted' }, explainAction('checks', check.code)) : null),
+            !check.passed && !advisoryCheck && !(flagged && check.code !== 'screening_flagged') && explainAction('checks', check.code) ? h('p', { class: 'muted' }, explainAction('checks', check.code)) : null),
         );
       })),
     ));

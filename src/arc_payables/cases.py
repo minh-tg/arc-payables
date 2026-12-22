@@ -193,7 +193,7 @@ def _screening_flagged(items: list[dict[str, Any]]) -> bool:
 
 
 def _fix(item: dict[str, Any]) -> str:
-    """Who can act on a stored item, by today's rule rather than the one it was stored under."""
+    """Who can act on a stored item, leaving out reviews approve() would refuse."""
     return HUMAN_REVIEW if item["fix"] == HUMAN_REVIEW and item["check_code"] in OVERRIDABLE_CHECKS else SOURCE_RECORD
 
 
@@ -319,7 +319,9 @@ def case_alert(case: dict[str, Any], items: list[dict[str, Any]], invoice_number
     records, reviews, matches = _split(items)
     parts: list[str] = []
     if matches:
-        parts.append("a screening match to investigate, do not pay")
+        # Said alone: asking for records or reviews as well would be asking to get it paid.
+        parts.append("do not pay, investigate the screening match")
+        records, reviews = [], []
     if records:
         named = [
             f"{item['source_type']} {item['source_id']}" if item["source_id"] else item["source_type"]

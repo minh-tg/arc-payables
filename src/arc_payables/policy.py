@@ -65,9 +65,11 @@ FLAGGED_REASON = "Do not pay. Sanctions or watchlist screening flagged this coun
 
 
 def reviewer_may_clear(check: dict[str, Any]) -> bool:
-    """Whether a reviewer may accept this recorded check, by today's rule.
+    """Whether approve() can accept this recorded check.
 
-    A stored decision or case keeps the flag of the version that wrote it, so readers ask here.
+    A stored decision or case keeps the flag of the version that wrote it, so readers ask here. The
+    deployment's screening policy is not read: a match stored as reviewable stays so until the
+    invoice is evaluated again, which every approval and payment does.
     """
     return bool(check.get("overridable")) and check.get("code") in OVERRIDABLE_CHECKS
 

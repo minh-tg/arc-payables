@@ -666,7 +666,7 @@ def test_an_invoice_that_is_not_due_yet_is_not_a_record_to_correct(runtime):
 @pytest.mark.parametrize(
     ("fix", "counts", "summary"),
     [
-        (cases.SOURCE_RECORD, (0, 0, 1), "a screening match to investigate, do not pay"),
+        (cases.SOURCE_RECORD, (0, 0, 1), "do not pay, investigate the screening match"),
         (cases.HUMAN_REVIEW, (0, 1, 0), "1 review to acknowledge"),
     ],
 )
@@ -678,3 +678,8 @@ def test_a_screening_match_is_never_counted_as_a_record_to_correct(fix, counts, 
 
     assert (counted["source_fixes"], counted["reviews"], counted["screening_matches"]) == counts
     assert cases.case_alert(row, [item], "INV-1").summary == f"Invoice INV-1 is held: {summary}"
+
+    if fix == cases.SOURCE_RECORD:
+        record = {**item, "check_code": "accounting_invoice_match", "source_type": "Purchase Invoice"}
+        review = {**item, "check_code": "amount_limit", "fix": cases.HUMAN_REVIEW}
+        assert cases.case_alert(row, [record, item, review], "INV-1").summary == f"Invoice INV-1 is held: {summary}"

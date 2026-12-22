@@ -114,6 +114,13 @@ assert.ok(flagged('source_record').includes('Do not pay this invoice'));
 assert.ok(!/correct the records/i.test(flagged('source_record')));
 assert.ok(!flagged('source_record').includes('Create or link one'));
 assert.ok(!flagged('human_review').includes('no approval can clear'), 'a deployment may let a reviewer decide');
+const both = collect(caseCard({
+  invoice_id: 'inv-1', status: 'open', last_checked_at: null, events: [],
+  items: [{check_code: 'receipt_match', detail: 'Short', fix: 'source_record', source_type: 'Purchase Receipt', source_id: 'PR-1', owner_role: 'Receiving'},
+          {check_code: 'screening_flagged', detail: 'Listed', fix: 'source_record', source_type: 'Screening result', source_id: null, owner_role: 'Compliance'}],
+}, true)).texts.join(' ');
+assert.ok(both.includes('Nothing to do while the screening match stands'));
+assert.ok(!both.includes('record the missing receipt') && !both.includes('PR-1'), 'no other row asks for action');
 """),
     )
 
@@ -159,7 +166,7 @@ assert.equal(caseCell({case: {status: 'open', source_fixes: 2, reviews: 1}}).chi
 assert.equal(caseCell({case: {status: 'open', source_fixes: 1, reviews: 0}}).children[0], '1 record');
 assert.equal(caseCell({case: {status: 'open', source_fixes: 0, reviews: 1}}).children[0], '1 review');
 assert.equal(caseCell({}), '—');
-assert.equal(caseCell({case: {status: 'open', source_fixes: 0, reviews: 1, screening_matches: 1}}).children[0], 'do not pay: screening match, 1 review');
+assert.equal(caseCell({case: {status: 'open', source_fixes: 0, reviews: 1, screening_matches: 1}}).children[0], 'Do not pay: screening match');
 const cleared = caseCell({case: {status: 'cleared', source_fixes: 0, reviews: 0}});
 assert.equal(cleared.children[0], '—');
 assert.equal(cleared.children[1], ' ');

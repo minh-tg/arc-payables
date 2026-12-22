@@ -108,7 +108,7 @@ def invoice_fingerprint(invoice: InvoiceRecord) -> str:
 
 
 def _served_decision(decision: dict[str, Any] | None) -> dict[str, Any] | None:
-    """A stored decision as readers see it, marking as overridable only what approve() accepts today."""
+    """A stored decision as readers see it, marking as overridable only what approve() can accept."""
     if not decision:
         return decision
     checks = [
