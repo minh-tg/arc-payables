@@ -29,6 +29,7 @@ from .domain import (
 from .policy import (
     FLAGGED_REASON,
     OVERRIDABLE_CHECKS,
+    SCREENING_CHECK_CODES,
     DeterministicPolicy,
     RecordedInvoice,
     accounting_source_consistency,
@@ -927,13 +928,13 @@ class APWorkflow:
                 {"expiry": expiry},
             )
             return self.get_invoice(invoice.id)
-        if self._flagged_since_authorized(invoice, payment):
-            # Authorized, never sent, and flagged since without a reviewer accepting it. The permit stays valid until it
+        if not self._screening_still_allows(invoice):
+            # Authorized, never sent, and its supplier no longer passes screening. The permit stays valid until it
             # expires, so the attempt stays unresolved, and the expiry branch above closes it.
             self._update_payment(
                 invoice.id,
                 payment,
-                {"confirmation_status": "UNCERTAIN", "failure_code": "SCREENING_MATCH_STANDS"},
+                {"confirmation_status": "UNCERTAIN", "failure_code": "SCREENING_NOT_CLEARED"},
                 WorkflowState.NEEDS_RECONCILIATION.value,
                 "PERMIT_WITHHELD_FOR_SCREENING",
                 {"expiry": expiry},
@@ -941,25 +942,26 @@ class APWorkflow:
             return self.get_invoice(invoice.id)
         return self._send_existing_permit(invoice, payment)
 
-    def _flagged_since_authorized(self, invoice: InvoiceRecord, payment: dict) -> bool:
-        """Whether an unsent payment would now go to a flagged supplier no reviewer accepted.
+    def _screening_still_allows(self, invoice: InvoiceRecord) -> bool:
+        """Whether the policy, on fresh evidence, still lets this supplier be paid as far as screening goes.
 
-        A decision that recorded a match answers by itself. Otherwise the supplier is screened again,
-        because nothing evaluates an invoice while it has a live payment. If that cannot be done the
-        last recorded screening decides: the payment was authorized minutes ago against a clear one.
+        Nothing evaluates an invoice while its payment is live, so the stored decision cannot answer. The
+        policy is asked rather than the screening result, because it knows whether an accepted match is
+        still the same match, and what an unclear or missing result means in this deployment. Evidence
+        that cannot be read withholds the payment, as it does for a new one.
         """
-        for check in _current_checks(self.store.get_decision(invoice.id), self.settings):
-            if check["code"] == "screening_flagged":
-                return not check.get("passed")
         try:
-            supplier = self.accounting.get_invoice_evidence(invoice).supplier
-            screening = self.screener.screen(supplier, payment["permit"]["recipient"])
-            if screening.status != ScreeningStatus.UNAVAILABLE:
-                return screening.status == ScreeningStatus.FLAGGED
+            context = self._load_context(invoice)
+            # The recommendation only chooses between actions; the checks do not depend on it.
+            neutral = AgentRecommendation(DecisionAction.ESCALATE.value, "Screening before a resend.", ())
+            decision = self._decide(invoice, context, neutral, self._active_approval(invoice.id))
         except Exception:
-            pass
-        latest = self.store.latest_screening(invoice.supplier_id)
-        return latest is not None and latest["status"] == ScreeningStatus.FLAGGED.value
+            return False
+        required = set(SCREENING_CHECK_CODES.values())
+        if context["screening"].status != ScreeningStatus.CLEAR:
+            # An unclear result can be handled by a lower automatic limit instead of a reviewer.
+            required.add("amount_limit")
+        return all(check.passed for check in decision.checks if check.code in required)
 
     def _send_existing_permit(self, invoice: InvoiceRecord, payment: dict) -> dict[str, Any]:
         def record_transaction(stage: str, provider_tx_id: str) -> None:

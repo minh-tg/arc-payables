@@ -537,39 +537,75 @@ def test_a_rejected_match_stays_rejected_when_the_policy_is_tightened():
         assert store.get_state(invoice_id) == "HELD"
 
 
-@pytest.mark.parametrize("found_by", ["screening again", "the last rescreen, with the provider down"])
-def test_an_unsent_payment_is_withheld_when_its_supplier_is_flagged_afterwards(found_by):
+def _authorize_without_sending(workflow, payment, invoice_id) -> int:
+    """Authorize a payment whose submission fails before anything is broadcast. Returns the calls so far."""
+    real = payment.submit_authorized
+
+    def outage(*_args, **_kwargs):
+        raise RuntimeError("nothing broadcast")
+
+    payment.submit_authorized = outage
+    workflow.submit_payment(invoice_id)
+    payment.submit_authorized = real
+    return payment.submission_calls
+
+
+@pytest.mark.parametrize("now", [ScreeningStatus.FLAGGED, ScreeningStatus.INCONCLUSIVE, ScreeningStatus.UNAVAILABLE])
+def test_an_unsent_payment_is_withheld_when_its_supplier_no_longer_screens_clear(now):
     """Nothing evaluates an invoice while its payment is live, so the stored decision still says clear."""
     from arc_payables import worker
 
     with TemporaryDirectory() as tmp:
         settings, store, payment, workflow, invoice_id = _workflow(tmp, _result(ScreeningStatus.CLEAR))
         workflow.evaluate(invoice_id)
-        real = payment.submit_authorized
+        sent = _authorize_without_sending(workflow, payment, invoice_id)
 
-        def outage(*_args, **_kwargs):
-            raise RuntimeError("nothing broadcast")
-
-        payment.submit_authorized = outage
-        workflow.submit_payment(invoice_id)
-        payment.submit_authorized = real
-        sent = payment.submission_calls
-
-        workflow.screener = _StubScreener(_result(ScreeningStatus.FLAGGED))
-        if found_by.startswith("the last"):
-            from arc_payables.monitoring import rescreen_suppliers
-
-            rescreen_suppliers(workflow)
-            assert store.latest_screening(store.get_invoice(invoice_id).supplier_id)["status"] == "FLAGGED"
-            workflow.screener = _StubScreener(_result(ScreeningStatus.UNAVAILABLE))
+        workflow.screener = _StubScreener(_result(now))
         worker.run_pass(workflow, rescreen=False)
-
         assert payment.submission_calls == sent
-        assert store.get_payment(invoice_id)["failure_code"] == "SCREENING_MATCH_STANDS"
+        assert store.get_payment(invoice_id)["failure_code"] == "SCREENING_NOT_CLEARED"
 
         workflow.screener = _StubScreener(_result(ScreeningStatus.CLEAR))
         workflow.submit_payment(invoice_id)
+        assert payment.submission_calls == sent + 1, "withheld, not cancelled"
+
+
+def test_accepting_one_match_does_not_release_an_unsent_payment_to_another():
+    from dataclasses import replace
+
+    with TemporaryDirectory() as tmp:
+        settings, store, payment, workflow, invoice_id = _reviewable_match(tmp)
+        workflow.approve(invoice_id, ACCEPT_MATCH)
+        sent = _authorize_without_sending(workflow, payment, invoice_id)
+
+        accepted = _result(ScreeningStatus.FLAGGED)
+        other = replace(accepted, matches=(replace(accepted.matches[0], entity_id="NK-2"),))
+        workflow.screener = _StubScreener(other)
+        workflow.submit_payment(invoice_id)
+        assert payment.submission_calls == sent
+
+        workflow.screener = _StubScreener(accepted)
+        workflow.submit_payment(invoice_id)
         assert payment.submission_calls == sent + 1
+
+
+@pytest.mark.parametrize(("limit", "goes_out"), [("1000", True), ("900", False)])
+def test_an_unclear_result_handled_by_a_limit_holds_an_unsent_payment_to_that_limit(limit, goes_out):
+    """An unclear result allows a quarter of the full limit, and the invoice is 250 USDC."""
+    with TemporaryDirectory() as tmp:
+        settings, store, payment, workflow, invoice_id = _workflow(
+            tmp,
+            _result(ScreeningStatus.CLEAR),
+            screening_medium_tier_handling="limit",
+            max_invoice_usdc=limit,
+        )
+        workflow.evaluate(invoice_id)
+        sent = _authorize_without_sending(workflow, payment, invoice_id)
+
+        workflow.screener = _StubScreener(_result(ScreeningStatus.INCONCLUSIVE))
+        workflow.submit_payment(invoice_id)
+
+        assert (payment.submission_calls == sent + 1) is goes_out
 
 
 def test_a_payment_authorized_but_not_sent_is_withheld_once_the_policy_is_tightened():
@@ -594,7 +630,7 @@ def test_a_payment_authorized_but_not_sent_is_withheld_once_the_policy_is_tighte
         workflow.submit_payment(invoice_id)
         assert payment.submission_calls == sent
         held = store.get_payment(invoice_id)
-        assert held["failure_code"] == "SCREENING_MATCH_STANDS"
+        assert held["failure_code"] == "SCREENING_NOT_CLEARED"
         assert held["state"] == "NEEDS_RECONCILIATION"
 
         settings.screening_positive_match_policy = "review"
