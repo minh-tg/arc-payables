@@ -13,6 +13,7 @@ from decimal import Decimal
 
 import pytest
 
+from arc_payables.audit_log import payment_report
 from arc_payables.domain import WorkflowState
 from arc_payables.frappe_adapter import FrappeAccountingConnector
 from arc_payables.service import WorkflowError
@@ -146,6 +147,8 @@ def test_a_decision_stored_as_reviewable_before_the_upgrade_offers_no_review(run
 
     assert flags["supplier_record"] is False and flags["amount_limit"] is True
     assert served["next_actions"][0]["action"] == "resolve_blocking_evidence"
+    # The audit report shows what was recorded, unchanged.
+    assert payment_report(runtime["workflow"], invoice_id)["decision"] == store.get_decision(invoice_id)
     payload = cases.case_payload(store.case_row(invoice_id), [old_item], [])
     assert payload["items"][0]["fix"] == cases.SOURCE_RECORD
     assert cases.case_summary(store.case_row(invoice_id), [old_item])["reviews"] == 0
@@ -170,3 +173,22 @@ def test_a_flagged_supplier_outranks_whatever_else_holds_the_invoice(runtime, pr
     assert result["decision"]["reason"].startswith("Do not pay")
     (action,) = result["next_actions"]
     assert action["action"] == "resolve_blocking_evidence" and action["reason"].startswith("Do not pay")
+
+
+def test_a_rejected_invoice_is_not_told_that_approval_cannot_help(runtime):
+    """A rejection also holds the invoice, and a later approval does release that hold."""
+    from arc_payables.attention import build_attention
+    from arc_payables.explain import ATTENTION, STATES
+
+    workflow, invoice_id = runtime["workflow"], runtime["legitimate_id"]
+    workflow.settings.max_invoice_usdc = Decimal("1")
+    workflow.evaluate(invoice_id)
+    rejected = workflow.approve(
+        invoice_id, {"reviewer": "ap", "approved": False, "note": "not yet", "acknowledged_checks": []}
+    )
+    assert rejected["state"] == WorkflowState.HELD.value
+    assert rejected["next_actions"][0]["action"] == "review"
+
+    held = next(item for item in build_attention(workflow)["items"] if item["code"] == "invoice_held")
+    said = [held["summary"], STATES["HELD"]["action"], ATTENTION["invoice_held"]["action"]]
+    assert not [text for text in said if "approval" in text.lower()]

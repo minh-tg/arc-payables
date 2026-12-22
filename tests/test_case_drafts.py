@@ -191,6 +191,8 @@ def test_a_sanctions_match_has_no_draft_asking_for_a_correction():
     record = {"check_code": "accounting_invoice_match", "fix": SOURCE_RECORD}
     assert draft_item([record]) == record
     assert draft_item([record, {"check_code": "screening_flagged", "fix": SOURCE_RECORD}]) is None
+    # Where a deployment lets a reviewer accept a match, the other record still has to be corrected.
+    assert draft_item([record, {"check_code": "screening_flagged", "fix": cases.HUMAN_REVIEW}]) == record
 
 
 def test_a_draft_stored_before_the_upgrade_is_not_shown_for_a_flagged_supplier(tmp_path):
@@ -199,7 +201,7 @@ def test_a_draft_stored_before_the_upgrade_is_not_shown_for_a_flagged_supplier(t
     stored = store.case_row(suspicious_id)["draft_json"]
     items = store.case_items(suspicious_id)
     row = store.case_row(suspicious_id)
-    flagged = {**items[0], "check_code": "screening_flagged"}
+    flagged = {**items[0], "check_code": "screening_flagged", "fix": cases.SOURCE_RECORD}
 
     assert cases.case_payload(row, items, [])["draft"] == json.loads(stored)
     assert cases.case_payload(row, [*items, flagged], [])["draft"] is None

@@ -281,7 +281,8 @@ def payment_report(workflow: Any, reference: str) -> dict[str, Any]:
         },
         "authorization": authorization,
         "ledger": ledger,
-        "decision": detail["decision"],
+        # As recorded, not as get_invoice serves it: an auditor compares this with the stored decision.
+        "decision": workflow.store.get_decision(invoice.id),
         "evidence": detail["evidence"],
         "approvals": detail["approvals"],
         "timeline": [

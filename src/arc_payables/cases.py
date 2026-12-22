@@ -188,7 +188,8 @@ def case_payload(row: dict[str, Any], items: list[dict[str, Any]], events: list[
 
 
 def _screening_flagged(items: list[dict[str, Any]]) -> bool:
-    return any(item["check_code"] == "screening_flagged" for item in items)
+    """Whether a sanctions match nobody may approve is among the items."""
+    return any(item["check_code"] == "screening_flagged" and _fix(item) != HUMAN_REVIEW for item in items)
 
 
 def _fix(item: dict[str, Any]) -> str:

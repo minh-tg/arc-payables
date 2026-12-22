@@ -31,7 +31,7 @@ STATES: dict[str, dict[str, Any]] = {
     "WAITING": _row("Not due yet, or only worth paying later. Waiting is a decision, not an oversight."),
     "HELD": _row(
         "Held: a check failed that no approval can clear, or a reviewer rejected it. The agent will not pay it.",
-        "Open the invoice and follow its next action. Approval does not release a hold.",
+        "Open the invoice and follow its next action.",
     ),
     "ESCALATED": _row(
         "Stopped for a human. One or more checks need a person to clear them.",
@@ -58,7 +58,7 @@ DECISIONS: dict[str, dict[str, Any]] = {
     "WAIT": _row("Do nothing yet. It is not due, or paying early is not worth it."),
     "HOLD": _row(
         "Hold it. A check failed that approval cannot clear, so the agent must not pay it.",
-        "Open the invoice and follow its next action. Approval does not release a hold.",
+        "Open the invoice and follow its next action.",
     ),
     "ESCALATE": _row(
         "Needs a human before anything else happens.",
@@ -206,7 +206,7 @@ ATTENTION: dict[str, dict[str, Any]] = {
     ),
     "invoice_held": _row(
         "Held: a check failed that no approval can clear, or a reviewer rejected it.",
-        "Open the invoice and follow its next action. Approval does not release a hold.",
+        "Open the invoice and follow its next action.",
     ),
     "invoice_needs_reconciliation": _row(
         "An uncertain settlement needs a person to resolve it. The money may have moved.",
