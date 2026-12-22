@@ -28,6 +28,7 @@ from arc_payables.domain import (
 from arc_payables.fake_circle import (
     DEFAULT_ENTITY_SECRET,
     DEFAULT_POLICY_KEY,
+    SINGLE_EPOCH_LENGTH,
     AnvilChain,
     FakeCircleApi,
     FakeCircleState,
@@ -301,6 +302,7 @@ def test_on_chain_budget_cannot_be_exceeded_by_the_backend(tmp_path):
             per_payment_cap=100 * USDC_SCALE,
             epoch_cap=500 * USDC_SCALE,
             recipient_epoch_cap=500 * USDC_SCALE,
+            epoch_length=SINGLE_EPOCH_LENGTH,
         )
         bounded.fund_native(bounded.wallet.address, 10**18)
         bounded.mint(bounded.wallet.address, 5_000 * USDC_SCALE)
@@ -319,7 +321,7 @@ def test_on_chain_budget_cannot_be_exceeded_by_the_backend(tmp_path):
             assert result["payment"]["failure_code"].startswith("CIRCLE_")
             assert result["payment"]["erp_status"] != "RECORDED"
             assert bounded.erc20_balance(SUPPLIER) == 0
-            assert bounded.epoch_spent(0) == 0
+            assert bounded.epoch_spent() == 0
             assert store.get_payment(invoice_id)["confirmation_status"] == "FAILED"
         finally:
             api.stop()

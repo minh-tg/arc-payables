@@ -49,6 +49,9 @@ DEMO_PER_PAYMENT_CAP = 1_000 * USDC_SCALE  # 1,000 USDC in a single payment
 DEMO_EPOCH_CAP = 10_000 * USDC_SCALE  # 10,000 USDC per epoch across all suppliers
 DEMO_RECIPIENT_EPOCH_CAP = 5_000 * USDC_SCALE  # 5,000 USDC per supplier per epoch
 DEMO_EPOCH_LENGTH = 86_400  # one day
+#: One budget period that never ends, for tests: a day would reset the budget at midnight UTC, in the
+#: middle of a run. It also makes period 0 the current one, which is what epoch_spent() reads.
+SINGLE_EPOCH_LENGTH = 2**40
 EPOCH_SPENT_SELECTOR = "0x" + selector("epochSpent(uint64)").hex()
 ARTIFACT_DIR = REPO_ROOT / "out"
 DEFAULT_WALLET_KEY = "0x" + "5c" * 32
