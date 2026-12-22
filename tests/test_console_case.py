@@ -110,10 +110,10 @@ const flagged = (fix) => collect(caseCard({
   invoice_id: 'inv-1', status: 'open', last_checked_at: null, events: [],
   items: [{check_code: 'screening_flagged', detail: 'Listed', fix, source_type: 'Screening result', source_id: null, owner_role: 'Compliance'}],
 }, fix !== 'human_review')).texts.join(' ');
-assert.ok(flagged('source_record').includes('Do not pay this invoice'));
+assert.ok(flagged('source_record').includes('Do not pay this supplier'));
 assert.ok(!/correct the records/i.test(flagged('source_record')));
 assert.ok(!flagged('source_record').includes('Create or link one'));
-assert.ok(!flagged('human_review').includes('no approval can clear'), 'a deployment may let a reviewer decide');
+assert.ok(!flagged('human_review').includes('No approval can clear'), 'a deployment may let a reviewer decide');
 const both = collect(caseCard({
   invoice_id: 'inv-1', status: 'open', last_checked_at: null, events: [],
   items: [{check_code: 'receipt_match', detail: 'Short', fix: 'source_record', source_type: 'Purchase Receipt', source_id: 'PR-1', owner_role: 'Receiving'},
@@ -241,3 +241,32 @@ def test_the_invoice_view_reads_a_missing_case_as_nothing_to_show():
     assert re.search(r"api\(`/invoices/\$\{encodeURIComponent\(invoiceId\)\}/case`\)\.catch\(", source)
     assert "casePanel(result" in source
     assert "result.status === 404" in source
+
+
+@pytest.mark.skipif(NODE is None, reason="node is required for console behavior checks")
+def test_a_payment_that_exists_comes_before_whatever_the_checks_say_now(tmp_path):
+    """A supplier flagged after the money moved must not hide that the ledger entry is missing."""
+    source = (WEB / "invoice.js").read_text()
+    _run(
+        tmp_path,
+        "import assert from 'node:assert/strict';\n"
+        + _function(source, "invoiceActions")
+        + _function(source, "nextActionText")
+        + """
+const failed = (code, overridable = false) => ({ code, passed: false, requires_human: true, overridable });
+const text = (detail, checks, approval = 'token') => {
+  const full = { decision: { action: 'ESCALATE', reason: 'reason', policy_checks: checks }, ...detail };
+  return nextActionText(full, invoiceActions(full), checks.some((check) => check.code === 'screening_flagged'), approval);
+};
+const flagged = [failed('screening_flagged')];
+const settled = { state: 'CONFIRMED', confirmation_status: 'CONFIRMED' };
+assert.match(text({ state: 'ERP_PENDING', payment: settled }, flagged), /Retry only the ledger writeback/);
+assert.match(text({ state: 'NEEDS_RECONCILIATION', payment: { state: 'SUBMITTED' } }, flagged), /Reconcile the existing attempt/);
+assert.match(text({ state: 'SUBMITTED', payment: { state: 'SUBMITTED' } }, flagged), /already under way/);
+assert.match(text({ state: 'ESCALATED', payment: { state: 'FAILED' } }, flagged), /^Do not pay/);
+assert.match(text({ state: 'ESCALATED', payment: null }, flagged), /^Do not pay/);
+assert.match(text({ state: 'ESCALATED', payment: null }, [failed('accounting_invoice_match')]), /^Correct the conflicting/);
+assert.match(text({ state: 'ESCALATED', payment: null }, [failed('amount_limit', true)]), /must acknowledge/);
+assert.match(text({ state: 'ESCALATED', payment: null }, [failed('amount_limit', true)], 'off'), /approval is off/);
+""",
+    )

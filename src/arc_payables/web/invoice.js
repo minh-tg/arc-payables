@@ -58,7 +58,7 @@ function caseCard(caseFile, blocked, approvalOn = true, approvable = true) {
   // Nor may any other row: whatever else is wrong with the invoice waits for the match.
   const waits = (item) => open && flagged && item.check_code !== 'screening_flagged';
   const lead = open && flagged
-    ? 'Do not pay this invoice. Screening flagged the supplier, and no approval can clear that. Investigate the match first.'
+    ? 'Do not pay this supplier while the match stands. No approval can clear it. Investigate the match first.'
     : open
     ? allReview && !reviewOnly
       ? 'Each check below is one a reviewer can accept, but this invoice is held for another reason first. Your next action above says what clears it.'
@@ -137,6 +137,21 @@ function casePanel(result, blocked, approvalOn = true, approvable = true) {
   const nodes = [caseCard(result, blocked, approvalOn, approvable)];
   if (result.status === 'open' && result.draft) nodes.push(draftCard(result.draft));
   return nodes;
+}
+
+// What to do next, in the server's order (service.py _next_actions): a payment that already exists comes
+// first, because money that moved needs its ledger entry whatever the checks say now.
+function nextActionText(detail, actions, flagged, approval) {
+  if (detail.state === 'ERP_RECORDED') return 'Settlement and ledger writeback are complete. You can inspect the entries and verify the history below.';
+  if (actions.writeback) return 'The payment settled. Retry only the ledger writeback; this cannot send funds again.';
+  if (actions.reconcile) return 'The payment outcome is uncertain. Reconcile the existing attempt before doing anything else.';
+  if (detail.payment && detail.payment.state !== 'FAILED') return 'A payment for this invoice is already under way. The settlement below shows where it stands.';
+  if (flagged) return 'Do not pay. Screening flagged this supplier. Investigate the match against the original list; approval cannot override it.';
+  if (actions.blocking.length) return 'Correct the conflicting or missing evidence before payment. Human approval cannot override these blocks.';
+  if (actions.pay) return 'Checks passed. Review the exact amount and trusted destination before confirming.';
+  if (actions.approve && approval === 'off') return 'Human approval is off in this deployment, so this invoice stays escalated. See Setup: APPROVAL_TOKEN.';
+  if (actions.approve) return 'A human must acknowledge the reviewable exceptions. Approval will trigger fresh evaluation, not an immediate payment.';
+  return detail.decision ? detail.decision.reason : 'Evaluate the independent evidence first. This action never moves funds.';
 }
 
 async function renderInvoice(root, [invoiceId]) {
@@ -224,15 +239,7 @@ async function renderInvoice(root, [invoiceId]) {
 
   const next = panel('Your next action',
     h('p', { class: 'muted' }, deploymentLabel(setup?.deployment)),
-    h('p', {}, detail.state === 'ERP_RECORDED' ? 'Settlement and ledger writeback are complete. You can inspect the entries and verify the history below.'
-      : flagged ? 'Do not pay. Screening flagged this supplier. Investigate the match against the original list; approval cannot override it.'
-      : actions.blocking.length ? 'Correct the conflicting or missing evidence before payment. Human approval cannot override these blocks.'
-        : actions.writeback ? 'The payment settled. Retry only the ledger writeback; this cannot send funds again.'
-          : actions.reconcile ? 'The payment outcome is uncertain. Reconcile the existing attempt before doing anything else.'
-            : actions.pay ? 'Checks passed. Review the exact amount and trusted destination before confirming.'
-              : actions.approve && setup?.deployment?.approval === 'off' ? 'Human approval is off in this deployment, so this invoice stays escalated. See Setup: APPROVAL_TOKEN.'
-                : actions.approve ? 'A human must acknowledge the reviewable exceptions. Approval will trigger fresh evaluation, not an immediate payment.'
-                : decision ? decision.reason : 'Evaluate the independent evidence first. This action never moves funds.'),
+    h('p', {}, nextActionText(detail, actions, flagged, setup?.deployment?.approval)),
   );
   const controls = h('div', { class: 'action-row' });
   if (actions.evaluate && can('operate')) controls.append(actionButton(decision ? 'Re-evaluate evidence' : 'Evaluate invoice', () => mutate(`${base}/evaluate`), feedback, { class: !decision ? 'btn-primary' : '', 'data-action': 'evaluate' }));
