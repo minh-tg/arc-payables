@@ -51,8 +51,9 @@ a release renames that section to the new version.
   match. The case card, the alert and the draft note used to ask for a record to be corrected.
 - After `SCREENING_POSITIVE_MATCH_POLICY` was changed from `review` to `block`, an invoice evaluated
   before the change still offered to approve its sanctions match, and the approval was recorded
-  before the fresh check refused the payment. The setting now applies at once, and such an approval
-  is refused with 422 `invalid_review_scope`.
+  before the fresh check refused the payment. A match approved before the change still offered the
+  payment. The setting now applies at once to every unpaid invoice, and such an approval is refused
+  with 422 `invalid_review_scope`.
 - `POST /invoices/{id}/approval` recorded an approval that could not release the invoice, because a
   check no approval can clear was also failing. It now answers 409 `blocked_by_evidence` and names
   the check. Rejecting such an invoice still works.

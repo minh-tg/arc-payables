@@ -372,6 +372,62 @@ def test_tightening_the_screening_policy_applies_to_invoices_evaluated_before_it
         assert rejected["state"] == "HELD"
 
 
+def test_tightening_the_screening_policy_withdraws_a_match_already_approved():
+    """The accepted match is stored as passed, so the payment stayed on offer until it was refused."""
+    with TemporaryDirectory() as tmp:
+        settings, store, payment, workflow, invoice_id = _workflow(
+            tmp, _result(ScreeningStatus.FLAGGED), approval_token="tok", screening_positive_match_policy="review"
+        )
+        workflow.evaluate(invoice_id)
+        approval = {"reviewer": "ap", "approved": True, "note": "n", "acknowledged_checks": ["screening_flagged"]}
+        assert workflow.approve(invoice_id, approval)["next_actions"][0]["action"] == "authorize_payment"
+
+        settings.screening_positive_match_policy = "block"
+
+        served = workflow.get_invoice(invoice_id)
+        assert [check["code"] for check in served["decision"]["policy_checks"] if not check["passed"]] == [
+            "screening_flagged"
+        ]
+        assert served["next_actions"][0]["reason"].startswith("Do not pay")
+        with pytest.raises(WorkflowError):
+            workflow.submit_payment(invoice_id)
+        assert payment.submission_calls == 0
+
+
+def test_a_payment_made_before_the_policy_was_tightened_keeps_its_recorded_decision():
+    with TemporaryDirectory() as tmp:
+        settings, store, payment, workflow, invoice_id = _workflow(
+            tmp, _result(ScreeningStatus.FLAGGED), approval_token="tok", screening_positive_match_policy="review"
+        )
+        workflow.evaluate(invoice_id)
+        approval = {"reviewer": "ap", "approved": True, "note": "n", "acknowledged_checks": ["screening_flagged"]}
+        workflow.approve(invoice_id, approval)
+        workflow.submit_payment(invoice_id)
+
+        settings.screening_positive_match_policy = "block"
+
+        assert workflow.get_invoice(invoice_id)["decision"] == store.get_decision(invoice_id)
+
+
+def test_a_stale_balance_does_not_refuse_an_approval():
+    """The evaluation that follows every approval reads a fresh balance, so it clears by itself."""
+    with TemporaryDirectory() as tmp:
+        settings, store, payment, workflow, invoice_id = _workflow(tmp, _result(ScreeningStatus.UNAVAILABLE))
+        workflow.evaluate(invoice_id)
+        decision = store.get_decision(invoice_id)
+        checks = [
+            {**check, "passed": False, "overridable": False} if check["code"] == "treasury_fresh" else check
+            for check in decision["policy_checks"]
+        ]
+        assert checks != decision["policy_checks"]
+        store.save_evaluation(
+            invoice_id, {**decision, "policy_checks": checks}, "ESCALATED", store.get_evidence_snapshot(invoice_id)
+        )
+
+        approval = {"reviewer": "ap", "approved": True, "note": "n", "acknowledged_checks": ["screening_unavailable"]}
+        assert workflow.approve(invoice_id, approval)["decision"]["action"] == DecisionAction.PAY_NOW.value
+
+
 def test_ambiguous_and_unavailable_screening_require_review():
     for status in (ScreeningStatus.INCONCLUSIVE, ScreeningStatus.UNAVAILABLE):
         with TemporaryDirectory() as tmp:
