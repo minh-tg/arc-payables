@@ -18,7 +18,7 @@ function reconciliationPanel() {
   return panel(
     'Reconcile with the chain',
     lede(
-      'This compares every recorded payment with what the guard settled on chain. It reads only. Run it after unattended payments and before closing a period.',
+      'Compares every recorded payment with what the contract settled on the chain. It only reads. Run it after automatic payments and before you close a period.',
     ),
     can('operate')
       ? h('div', { class: 'credentials' }, run)
@@ -183,7 +183,7 @@ function reportPanels(report) {
   panels.push(
     panel(
       'Authorization',
-      h('p', { class: 'muted' }, 'The permit binds the amount and the destination to one evidence hash. The signature itself is not returned here, because a read-only screen should not hand back material that could authorize anything.'),
+      h('p', { class: 'muted' }, 'The permit fixes the amount and the payee for the evidence that was checked. Its signature is not shown here.'),
       plainWords('guard', 'permit'),
       h(
         'dl',
@@ -284,7 +284,7 @@ function reportPanels(report) {
   panels.push(
     panel(
       'Independent re-check',
-      h('p', { class: 'muted' }, 'Everything above is our own record. This asks the provider and the chain again. It reads only, and it changes nothing.'),
+      h('p', { class: 'muted' }, 'The details above come from this database. This asks the payment provider and the chain again. It only reads.'),
       h('div', { class: 'credentials' }, verifyButton),
       verifyOut,
     ),
@@ -339,7 +339,7 @@ async function renderPayments(root, [reference] = []) {
     setTimeout(() => URL.revokeObjectURL(url), 1000);
     exportFeedback.replaceChildren(h('p', { class: 'muted' }, 'CSV exported from recorded payments.'));
   }, exportFeedback);
-  root.append(sectionHeading({ title: 'Settlements', count: (log.payments || []).length, trailing: exportCSV }), exportFeedback);
+  root.append(sectionHeading({ title: 'Settlements', trailing: exportCSV }), exportFeedback);
   const totals = log.totals || {};
   let filter = 'all';
   const tableHost = h('div', { class: 'table-host' });
@@ -397,17 +397,19 @@ async function renderPayments(root, [reference] = []) {
 
   root.append(
     lede(
-      'What has left the treasury, and whether the books have caught up with it. A payment can '
-      + 'settle on the chain before the ',
+      'Payments that were sent, and whether the ',
       concept('ledger', 'ledger'),
-      ' accepts it, so the two are shown side by side.',
+      ' has recorded them. A payment can settle on the chain first and reach the ledger later.',
     ),
   );
 
+  const filterHost = h('div', {});
   root.append(
     panel(
       'Settlement log',
-      h('p', { class: 'muted' }, 'A payment that failed is in the log too, with the reason. A log that only holds successes cannot answer the question an operator actually has.'),
+      ...((log.payments || []).length
+        ? [h('p', { class: 'muted' }, 'Failed payments are listed too, with the reason.'), filterHost, tableHost]
+        : [h('p', { class: 'muted' }, 'No payments yet. Once you pay an invoice from the queue, it appears here.')]),
     ),
   );
 
@@ -442,15 +444,12 @@ async function renderPayments(root, [reference] = []) {
     panel(
       'Look up one payment',
       lede(
-        'The whole story of one payment: the outcome, the authorization, the settlement, the ledger ',
-        'entry and the audit chain. Paste a transaction hash straight out of a block explorer.',
+        'Shows who authorized a payment, how it settled and its ledger entry. A transaction hash from a block explorer works too.',
       ),
       h('div', { class: 'credentials' }, lookupInput, lookup),
       reportHost,
     ),
   );
-
-  const filterHost = h('div', {});
 
   const paintFilters = () => {
     filterHost.replaceChildren(
@@ -462,13 +461,6 @@ async function renderPayments(root, [reference] = []) {
     );
   };
 
-  root.append(
-    panel(
-      'All payments',
-      filterHost,
-      tableHost,
-    ),
-  );
   paintFilters();
   paint();
   if (reference) {

@@ -24,7 +24,7 @@
       // Apply the saved theme before first paint so the page never flashes the wrong one. This reads
       // the same store app.js writes: session storage, scoped to the tab like the credentials.
       try {
-        document.documentElement.dataset.theme = sessionStorage.getItem('arc_payables.theme') || 'light';
+        document.documentElement.dataset.theme = sessionStorage.getItem('arc_payables.theme') || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
       } catch (e) {
         document.documentElement.dataset.theme = 'light';
       }
@@ -164,7 +164,8 @@
 
       .mono, code, .hash { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
       /* Money is a ledger figure: serif, lining and tabular, right aligned so digits stack. */
-      .amount, td.num, th.num { text-align: right; font-family: var(--font-figure); font-variant-numeric: lining-nums tabular-nums; }
+      .amount, td.num { text-align: right; font-family: var(--font-figure); font-variant-numeric: lining-nums tabular-nums; }
+      th.num { text-align: right; }
 
       /* The sidebar is a fixed column on a wide screen and a scrolled row on a phone. */
       .app-layout { display: grid; grid-template-columns: 240px minmax(0, 1fr); min-height: 100dvh; }
@@ -284,8 +285,7 @@
       .section-title { font-family: var(--font-figure); font-size: var(--text-3xl); line-height: 1.2; font-weight: 650; letter-spacing: -0.015em; }
       .section-heading-side { display: flex; align-items: center; gap: 12px; }
       .section-toolbar { margin-bottom: 12px; }
-      .section-toolbar .section-heading-side { flex: 1; justify-content: space-between; }
-      .section-count { color: var(--muted); font-size: var(--text-md); font-variant-numeric: tabular-nums; white-space: nowrap; }
+      .section-toolbar .section-heading-side { flex: 1; justify-content: flex-end; }
 
       /* Two columns where there is room for two, one where there is not. */
       .split { display: grid; grid-template-columns: 2fr 1fr; gap: 16px; align-items: start; }
@@ -318,7 +318,9 @@
       td > .mono { overflow-wrap: anywhere; }
       @media (min-width: 1024px) {
         td { overflow-wrap: anywhere; }
-        td.num, td.mono { white-space: nowrap; }
+        td.num, td.mono, td.date { white-space: nowrap; }
+        td.ref { min-width: 145px; }
+        td.ref-short { min-width: 118px; }
         .table-wrapper td .badge { max-width: 100%; white-space: normal; }
       }
       .action-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 14px; }
@@ -332,6 +334,7 @@
       .step-number { display: flex; align-items: center; justify-content: center; background: var(--code-bg); border: 1px solid var(--border-strong); width: 28px; height: 28px; border-radius: var(--radius-sm); flex-shrink: 0; font-family: var(--font-figure); font-weight: 600; }
       .done .step-number { background: var(--ok-soft); color: var(--ok-ink); border-color: var(--accent-soft-border); }
       .invoice-summary { display: flex; align-items: center; justify-content: space-between; gap: 20px; }
+      .invoice-summary .badge { margin-bottom: 8px; }
       .invoice-amount { font-family: var(--font-figure); font-variant-numeric: lining-nums tabular-nums; font-size: var(--text-3xl); font-weight: 650; white-space: nowrap; }
       .invoice-amount span { font-family: var(--font-ui); font-size: var(--text-base); font-weight: 500; color: var(--muted); }
       .payment-stages { list-style: none; display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0; }
@@ -437,6 +440,8 @@
       /* Guided view. A term carries a dotted underline because that is the oldest signal for "there
          is a definition here", and the popover is one shared element on the document, so it is never
          clipped by the table that raised it. */
+      .contract-limits { margin: 14px 0; font-size: var(--text-md); color: var(--muted); }
+      .contract-limits strong { color: var(--fg); font-weight: 600; }
       .lede { color: var(--muted); font-size: var(--text-base); max-width: 78ch; margin: 0 0 14px; }
       .lede strong { color: var(--fg); font-weight: 600; }
       .guide-note { color: var(--muted); font-size: var(--text-sm); margin: 8px 0 0; }
@@ -574,8 +579,11 @@
         button, .btn, summary { min-height: 44px; }
         .action-row .btn, .action-row button { min-height: 44px; }
         td a, .term, .card > a, .health-summary > a { display: inline-flex; align-items: center; min-height: 44px; }
+        /* In a sentence the padding gives the tap height and the negative margin keeps the line spacing. */
+        .lede .term { display: inline-block; min-height: 0; padding: 14px 0; margin: -14px 0; border-bottom: 0; text-decoration: underline dotted; text-underline-offset: 3px; }
         input:not([type='checkbox']) { min-height: 44px; }
         .stats { grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); }
+        @media (max-width: 480px) { .stats > :nth-child(odd) { padding-left: 0; } }
         main { padding: 16px; }
         .header { padding: 12px 16px; }
         footer { padding: 8px 16px 24px; }

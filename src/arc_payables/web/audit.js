@@ -18,15 +18,13 @@ async function renderAudit(root) {
   root.append(
     sectionHeading({
       title: 'Audit chain',
-      count: payments.length,
     }),
   );
 
   root.append(
     lede(
-      'Every event is hashed together with the one before it and signed. Verifying recomputes the ',
-      'chain from the start, so an edited or removed entry is found rather than trusted. It reads ',
-      'only, and it changes nothing.',
+      'Every event is linked to the one before it and signed. Verifying reads the whole history and finds ',
+      'entries that were edited or removed. It cannot tell whether the newest entries were deleted.',
     ),
   );
 
@@ -129,7 +127,7 @@ async function renderAudit(root) {
       h(
         'p',
         { class: 'muted' },
-        'One payment at a time, on the invoice it belongs to. Pick one to read its events in order, with the entry hash and whether it was signed.',
+        'Open a payment to read its events in order, with each entry\'s hash and signature.',
       ),
       payments.length
         ? table(['Invoice', 'Supplier', 'Settled', 'Confirmation', 'Transaction', ''], rows)

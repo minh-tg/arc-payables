@@ -1,4 +1,4 @@
-"""A view heading must not repeat the page title that the header already shows."""
+"""A view heading must not repeat the page title, and a period keeps its exact length."""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ NODE = shutil.which("node")
 
 
 @pytest.mark.skipif(NODE is None, reason="node is required to parse the console modules")
-def test_a_repeated_title_becomes_a_toolbar_row(tmp_path):
+def test_headings_and_periods_read_as_intended(tmp_path):
     web = ROOT / "src" / "arc_payables" / "web"
     for module in web.glob("*.js"):
         shutil.copy(module, tmp_path / module.name)
@@ -41,19 +41,24 @@ globalThis.window = { addEventListener() {} };
 globalThis.sessionStorage = { getItem() { return ''; } };
 globalThis.fetch = async () => ({ok: true, json: async () => ({})});
 
-const { sectionHeading } = await import('./app.js');
+const { formatPeriod, sectionHeading } = await import('./app.js');
 const tags = (node) => [node.tag, ...node.children.filter(Boolean).flatMap((child) => (child.tag ? tags(child) : []))];
 
-const repeated = sectionHeading({ eyebrow: 'Payment history', title: 'Settlements', count: 3 });
+const repeated = sectionHeading({ title: 'Settlements', trailing: new El('button') });
 assert.equal(repeated.className, 'section-heading section-toolbar');
 assert.ok(!tags(repeated).includes('h2'));
 
-const bare = sectionHeading({ eyebrow: 'Payment history', title: 'Settlements' });
+const bare = sectionHeading({ title: 'Settlements' });
 assert.equal(bare.tag, '#fragment');
 
-const distinct = sectionHeading({ eyebrow: 'Next actions', title: 'Needs your judgement', count: 1 });
+const distinct = sectionHeading({ title: 'Needs your judgement' });
 assert.equal(distinct.className, 'section-heading');
 assert.ok(tags(distinct).includes('h2'));
+
+assert.deepEqual(
+  [604800, 86400, 129600, 3600, 300, 90].map(formatPeriod),
+  ['7 days', 'day', '36 hours', 'hour', '5 minutes', '90 seconds'],
+);
 """)
     result = subprocess.run([NODE, str(runner)], capture_output=True, text=True, timeout=30)
     assert result.returncode == 0, result.stderr

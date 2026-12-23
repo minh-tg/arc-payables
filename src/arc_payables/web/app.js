@@ -211,6 +211,13 @@ export function money(value) {
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 // A date written 2026-10-22 reads as 22 Oct 2026, so day and month cannot be swapped by a reader.
+// "7 days", "36 hours" or "5 minutes": the largest unit that states the length exactly. One is just "day".
+export function formatPeriod(seconds) {
+  const [size, unit] = [[86400, 'day'], [3600, 'hour'], [60, 'minute'], [1, 'second']].find(([length]) => seconds % length === 0);
+  const count = seconds / size;
+  return count === 1 ? unit : `${count} ${unit}s`;
+}
+
 export function formatDate(value) {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(value ?? ''));
   if (!match) return value ? String(value) : '—';
@@ -580,14 +587,13 @@ export function statGrid(items) {
  * long table looking like it starts in the middle of nowhere. When the title only repeats the page
  * header, the row keeps the count and the actions and drops the heading.
  */
-export function sectionHeading({ title, count, trailing = null }) {
+export function sectionHeading({ title, trailing = null }) {
   const side =
-    count === undefined && !trailing
+    !trailing
       ? null
       : h(
           'div',
           { class: 'section-heading-side' },
-          count === undefined ? null : h('span', { class: 'section-count' }, `${count} ${count === 1 ? 'row' : 'rows'}`),
           trailing,
         );
   // The header already names the page. Printing the same words again as a second heading gives a

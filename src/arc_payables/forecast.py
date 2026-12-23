@@ -291,9 +291,8 @@ def build_forecast(workflow, *, days: int = DEFAULT_HORIZON_DAYS, today: date | 
         shortfall_units=shortfall_units,
         uncovered=tuple(uncovered),
         rationale=(
-            "Obligations are walked in due-date order against the balance, keeping the configured "
-            "treasury reserve intact. The first obligation the balance can no longer cover sets the "
-            "shortfall date."
+            "Invoices are taken in due-date order and paid from the balance until one would go below the "
+            "reserve. That invoice sets the shortfall date."
         ),
         notes=tuple(notes),
     )

@@ -107,7 +107,7 @@ browser wait --text 'Intact ·'
 check "const audit=await(await fetch('/audit/verify')).json(); if(!audit.ok || audit.signed<=0 || audit.signature_anchor!=='configured_signer') throw Error('Unanchored demo audit');"
 # A delayed old route must not replace a newer one.
 check "window.originalFetch=window.fetch; window.fetch=async(path,options)=>{if(String(path).startsWith('/forecast')) await new Promise(r=>setTimeout(r,500)); return window.originalFetch(path,options);}; location.hash='#/overview'; setTimeout(()=>location.hash='#/queue',20);"
-browser wait --text 'Pay in this order'
+browser wait --text 'Pay order ('
 browser wait 700
 check "if(document.querySelector('#view').textContent.includes('Payables at a glance')) throw Error('Stale route overwrote queue'); window.fetch=window.originalFetch;"
 # Populate real durable worker advice, still using only local mock providers. Opening history

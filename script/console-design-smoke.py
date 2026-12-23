@@ -327,6 +327,78 @@ def assert_reconcile_finding(page: Page) -> None:
     page.close()
 
 
+def assert_contract_limits(page: Page) -> None:
+    """The overview prints the contract's own limits, and says why when there are none to print."""
+    answers: dict[str, object] = {}
+
+    def forecast(route) -> None:
+        response = route.fetch()
+        route.fulfill(response=response, json={**response.json(), "guard_caps_usdc": answers["caps"]})
+
+    def setup(route) -> None:
+        response = route.fetch()
+        body = response.json()
+        body["deployment"]["payment_provider"] = answers["provider"]
+        route.fulfill(response=response, json=body)
+
+    page.route("**/forecast?*", forecast)
+    page.route("**/setup", setup)
+    week = {"epoch_seconds": 7 * 86400, "epoch_spent": 0, "paused": False}
+    cases = [
+        (
+            "local",
+            {"per_payment": 50, "epoch": 200, "recipient_epoch": 0, **week},
+            "50.00 USDC per payment · 200.00 USDC every 7 days",
+        ),
+        (
+            "local",
+            {"per_payment": 0, "epoch": 0, "recipient_epoch": 100, **week},
+            "100.00 USDC per recipient every 7 days",
+        ),
+        ("local", {"per_payment": 0, "epoch": 0, "recipient_epoch": 0, **week}, "None are switched on"),
+        ("local", {"per_payment": 50, "epoch": 0, "recipient_epoch": 0, **week, "paused": True}, "Payments paused"),
+        (
+            "local",
+            {"per_payment": 0, "epoch": 200, "recipient_epoch": 0, **week, "epoch_seconds": 300},
+            "200.00 USDC every 5 minutes",
+        ),
+        ("local", None, "could not be read"),
+        ("circle", None, "Not shown here for Circle yet"),
+    ]
+    for answers["provider"], answers["caps"], expected in cases:
+        page.goto(f"{BASE_URL}/console/#/overview", wait_until="domcontentloaded")
+        page.reload(wait_until="domcontentloaded")
+        line = page.locator(".contract-limits")
+        line.wait_for(timeout=10000)
+        assert expected in line.inner_text(), (expected, line.inner_text())
+
+
+def assert_queue_actions(page: Page) -> None:
+    """A row offers the next step for its state, and Evaluate where no decision exists yet."""
+    expected = {
+        "RECEIVED": "Evaluate",
+        "NEEDS_RECONCILIATION": "Evaluate",
+        "ELIGIBLE": "Review payment",
+        "ESCALATED": "Review",
+        "HELD": "Open",
+        "WAITING": "Open",
+    }
+    shown: dict[str, str] = {}
+
+    def invoices(route) -> None:
+        response = route.fetch()
+        rows = [{**row, "state": shown["state"], "payment": None, "rejected": False} for row in response.json()]
+        route.fulfill(response=response, json=rows)
+
+    page.route("**/invoices?*", invoices)
+    for shown["state"], label in expected.items():
+        page.goto(f"{BASE_URL}/console/#/queue", wait_until="domcontentloaded")
+        page.reload(wait_until="domcontentloaded")
+        action = page.locator("#view table").first.locator("tbody tr").first.locator("td").last
+        action.wait_for(timeout=10000)
+        assert action.inner_text().strip() == label, (shown["state"], action.inner_text())
+
+
 def assert_layout_rules(browser) -> None:
     """Regressions found by eye: stray text with the explanations off, a button off its input's line,
     and a filter row pressed against its table."""
@@ -364,7 +436,12 @@ def assert_layout_rules(browser) -> None:
     )
     assert abs(boxes["inputBottom"] - boxes["buttonBottom"]) <= 1, ("import button is off its input", boxes)
 
+    # The filters only appear once there is a payment to filter.
     page.goto(f"{BASE_URL}/console/#/payments", wait_until="domcontentloaded")
+    page.get_by_text("No payments yet").wait_for(timeout=10000)
+    assert page.get_by_role("button", name="Failed").count() == 0
+    add_long_hash_payment(page)
+    page.reload(wait_until="domcontentloaded")
     page.get_by_role("button", name="Failed").wait_for(timeout=10000)
     gap = page.evaluate(
         """() => {
@@ -453,6 +530,8 @@ def main() -> None:
             context.close()
         assert_payment_report(browser.new_page(viewport={"width": 1280, "height": 900}))
         assert_reconcile_finding(browser.new_page(viewport={"width": 1280, "height": 900}))
+        assert_contract_limits(browser.new_page(viewport={"width": 1280, "height": 900}))
+        assert_queue_actions(browser.new_page(viewport={"width": 1280, "height": 900}))
         assert_layout_rules(browser)
         save_screenshots(browser)
         browser.close()

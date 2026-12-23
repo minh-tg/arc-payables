@@ -30,9 +30,9 @@ export function demoJourney(invoices, deployment, invoiceCount = invoices.length
   const isHistoryVerified = sessionStorage.getItem('demo_audit_verified') === 'true';
   const steps = [
     ['Explore the evidence', progress.captured, 'Two example invoices: one matches the ledger; one claims a different amount and destination.', start],
-    ['Understand the decision', progress.evaluated, 'Evaluate both. See why the clean invoice can proceed and why approval cannot fix conflicting evidence.', h('div', { class: 'action-row' }, invoiceLink(progress.eligible, 'Check clean invoice'), invoiceLink(progress.blocked, 'Inspect blocked invoice'))],
-    ['Simulate and reconcile', progress.recorded, 'Confirm the exact amount and trusted recipient. The mock provider moves no on-chain funds and records a simulated ledger entry.', invoiceLink(progress.eligible, progress.recorded ? 'View recorded payment' : 'Open payment review')],
-    ['Verify the history', isHistoryVerified, 'Recompute the signed chain. A result is shown only after verification actually succeeds.', isHistoryVerified
+    ['Understand the decision', progress.evaluated, 'Evaluate both. One passes every check. The other is held, and approving it would not help.', h('div', { class: 'action-row' }, invoiceLink(progress.eligible, 'Check clean invoice'), invoiceLink(progress.blocked, 'Inspect blocked invoice'))],
+    ['Simulate and reconcile', progress.recorded, 'Confirm the amount and the payee. The payment and its ledger entry are simulated.', invoiceLink(progress.eligible, progress.recorded ? 'View recorded payment' : 'Open payment review')],
+    ['Verify the history', isHistoryVerified, 'Check that nobody changed an entry in the signed history.', isHistoryVerified
       ? badge('Integrity verified', 'good')
       : actionButton('Verify demo history', async () => {
           const result = await api('/audit/verify');
@@ -45,7 +45,7 @@ export function demoJourney(invoices, deployment, invoiceCount = invoices.length
         }, feedback)],
   ];
   return panel('Your first payment, without moving funds',
-    h('p', { class: 'muted' }, 'A guided walkthrough of the same policy, evidence and audit APIs used by the operator console. Every action is explicit; nothing pays itself here.'),
+    h('p', { class: 'muted' }, 'Two example invoices go through the same checks as real ones. Nothing is paid until you confirm it.'),
     h('ol', { class: 'journey' }, steps.map(([title, done, description, action], index) =>
       h('li', { class: done ? 'journey-step done' : 'journey-step' },
         h('span', { class: 'step-number', 'aria-label': done ? `Step ${index + 1} complete` : `Step ${index + 1}` }, done ? '✓' : index + 1),
