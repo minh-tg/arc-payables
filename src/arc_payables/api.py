@@ -272,8 +272,14 @@ def create_app(
         and isinstance(accounting, MockAccountingConnector)
         and isinstance(payment_provider, MockPaymentProvider)
     )
-    # Everyone who opens the hosted demo sees the same records, so nobody's invoices belong there.
-    csv_import_allowed = demo_allowed and not settings.hosted_demo
+    # Everyone who opens the hosted demo sees the same records, so nobody's invoices belong there. A file is
+    # checked within one request, which an outside screening service or planner could hold up for minutes.
+    csv_import_allowed = (
+        demo_allowed
+        and not settings.hosted_demo
+        and settings.screening_provider == "fixture"
+        and settings.decision_layer != "dual_process"
+    )
     csv_import_lock = threading.Lock()
     oidc = OIDCAuth(settings, store, oidc_client) if settings.auth_mode == "oidc" else None
     app.state.identity_auth = oidc
@@ -685,11 +691,11 @@ def create_app(
         return response
 
     @app.post("/invoices/csv", tags=["invoices"], dependencies=[Depends(require_api_key)])
-    def import_csv(body: CSVImportInput) -> dict[str, Any]:
+    def import_csv(request: Request, body: CSVImportInput) -> dict[str, Any]:
         """Check a CSV list of invoices, and with `confirm` import it into the simulated accounting system.
 
         Without `confirm` nothing is written. One problem anywhere in the file and nothing is imported.
-        Refused unless accounting and payments are both simulated.
+        Refused unless accounting, payments and screening are simulated and no external planner is used.
         """
         from .csv_import import CSVFormatError, plan_import, run_import
 
@@ -697,13 +703,15 @@ def create_app(
             raise WorkflowError(
                 409,
                 "csv_import_unavailable",
-                "CSV import needs simulated accounting and payments, on a deployment of your own.",
+                "CSV import needs simulated accounting, payments and screening, no external planner, and a deployment of your own.",
             )
         try:
             # Two files at once could each be checked against records the other is about to change.
             with csv_import_lock:
                 plan = plan_import(store, accounting, body.content)
-                return run_import(workflow, accounting, plan) if body.confirm else plan.as_dict()
+                if not body.confirm:
+                    return plan.as_dict()
+                return run_import(workflow, accounting, plan, request.state.identity.record() if oidc else None)
         except CSVFormatError as exc:
             raise WorkflowError(422, "csv_unreadable", str(exc)) from exc
 

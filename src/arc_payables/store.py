@@ -1655,10 +1655,16 @@ class SQLiteEvidenceStore:
     def seed_fixtures(self, records: list[tuple[str, str, dict]]) -> None:
         """Write records of the simulated accounting system, all of them or none."""
         with self._connect() as connection:
-            connection.executemany(
-                "INSERT INTO fixtures(kind,fixture_key,data_json) VALUES(?,?,?) ON CONFLICT(kind,fixture_key) DO UPDATE SET data_json=excluded.data_json",
-                [(kind, key, canonical_json(value)) for kind, key, value in records],
-            )
+            connection.execute("BEGIN IMMEDIATE")
+            try:
+                connection.executemany(
+                    "INSERT INTO fixtures(kind,fixture_key,data_json) VALUES(?,?,?) ON CONFLICT(kind,fixture_key) DO UPDATE SET data_json=excluded.data_json",
+                    [(kind, key, canonical_json(value)) for kind, key, value in records],
+                )
+                connection.commit()
+            except Exception:
+                connection.rollback()
+                raise
 
     def get_supplier_fixture(self, supplier_id: str) -> dict | None:
         return self._fixture("supplier", supplier_id)

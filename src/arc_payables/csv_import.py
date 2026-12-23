@@ -2,7 +2,8 @@
 
 For trying the product on your own invoices without an ERPNext site. The file becomes supplier and payable
 records of the mock connector, and each invoice then takes the normal way: import, checks, review, simulated
-payment. A file never goes near a real accounting system or a real payment; the API refuses it there.
+payment. A file never goes near a real accounting system, a real payment or an outside service; the API
+refuses it there.
 
 `plan_import` reads and checks the whole file and writes nothing. `run_import` writes only a plan without
 problems, so a file is imported completely or not at all.
@@ -14,6 +15,7 @@ import csv
 import hashlib
 import io
 import re
+import unicodedata
 import uuid
 from dataclasses import asdict, dataclass, field, replace
 from datetime import date
@@ -24,7 +26,7 @@ from eth_utils import is_checksum_address
 
 from .domain import USDC_SCALE, InvoiceLine, WorkflowState, is_evm_address, units_to_usdc
 from .mock_adapters import MockAccountingConnector
-from .service import APWorkflow, WorkflowError
+from .service import APWorkflow, ReviewerRevoked, WorkflowError
 from .store import SQLiteEvidenceStore
 
 REQUIRED = ("invoice_number", "supplier", "amount", "due_date")
@@ -32,6 +34,12 @@ OPTIONAL = ("invoice_date", "supplier_wallet", "wallet_verified")
 MAX_ROWS = 200
 MAX_TEXT = 140
 AMOUNT = re.compile(r"[0-9]{1,12}(\.[0-9]{1,2})?")
+#: States in which an invoice nobody has paid still waits for an evaluation.
+UNDECIDED = {
+    WorkflowState.RECEIVED.value,
+    WorkflowState.EVIDENCE_CHECKING.value,
+    WorkflowState.NEEDS_RECONCILIATION.value,
+}
 YES, NO = {"yes", "true", "1"}, {"no", "false", "0"}
 
 
@@ -56,9 +64,14 @@ class Row:
     invoice_date: date
     due_date: date
     external_id: str
-    already_imported: bool
+    #: The invoice this row was imported as before, if it was.
+    invoice_id: str | None = None
     wallet: str | None = None
     wallet_verified: bool = False
+
+    @property
+    def already_imported(self) -> bool:
+        return self.invoice_id is not None
 
 
 @dataclass
@@ -71,6 +84,8 @@ class ImportPlan:
     suppliers: dict[str, dict[str, Any]] = field(default_factory=dict)
     #: Names of suppliers already on record whose wallet or verification this file changes.
     changed_suppliers: list[str] = field(default_factory=list)
+    #: Unpaid invoices of these suppliers whose last result does not match the supplier record, or is missing.
+    recheck: list[str] = field(default_factory=list)
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -80,6 +95,7 @@ class ImportPlan:
             "already_imported": sum(row.already_imported for row in self.rows),
             "without_verified_wallet": sum(not row.wallet_verified for row in self.rows),
             "changed_suppliers": self.changed_suppliers,
+            "to_recheck": len(self.recheck),
             "ignored_columns": self.ignored_columns,
             "problems": [asdict(problem) for problem in self.problems],
             "rows": [
@@ -115,7 +131,8 @@ def _digest(*parts: str) -> str:
 
 
 def _name_key(name: str) -> str:
-    return " ".join(name.split()).casefold()
+    # One name can be typed with different characters, such as an umlaut in one piece or in two.
+    return " ".join(unicodedata.normalize("NFKC", name).split()).casefold()
 
 
 def _slug(text: str) -> str:
@@ -126,7 +143,7 @@ def _read(text: str) -> tuple[list[str], list[tuple[int, list[str]]]]:
     """The header names and the non-empty records, each with the line it starts on."""
     if "\ufffd" in text or "\0" in text:
         raise CSVFormatError("The file is not UTF-8 text. Save it as CSV UTF-8 and choose it again.")
-    text = text.removeprefix("\ufeff")
+    text = unicodedata.normalize("NFC", text.removeprefix("\ufeff"))
     header = text.lstrip().split("\n", 1)[0]
     # Spreadsheets write semicolons where the comma is the decimal sign, and tabs when copied.
     delimiter = max(",;\t", key=header.count)
@@ -160,7 +177,7 @@ def _read(text: str) -> tuple[list[str], list[tuple[int, list[str]]]]:
 def _find_supplier(name: str, records: list[dict[str, Any]]) -> tuple[dict[str, Any] | None, bool]:
     """The supplier on record with this id or name, and whether more than one has the name."""
     for record in records:
-        if record["id"] == name:
+        if _name_key(str(record["id"])) == _name_key(name):
             return record, False
     named = [record for record in records if _name_key(str(record.get("name") or "")) == _name_key(name)]
     return (named[0] if len(named) == 1 else None), len(named) > 1
@@ -230,6 +247,10 @@ def plan_import(
         ignored_columns=[name or "(no name)" for name in names if name not in known],
     )
     on_record = store.list_fixtures("supplier")
+    in_ledger = {
+        (payable["supplier_id"], payable["invoice_number"]): str(payable["invoice_id"])
+        for payable in store.list_fixtures("erp_payable")
+    }
     suppliers: dict[str, _SupplierCells] = {}
     first_line: dict[str, int] = {}
 
@@ -275,9 +296,14 @@ def plan_import(
         first_line[external_id] = line
         payable = accounting.payable(external_id)
         invoice = store.find_invoice_by_number(supplier_id, number)
-        if invoice and invoice.purchase_invoice_id != external_id:
+        other = in_ledger.get((supplier_id, number), external_id)
+        if other != external_id:
+            problem("invoice_number", f"The simulated accounting system already has this invoice, as {other}.")
+        elif invoice and invoice.purchase_invoice_id != external_id:
             problem("invoice_number", "This supplier already has an invoice with this number.")
-        if payable:
+        if payable and payable["currency"] != plan.currency:
+            problem("amount", f"This invoice was imported before in {payable['currency']}, not in {plan.currency}.")
+        elif payable:
             stored_date = date.fromisoformat(payable["invoice_date"])
             same = (payable["amount_units"], payable["due_date"]) == (amount, due.isoformat())
             if not same or (invoice_date or stored_date) != stored_date:
@@ -293,13 +319,41 @@ def plan_import(
                 invoice_date=invoice_date or min(today, due),
                 due_date=due,
                 external_id=external_id,
-                already_imported=invoice is not None,
+                invoice_id=invoice.id if invoice else None,
             )
         )
 
     _settle_suppliers(plan, suppliers)
     plan.problems.sort(key=lambda item: item.line)
+    if not plan.problems:
+        records_now = {
+            supplier_id: plan.suppliers.get(supplier_id) or seen.record for supplier_id, seen in suppliers.items()
+        }
+        plan.recheck = [
+            invoice.id
+            for invoice, state in store.list_invoices()
+            if (supplier := records_now.get(invoice.supplier_id)) and _outdated(store, invoice.id, state, supplier)
+        ]
     return plan
+
+
+def _outdated(store: SQLiteEvidenceStore, invoice_id: str, state: str, supplier: dict[str, Any]) -> bool:
+    """Whether an invoice needs another evaluation once its supplier has this record.
+
+    Asked of the stored result and not of what the file changes, so a file that was interrupted after its
+    records were written still finishes the checks when it is uploaded again.
+    """
+    payment = store.get_payment(invoice_id)
+    if (payment and payment.get("state") != WorkflowState.FAILED.value) or store.rejection_stands(invoice_id):
+        return False
+    if state in UNDECIDED:
+        return True
+    judged = (store.get_evidence_snapshot(invoice_id) or {}).get("supplier") or {}
+    return _destination(judged) != _destination(supplier)
+
+
+def _destination(supplier: dict[str, Any]) -> tuple[str, bool]:
+    return str(supplier.get("approved_wallet") or "").lower(), bool(supplier.get("wallet_verified"))
 
 
 def _settle_suppliers(plan: ImportPlan, suppliers: dict[str, _SupplierCells]) -> None:
@@ -345,7 +399,7 @@ def _records(
     for supplier in plan.suppliers.values():
         wallet = (supplier["approved_wallet"] or "").lower()
         # Screening is simulated here as well. A result already on record, such as a flagged one, stays.
-        if wallet and workflow.screener.name == "fixture" and store.get_fixture("screening", wallet) is None:
+        if wallet and store.get_fixture("screening", wallet) is None:
             records.append(("screening", wallet, {"status": "CLEAR"}))
     for row in plan.rows:
         if accounting.payable(row.external_id):
@@ -375,28 +429,60 @@ def _records(
     return records
 
 
-def run_import(workflow: APWorkflow, accounting: MockAccountingConnector, plan: ImportPlan) -> dict[str, Any]:
-    """Write a plan without problems, import its invoices and evaluate them.
+def run_import(
+    workflow: APWorkflow,
+    accounting: MockAccountingConnector,
+    plan: ImportPlan,
+    actor: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Write a plan without problems, import its new invoices and evaluate what needs it.
 
-    The accounting records are written together. If the process stops after that, the same file or the
-    worker's intake picks up the invoices that are missing, because both find them by the same id.
+    The accounting records are written together. If the process stops after that, the same file finishes the
+    rest, and the worker's intake picks up invoices that are missing, because both find them by the same id.
+    `actor` is the signed-in person, recorded on every invoice the file adds, evaluates or changes the
+    supplier of.
     """
     if not plan.as_dict()["ready"]:
         raise WorkflowError(422, "csv_has_problems", "The file has problems, so nothing was imported.")
-    workflow.store.seed_fixtures(_records(workflow, accounting, plan))
-    states: dict[str, int] = {}
-    invoice_ids = []
+    store = workflow.store
+
+    def record_actor(invoice_id: str) -> None:
+        if actor is None:
+            return
+        try:
+            store.record_identity_action(invoice_id, "import_csv", actor)
+        except ReviewerRevoked as exc:
+            raise WorkflowError(403, "access_revoked", "Your access ended while the file was imported.") from exc
+
+    changed = {row.invoice_id for row in plan.rows if row.invoice_id and row.supplier_id in plan.suppliers}
+    for invoice_id in sorted(changed.union(plan.recheck)):
+        record_actor(invoice_id)
+    store.seed_fixtures(_records(workflow, accounting, plan))
+    invoice_ids: list[str] = []
+    new: list[str] = []
     for row in plan.rows:
-        key = str(uuid.uuid5(uuid.NAMESPACE_URL, f"arc-payables:csv:{row.external_id}"))
-        invoice, _created = workflow.import_invoice(row.external_id, key)
-        invoice_ids.append(invoice.id)
-        waiting = workflow.store.get_state(invoice.id) == WorkflowState.RECEIVED.value
-        if workflow.store.get_payment(invoice.id) is None and (waiting or row.supplier_id in plan.suppliers):
-            try:
-                workflow.evaluate(invoice.id, keep_rejection=True)
-            except WorkflowError:
-                # The invoice is imported and says itself that its evidence could not be read.
-                pass
-        state = workflow.store.get_state(invoice.id) or WorkflowState.RECEIVED.value
+        if row.invoice_id is not None:
+            invoice_ids.append(row.invoice_id)
+        else:
+            key = str(uuid.uuid5(uuid.NAMESPACE_URL, f"arc-payables:csv:{row.external_id}"))
+            invoice, _created = workflow.import_invoice(row.external_id, key)
+            record_actor(invoice.id)
+            new.append(invoice.id)
+            invoice_ids.append(invoice.id)
+    for invoice_id in [*new, *plan.recheck]:
+        try:
+            workflow.evaluate(invoice_id, keep_rejection=True)
+        except WorkflowError:
+            # The invoice is imported and says itself that its evidence could not be read.
+            pass
+    states: dict[str, int] = {}
+    for invoice_id in dict.fromkeys([*invoice_ids, *plan.recheck]):
+        state = store.get_state(invoice_id) or WorkflowState.RECEIVED.value
         states[state] = states.get(state, 0) + 1
-    return {**plan.as_dict(), "imported": plan.as_dict()["new"], "invoice_ids": invoice_ids, "states": states}
+    return {
+        **plan.as_dict(),
+        "imported": len(new),
+        "rechecked": len(plan.recheck),
+        "invoice_ids": invoice_ids,
+        "states": states,
+    }

@@ -571,3 +571,29 @@ def test_reopening_does_not_bring_back_an_approval_from_before_the_rejection(des
     assert reopened["state"] == "ESCALATED"
     assert invoice_id not in [entry["invoice_id"] for entry in checker.get("/plan").json()["ordered"]]
     assert checker.post(f"/invoices/{invoice_id}/approval", json=body).json()["state"] == "ELIGIBLE"
+
+
+def test_an_uploaded_file_names_the_signed_in_operator_on_every_invoice_it_touches(desk):
+    operator, store = signed(desk, "operator"), desk[0].state.store
+    today = datetime.now(UTC).date().isoformat()
+    header = "invoice_number,supplier,amount,due_date,supplier_wallet,wallet_verified\n"
+
+    def upload(row: str) -> dict:
+        response = operator.post("/invoices/csv", json={"content": header + row, "confirm": True})
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    def named(invoice_id: str) -> int:
+        asked = [e for e in store.events(invoice_id) if e["type"] == "AUTHENTICATED_ACTION_REQUESTED"]
+        assert {(e["payload"]["action"], e["payload"]["identity"]["subject"]) for e in asked} == {
+            ("import_csv", "operator")
+        }
+        return len(asked)
+
+    (first,) = upload(f"A,Northwind,1.00,{today},,\n")["invoice_ids"]
+    assert named(first) == 1
+    (second,) = upload(f"B,Northwind,1.00,{today},0x{'2' * 40},yes\n")["invoice_ids"]
+    assert (named(first), named(second)) == (2, 1)
+
+    refused = signed(desk, "approver").post("/invoices/csv", json={"content": header + "x"})
+    assert refused.status_code == 403

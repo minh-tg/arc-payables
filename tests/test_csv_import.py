@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import re
 import shutil
+import sqlite3
 import subprocess
+import unicodedata
 from dataclasses import replace
 from datetime import date, timedelta
 from pathlib import Path
@@ -299,7 +301,7 @@ def test_a_rejected_or_paid_invoice_is_left_as_it_is(empty):
     assert client.get(f"/invoices/{first}").json()["rejected"] is True
 
 
-def test_real_accounting_a_real_payment_and_the_hosted_demo_refuse_a_file(empty, tmp_path):
+def test_anything_that_is_not_simulated_and_the_hosted_demo_refuse_a_file(empty, tmp_path):
     def refused(settings: Settings, **providers) -> None:
         client = TestClient(create_app(settings=settings, **providers))
         response = client.post("/invoices/csv", json={"content": GOOD}, headers={"X-API-Key": "key"})
@@ -311,6 +313,8 @@ def test_real_accounting_a_real_payment_and_the_hosted_demo_refuse_a_file(empty,
     refused(Settings(**base, database_path=tmp_path / "a.sqlite3", accounting_provider="frappe"))
     refused(Settings(**base, database_path=tmp_path / "b.sqlite3", payment_provider="circle"))
     refused(Settings(_env_file=None, database_path=tmp_path / "c.sqlite3", hosted_demo=True))
+    refused(Settings(**base, database_path=tmp_path / "d.sqlite3", screening_provider="opensanctions"))
+    refused(Settings(**base, database_path=tmp_path / "e.sqlite3", decision_layer="dual_process"))
     assert empty["client"].get("/setup").json()["deployment"]["csv_import_available"] is True
 
 
@@ -344,13 +348,88 @@ def test_the_preview_says_what_will_not_be_paid_and_what_changes(tmp_path):
         + count
         + notes
         + """
-const base = { new: 0, without_verified_wallet: 0, changed_suppliers: [], already_imported: 0, ignored_columns: [] };
+const base = { new: 0, without_verified_wallet: 0, changed_suppliers: [], to_recheck: 0, already_imported: 0, ignored_columns: [] };
 assert.deepEqual(previewNotes(base), []);
-const said = previewNotes({ new: 2, without_verified_wallet: 1, changed_suppliers: ['Contoso'], already_imported: 1, ignored_columns: ['notes'] });
+const said = previewNotes({ new: 2, without_verified_wallet: 1, changed_suppliers: ['Contoso'], to_recheck: 3, already_imported: 1, ignored_columns: ['notes'] });
 assert.ok(said[0].includes('wait for a reviewer'));
 assert.ok(said[1].startsWith('1 invoice without a verified wallet') && said[1].includes('cannot be paid'));
-assert.ok(said[2].endsWith('Contoso.') && said[3].startsWith('1 invoice is already here') && said[4].endsWith('notes.'));
+assert.ok(said[2].endsWith('Contoso.') && said[3].startsWith('3 invoices already here') && said[4].startsWith('1 invoice is already here') && said[5].endsWith('notes.'));
 """
     )
     result = subprocess.run([NODE, str(script)], capture_output=True, text=True, timeout=15)
     assert result.returncode == 0, result.stderr
+
+
+def test_the_records_of_a_file_are_written_together_or_not_at_all(empty):
+    with pytest.raises(sqlite3.IntegrityError):
+        empty["store"].seed_fixtures([("supplier", "A", {}), ("supplier", None, {}), ("supplier", "C", {})])
+    assert empty["store"].list_fixtures("supplier") == []
+
+
+def test_an_invoice_imported_in_another_currency_is_a_problem_and_changes_nothing(empty):
+    _import(empty, GOOD)
+    before = _written(empty)
+    empty["workflow"].accounting.invoice_currency = "EUR"
+    content = HEADER + f"INV-2,Contoso Ltd,85.50,{TODAY},{OTHER_WALLET},yes\n"
+
+    assert _problems(empty, content) == [(2, "amount")]
+    assert empty["client"].post("/invoices/csv", json={"content": content, "confirm": True}).status_code == 422
+    assert _written(empty) == before
+
+
+def test_the_same_file_finishes_the_checks_of_an_import_that_stopped_after_its_records(empty, monkeypatch):
+    workflow = empty["workflow"]
+    _import(empty, GOOD)
+    more = HEADER + f"INV-2,Contoso Ltd,85.50,{TODAY},{OTHER_WALLET},yes\n"
+
+    def stopped(*_args, **_kwargs):
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as patched:
+        patched.setattr(workflow, "evaluate", stopped)
+        plan = csv_import.plan_import(empty["store"], workflow.accounting, more)
+        with pytest.raises(KeyboardInterrupt):
+            csv_import.run_import(workflow, workflow.accounting, plan)
+
+    again = _check(empty, more)
+    assert (again["new"], again["changed_suppliers"], again["to_recheck"]) == (0, [], 1)
+    result = _import(empty, more)
+
+    assert (result["rechecked"], result["states"]) == (1, {"ESCALATED": 1})
+    assert _check(empty, more)["to_recheck"] == 0
+
+
+def test_a_new_wallet_is_applied_to_the_suppliers_other_unpaid_invoices(empty):
+    row = "{},Northwind,10.00," + TODAY + ",{},{}\n"
+    held = _import(empty, HEADER + row.format("A", "", "") + row.format("B", "", "") + row.format("R", "", ""))
+    assert held["states"] == {"HELD": 3}
+    rejection = {"reviewer": "Ana", "approved": False, "note": "No", "acknowledged_checks": []}
+    third = held["invoice_ids"][2]
+    empty["store"].record_approval(third, rejection, rejected=empty["store"].get_decision(third))
+
+    content = HEADER + row.format("C", WALLET, "yes")
+    assert _check(empty, content)["to_recheck"] == 2
+    result = _import(empty, content)
+
+    assert (result["imported"], result["rechecked"], result["states"]) == (1, 2, {"ESCALATED": 3})
+    assert empty["store"].get_state(third) == "HELD", "a rejected invoice stays as it is"
+
+
+def test_an_invoice_the_ledger_holds_and_nobody_imported_yet_is_not_added_twice(runtime):
+    store = runtime["store"]
+    captured = {invoice.invoice_number for invoice, _state in store.list_invoices()}
+    waiting = [p for p in store.list_fixtures("erp_payable") if p["invoice_number"] not in captured]
+    assert waiting, "the demo ledger has a payable that was not imported"
+    row = f"{waiting[0]['invoice_number']},{waiting[0]['supplier_id']},1.00,{TODAY},,\n"
+    assert _problems(runtime, HEADER + row) == [(2, "invoice_number")]
+
+
+def test_one_supplier_typed_in_two_ways_stays_one_supplier(empty, runtime):
+    composed, decomposed = (unicodedata.normalize(form, "Müller") for form in ("NFC", "NFD"))
+    assert composed != decomposed
+    _import(empty, HEADER + f"A,{composed},1.00,{TODAY},,\n")
+    assert _check(empty, HEADER + f"A,{decomposed},1.00,{TODAY},,\n")["already_imported"] == 1
+
+    number = runtime["store"].get_invoice(runtime["legitimate_id"]).invoice_number
+    row = f"{number},{SUPPLIER_ID.lower()},1.00,{TODAY},,\n"
+    assert _problems(runtime, HEADER + row) == [(2, "invoice_number")]

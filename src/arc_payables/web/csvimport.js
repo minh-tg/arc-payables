@@ -26,6 +26,7 @@ export function previewNotes(preview) {
   if (preview.new) notes.push('Most of these will wait for a reviewer, because a list has no purchase orders or receipts to check against.');
   if (preview.without_verified_wallet) notes.push(`${count(preview.without_verified_wallet, 'invoice')} without a verified wallet will be checked but cannot be paid. To change that, fill in supplier_wallet and write yes under wallet_verified.`);
   if (preview.changed_suppliers.length) notes.push(`This file changes the wallet or its verification for: ${preview.changed_suppliers.join(', ')}.`);
+  if (preview.to_recheck) notes.push(`${count(preview.to_recheck, 'invoice')} already here will be checked again.`);
   if (preview.already_imported) notes.push(`${count(preview.already_imported, 'invoice is', 'invoices are')} already here and will not be added again.`);
   if (preview.ignored_columns.length) notes.push(`Columns not used: ${preview.ignored_columns.join(', ')}.`);
   return notes;
@@ -40,7 +41,7 @@ export function csvImportForm() {
   const showResult = (result) => {
     const states = Object.entries(result.states).map(([state, number]) => `${number} ${humanizeCode(state).toLowerCase()}`).join(', ');
     status.replaceChildren(
-      h('p', {}, `${count(result.imported, 'invoice')} imported and checked. Result: ${states}.`),
+      h('p', {}, `${count(result.imported, 'invoice')} imported and checked.${result.rechecked ? ` ${result.rechecked} checked again.` : ''} Result: ${states}.`),
       h('div', { class: 'action-row' }, h('button', { type: 'button', class: 'btn-primary', onclick: () => refresh() }, 'Show them in the queue')),
     );
     preview.replaceChildren();
@@ -60,9 +61,9 @@ export function csvImportForm() {
       status.replaceChildren(...problemList(result));
       return;
     }
-    const changes = result.new || result.changed_suppliers.length;
+    const changes = result.new || result.changed_suppliers.length || result.to_recheck;
     status.replaceChildren(h('p', {}, `No problems found in ${count(result.rows.length, 'invoice')}. Nothing has been imported yet.`));
-    const label = result.new ? `Import ${count(result.new, 'invoice')}` : 'Update suppliers';
+    const label = result.new ? `Import ${count(result.new, 'invoice')}` : result.changed_suppliers.length ? 'Update suppliers' : 'Check again';
     preview.replaceChildren(
       h('ul', { class: 'tight' }, previewNotes(result).map((note) => h('li', {}, note))),
       rowTable(result),
@@ -79,7 +80,7 @@ export function csvImportForm() {
     h('div', { class: 'credentials form-row', style: 'margin-top: 8px;' }, h('label', { class: 'field' }, h('span', {}, 'CSV file'), file), check),
     status, preview,
   );
-  // Only a deployment that simulates both the ledger and the payments takes a file.
+  // Only a deployment where everything is simulated takes a file.
   deploymentContext().then((deployment) => { section.hidden = !deployment.csv_import_available; }).catch(() => {});
   return section;
 }
