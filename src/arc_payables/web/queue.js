@@ -38,10 +38,10 @@ function addPayablePanel() {
     'Add a payable',
     csvImportForm(),
     h('h3', {}, 'Import from ERPNext'),
-    h('p', { class: 'muted' }, 'Adopts the accounting record\'s amount, currency and lines. This is the normal route into the queue.'),
+    h('p', { class: 'muted' }, 'Takes the amount, currency and lines from the accounting system. Most invoices should arrive this way.'),
     h('div', { class: 'credentials form-row' }, h('label', { class: 'field' }, h('span', {}, 'ERPNext purchase invoice'), importId), importButton),
     h('h3', {}, 'Record an invoice document'),
-    h('p', { class: 'muted' }, 'A document recorded here is held until someone links it to an ERPNext payable. Its own text never sets the amount or the destination.'),
+    h('p', { class: 'muted' }, 'For a document that is not in ERPNext yet. It is held until someone links it to a payable there, which sets the amount and the payee.'),
     h('div', { class: 'form-grid' }, Object.keys(fields).map((key) => h('label', { class: 'field' }, h('span', {}, labels[key]), fields[key]))),
     h('div', { class: 'credentials' }, recordButton),
     feedback,
@@ -100,7 +100,7 @@ async function renderQueue(root) {
   // The plan runs a live, read-only decision for every invoice. One nobody has evaluated yet is a
   // preview, and its row says so; /plan lists those ids, whichever page they would sit on.
   const unevaluated = new Set(plan.unevaluated || []);
-  root.append(sectionHeading({ title: 'Payment queue', count: total }));
+  root.append(sectionHeading({ title: 'Payment queue' }));
 
   const feedback = h('div', { role: 'status', 'aria-live': 'polite' });
   const evaluate = async (invoiceId) => {
@@ -115,6 +115,13 @@ async function renderQueue(root) {
     if (window.location.hash === view) window.scrollTo(0, y);
   };
 
+  // Once an invoice is evaluated, its row leads to what comes next. Evaluating again is on the invoice.
+  const nextLink = (id, state) => {
+    const href = `#/invoice/${encodeURIComponent(id)}`;
+    if (state === 'ELIGIBLE' && can('pay')) return h('a', { class: 'btn btn-primary', href }, 'Review payment');
+    return h('a', { class: 'btn', href }, state === 'ESCALATED' ? 'Review' : 'Open');
+  };
+
   const invoiceRow = ({ invoice, state, payment, rejected }) =>
     h(
       'tr',
@@ -127,7 +134,7 @@ async function renderQueue(root) {
       ),
       supplierCell(invoice.supplier_id),
       h('td', { class: 'num' }, money(invoice.amount)),
-      h('td', { title: invoice.due_date || null }, formatDate(invoice.due_date)),
+      h('td', { class: 'date', title: invoice.due_date || null }, formatDate(invoice.due_date)),
       h('td', {}, badge(state, stateTone(state))),
       h(
         'td',
@@ -136,9 +143,11 @@ async function renderQueue(root) {
           ? h('a', { class: 'btn', href: `#/invoice/${encodeURIComponent(invoice.id)}` }, 'View payment')
           : rejected
           ? h('a', { class: 'btn', href: `#/invoice/${encodeURIComponent(invoice.id)}` }, 'Open rejected')
-          : can('operate')
+          : ['RECEIVED', 'EVIDENCE_CHECKING'].includes(state)
+          ? can('operate')
             ? actionButton('Evaluate', () => evaluate(invoice.id), feedback)
-            : h('span', { class: 'muted' }, 'Operator role required'),
+            : h('span', { class: 'muted' }, 'Operator role required')
+          : nextLink(invoice.id, state),
       ),
     );
 
@@ -204,7 +213,7 @@ async function renderQueue(root) {
   } else root.append(
     panel(
       'Invoices in queue',
-      lede('Open an invoice to see its evidence and what it still needs.'),
+      lede(`${total} ${total === 1 ? 'invoice' : 'invoices'}, newest first. Open one to see its checks and what it still needs.`),
       invoiceTable,
       more,
       pageStatus,
@@ -225,7 +234,6 @@ async function renderQueue(root) {
       h('td', {}, entry.reason, unevaluated.has(entry.invoice_id) ? h('p', { class: 'muted' }, 'Not evaluated yet. This is a preview of its checks; evaluate it before paying.') : null),
     ),
   );
-  if (total) root.append(panel('Pay in this order', table(['#', 'Invoice', 'Supplier', 'Amount', 'Why', 'Balance after', 'Detail'], orderedRows)));
 
   const excludedRows = plan.excluded.map((entry) =>
     h(
@@ -237,7 +245,13 @@ async function renderQueue(root) {
       h('td', {}, entry.reason, nextStep('decisions', entry.decision_action)),
     ),
   );
-  if (total) root.append(panel('Not payable now', table(['Invoice', 'Amount', 'Policy', 'Reason'], excludedRows)));
+  // Closed at first: it lists the invoices above a second time, by pay order and by what holds them.
+  if (total) root.append(collapsible(`Pay order (${orderedRows.length}) and invoices on hold (${excludedRows.length})`,
+    h('h3', {}, 'Pay in this order'),
+    table(['#', 'Invoice', 'Supplier', 'Amount', 'Why', 'Balance after', 'Detail'], orderedRows),
+    h('h3', {}, 'Not payable now'),
+    table(['Invoice', 'Amount', 'Policy', 'Reason'], excludedRows),
+  ));
   if (can('operate')) root.append(addPayablePanel());
 
   const capacity = h(
@@ -247,7 +261,7 @@ async function renderQueue(root) {
     h(
       'p',
       { class: 'muted' },
-      'Read-only preview of spendable balance after accounting for the reserve floor. The worker plans only policy-eligible invoices and rechecks balances before each payment.',
+      'What is left to spend after the reserve. The worker plans only invoices that passed their checks, and reads the balance again before each payment.',
     ),
       h(
         'dl',
@@ -298,7 +312,7 @@ async function renderQueue(root) {
     const chosen = saved.ordered.find((entry) => entry.invoice_id === outcome.invoice_id);
     return h('tr', {},
       h('td', {}, record.created_at),
-      h('td', {}, badge(label, tone), h('p', { class: 'muted' }, outcome.reason || 'No completion proof; this advice will not be replayed.')),
+      h('td', {}, badge(label, tone), h('p', { class: 'muted' }, outcome.reason || 'No result was recorded. This plan will not be run again.')),
       h('td', {}, saved.ordered_by),
       h('td', {}, outcome.invoice_id
         ? h('a', { href: `#/invoice/${encodeURIComponent(outcome.invoice_id)}` }, chosen?.invoice_number || outcome.invoice_id)
@@ -321,7 +335,7 @@ async function renderQueue(root) {
   root.append(collapsible('How the order was planned',
     capacity,
     h('h3', {}, 'Recorded worker plans'),
-    h('p', { class: 'muted' }, 'Advice is recorded before authorization. Only the first selected invoice is attempted, then the worker replans. A payment attempt is not proof of settlement; inspect its confirmation and ledger result. Reading this history never moves funds.'),
+    h('p', { class: 'muted' }, 'The worker saves its plan before it pays. It tries the first invoice, then plans again. An attempt can still fail, so check the confirmation and the ledger result.'),
     historyRows.length ? table(['Recorded at', 'Outcome', 'Ordered by', 'Selected invoice', 'Settlement', 'Evidence'], historyRows)
       : h('p', { class: 'muted' }, 'No worker plans recorded yet. Manual payments do not create worker plans.'),
   ));
