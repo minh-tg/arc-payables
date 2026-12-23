@@ -465,6 +465,7 @@ def test_revocation_invalidates_sessions_future_logins_and_prior_approvals(desk)
     checker = signed(desk, "approver")
     assert checker.post(f"/invoices/{invoice_id}/approval", json=body).status_code == 200
     admin = signed(desk, "admin")
+    assert admin.post("/auth/revoke", json={"subject": "nobody"}).status_code == 404
     assert admin.post("/auth/revoke", json={"subject": "approver"}).status_code == 200
     assert checker.get("/invoices").status_code == 401
     assert sign_in(desk, "approver")[1].status_code == 403
