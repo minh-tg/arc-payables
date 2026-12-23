@@ -16,7 +16,6 @@ import hashlib
 import io
 import re
 import unicodedata
-import uuid
 from dataclasses import asdict, dataclass, field, replace
 from datetime import date
 from decimal import Decimal
@@ -27,7 +26,7 @@ from eth_utils import is_checksum_address
 from .domain import USDC_SCALE, InvoiceLine, WorkflowState, is_evm_address, units_to_usdc, utcnow
 from .mock_adapters import MockAccountingConnector
 from .policy import normalize_invoice_number
-from .service import APWorkflow, ReviewerRevoked, WorkflowError
+from .service import APWorkflow, ReviewerRevoked, WorkflowError, intake_key
 from .store import SQLiteEvidenceStore
 
 REQUIRED = ("invoice_number", "supplier", "amount", "due_date")
@@ -149,6 +148,8 @@ def _read(text: str) -> tuple[list[str], list[tuple[int, list[str]]]]:
     if "\ufffd" in text or "\0" in text:
         raise CSVFormatError("The file is not UTF-8 text. Save it as CSV UTF-8 and choose it again.")
     text = unicodedata.normalize("NFC", text.removeprefix("\ufeff"))
+    # Text copied from a web page or a PDF has non-breaking spaces, which look like any other.
+    text = "".join(" " if unicodedata.category(char) == "Zs" else char for char in text)
     header = text.lstrip().split("\n", 1)[0]
     # Spreadsheets write semicolons where the comma is the decimal sign, and tabs when copied.
     delimiter = max(",;\t", key=header.count)
@@ -195,7 +196,7 @@ def _text(cells: dict[str, str], column: str, problem) -> str:
     elif len(value) > MAX_TEXT:
         problem(column, f"Use at most {MAX_TEXT} characters.")
     elif not value.isprintable():
-        problem(column, "Remove the line break or control character.")
+        problem(column, "Remove the line break or invisible character.")
     return value
 
 
@@ -271,7 +272,13 @@ def plan_import(
         def problem(column: str, message: str, line: int = line) -> None:
             plan.problems.append(Problem(line, column, message))
 
-        if len(values) > len(names):
+        # Spreadsheets can end a row with more separators than the header has. That is fine, unless a separator
+        # inside a text moved the amount one cell on.
+        column = names.index("amount")
+        moved = (
+            len(values) > len(names) and not AMOUNT.fullmatch(values[column]) and AMOUNT.fullmatch(values[column + 1])
+        )
+        if moved or any(values[len(names) :]):
             problem("", "This row has more cells than the header. Put quotes around text with a separator in it.")
             continue
         cells = dict.fromkeys(known, "") | dict(zip(names, values, strict=False))
@@ -308,7 +315,9 @@ def plan_import(
             continue
         first_line[key] = line, number
         payable = accounting.payable(external_id)
-        invoice = store.find_invoice_by_number(supplier_id, number)
+        # An earlier import can have another number by now, because linking it adopts the number of the payable.
+        earlier = store.invoice_created_with(intake_key(external_id))
+        invoice = earlier or store.find_invoice_by_number(supplier_id, number)
         other_id, other_number = in_ledger.get(key, (external_id, number))
         similar = captured.get(key)
         if payable is None and other_id != external_id:
@@ -316,7 +325,7 @@ def plan_import(
                 "invoice_number",
                 f"The simulated accounting system already has this invoice, as {other_number} ({other_id}).",
             )
-        elif invoice and invoice.purchase_invoice_id != external_id:
+        elif invoice and invoice is not earlier and invoice.purchase_invoice_id != external_id:
             problem("invoice_number", "This supplier already has an invoice with this number.")
         elif invoice is None and similar:
             problem("invoice_number", f"This supplier already has this invoice, as {similar.invoice_number}.")
@@ -418,9 +427,12 @@ def _records(
     ]
     for supplier in plan.suppliers.values():
         wallet = (supplier["approved_wallet"] or "").lower()
-        # Screening is simulated here as well. A result already on record, such as a flagged one, stays.
+        # Screening is simulated here as well. A result already on record stays, and one that is not clear
+        # follows the supplier to a new wallet.
         if wallet and store.get_fixture("screening", wallet) is None:
-            records.append(("screening", wallet, {"status": "CLEAR"}))
+            before = (store.get_supplier_fixture(supplier["id"]) or {}).get("approved_wallet") or ""
+            result = store.get_fixture("screening", str(before).lower()) if before else None
+            records.append(("screening", wallet, result or {"status": "CLEAR"}))
     for row in plan.rows:
         if accounting.payable(row.external_id):
             continue
@@ -466,6 +478,7 @@ def run_import(
     if not plan.as_dict()["ready"]:
         raise WorkflowError(422, "csv_has_problems", "The file has problems, so nothing was imported.")
     store = workflow.store
+    access_ended = WorkflowError(403, "access_revoked", "Your access ended, so nothing was imported.")
 
     def record_actor(invoice_id: str) -> None:
         if actor is None:
@@ -473,21 +486,24 @@ def run_import(
         try:
             store.record_identity_action(invoice_id, "import_csv", actor)
         except ReviewerRevoked as exc:
-            raise WorkflowError(403, "access_revoked", "Your access ended, so nothing was imported.") from exc
+            raise access_ended from exc
 
     changed = {row.invoice_id for row in plan.rows if row.invoice_id and row.supplier_id in plan.suppliers}
     for invoice_id in sorted(changed.union(plan.recheck)):
         record_actor(invoice_id)
-    store.seed_fixtures(_records(workflow, accounting, plan, actor))
+    try:
+        store.seed_fixtures(_records(workflow, accounting, plan, actor), actor=actor)
+    except ReviewerRevoked as exc:
+        raise access_ended from exc
     invoice_ids: list[str] = []
     new: list[str] = []
     for row in plan.rows:
         if row.invoice_id is not None:
             invoice_ids.append(row.invoice_id)
         else:
-            key = str(uuid.uuid5(uuid.NAMESPACE_URL, f"arc-payables:csv:{row.external_id}"))
-            invoice, _created = workflow.import_invoice(row.external_id, key)
-            new.append(invoice.id)
+            invoice, created = workflow.import_invoice(row.external_id, intake_key(row.external_id))
+            if created:
+                new.append(invoice.id)
             invoice_ids.append(invoice.id)
     for invoice_id in [*new, *plan.recheck]:
         try:

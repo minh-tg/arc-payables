@@ -23,14 +23,13 @@ from __future__ import annotations
 import signal
 import sys
 import threading
-import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
 from .domain import DecisionAction, utcnow
-from .service import APWorkflow, WorkflowError
+from .service import APWorkflow, WorkflowError, intake_key
 
 MAX_ERROR_CHARS = 200
 """Errors go into a database column and a metric label, so they are truncated rather than trusted."""
@@ -489,7 +488,7 @@ def _intake(workflow: APWorkflow, remaining: int) -> StepReport:
             step.detail["deferred"] = step.detail.get("deferred", 0) + 1
             continue
         try:
-            invoice, _is_new = workflow.import_invoice(str(external_id), _intake_key(str(external_id)))
+            invoice, _is_new = workflow.import_invoice(str(external_id), intake_key(str(external_id)))
             # The import returns an invoice it already knows, for example one relinked to another payable.
             workflow.evaluate(invoice.id, keep_rejection=True)
             known.add(str(external_id))
@@ -580,11 +579,6 @@ def _reason(exc: BaseException) -> str:
     cause = exc.__cause__
     text = str(exc) if cause is None else f"{exc} Cause: {type(cause).__name__}: {cause}"
     return text[:MAX_ERROR_CHARS]
-
-
-def _intake_key(external_id: str) -> str:
-    """A stable idempotency key per payable, so a repeated pass cannot capture the same one twice."""
-    return str(uuid.uuid5(uuid.NAMESPACE_URL, f"arc-payables:intake:{external_id}"))
 
 
 def _autopay(workflow: APWorkflow, invoices, remaining: int) -> StepReport:

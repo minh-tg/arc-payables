@@ -18,6 +18,7 @@ from arc_payables import csv_import, worker
 from arc_payables.api import create_app
 from arc_payables.auth import MUTATIONS
 from arc_payables.seed import APPROVED_WALLET, SUPPLIER_ID
+from arc_payables.service import ReviewerRevoked
 from arc_payables.settings import Settings
 
 NODE = shutil.which("node")
@@ -457,3 +458,49 @@ def test_an_approval_after_a_rejection_makes_the_invoice_count_again(empty):
     assert _check(empty, content)["to_recheck"] == 0
     store.record_approval(invoice_id, {**approval, "approved": True})
     assert _check(empty, content)["to_recheck"] == 1
+
+
+def test_empty_cells_past_the_header_and_non_breaking_spaces_are_no_problem(empty):
+    checked = _check(empty, HEADER + f"A,Contoso\u00a0Ltd,1.00,{TODAY},,,,\nB,Contoso Ltd,1.00,{TODAY},,,\n")
+    assert (checked["ready"], {row["supplier"] for row in checked["rows"]}) == (True, {"Contoso Ltd"})
+
+
+@pytest.mark.parametrize("by_worker", [False, True])
+def test_an_invoice_linked_to_another_payable_since_is_not_reported_as_new(empty, by_worker):
+    store, workflow = empty["store"], empty["workflow"]
+    content = HEADER + f"A,Northwind,1.00,{TODAY},,\n"
+    if by_worker:
+        plan = csv_import.plan_import(store, workflow.accounting, content)
+        store.seed_fixtures(csv_import._records(workflow, workflow.accounting, plan, None))
+        worker.run_pass(workflow, rescreen=False, intake=True)
+        ((invoice, _state),) = store.list_invoices()
+    else:
+        invoice = store.get_invoice(_import(empty, content)["invoice_ids"][0])
+    payable = store.get_fixture("erp_payable", invoice.purchase_invoice_id)
+    store.seed_fixture("erp_payable", "P2", {**payable, "invoice_id": "P2", "invoice_number": "B9"})
+    workflow.link_to_purchase_invoice(invoice.id, "P2", "Ana")
+
+    checked = _check(empty, content)
+    assert (checked["ready"], checked["new"], checked["already_imported"]) == (True, 0, 1)
+    assert _import(empty, content)["imported"] == 0
+    assert len(store.list_invoices()) == 1
+
+
+def test_a_flag_follows_the_supplier_to_a_new_wallet(empty):
+    _import(empty, GOOD)
+    empty["store"].seed_fixture("screening", WALLET, {"status": "FLAGGED"})
+    (invoice_id,) = _import(empty, HEADER + f"INV-1,Northwind,250.00,{TODAY},{OTHER_WALLET},yes\n")["invoice_ids"]
+    checks = empty["store"].get_decision(invoice_id)["policy_checks"]
+    assert "screening_flagged" in {check["code"] for check in checks if not check["passed"]}
+
+
+def test_a_person_whose_access_ended_meanwhile_imports_nothing(empty, monkeypatch):
+    def revoked(*_args):
+        raise ReviewerRevoked("revoked")
+
+    monkeypatch.setattr(empty["store"], "_auth_assert_not_revoked", revoked)
+    plan = csv_import.plan_import(empty["store"], empty["workflow"].accounting, GOOD)
+    with pytest.raises(csv_import.WorkflowError) as refused:
+        csv_import.run_import(empty["workflow"], empty["workflow"].accounting, plan, {"issuer": "i", "subject": "s"})
+    assert refused.value.code == "access_revoked"
+    assert _written(empty) == (0, [], [], [])

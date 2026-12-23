@@ -371,6 +371,15 @@ class SQLiteEvidenceStore:
                 connection.rollback()
                 raise
 
+    def invoice_created_with(self, idempotency_key: str) -> InvoiceRecord | None:
+        """The invoice an earlier import with this key created or found, whatever has changed on it since."""
+        with self._connect() as connection:
+            row = connection.execute(
+                "SELECT resource_id FROM request_idempotency WHERE scope='create_invoice' AND idempotency_key=?",
+                (idempotency_key,),
+            ).fetchone()
+        return self.get_invoice(row["resource_id"]) if row else None
+
     def get_invoice(self, invoice_id: str) -> InvoiceRecord | None:
         with self._connect() as connection:
             row = connection.execute("SELECT data_json FROM invoices WHERE id=?", (invoice_id,)).fetchone()
@@ -1658,11 +1667,14 @@ class SQLiteEvidenceStore:
     def seed_fixture(self, kind: str, key: str, value: dict) -> None:
         self.seed_fixtures([(kind, key, value)])
 
-    def seed_fixtures(self, records: list[tuple[str, str, dict]]) -> None:
-        """Write records of the simulated accounting system, all of them or none."""
+    def seed_fixtures(self, records: list[tuple[str, str, dict]], *, actor: dict | None = None) -> None:
+        """Write records of the simulated accounting system, all of them or none. Refused when the signed-in
+        `actor` has lost access."""
         with self._connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
             try:
+                if actor is not None:
+                    self._auth_assert_not_revoked(connection, actor)
                 connection.executemany(
                     "INSERT INTO fixtures(kind,fixture_key,data_json) VALUES(?,?,?) ON CONFLICT(kind,fixture_key) DO UPDATE SET data_json=excluded.data_json",
                     [(kind, key, canonical_json(value)) for kind, key, value in records],

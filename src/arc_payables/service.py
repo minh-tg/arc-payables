@@ -95,6 +95,11 @@ class WorkflowError(RuntimeError):
         super().__init__(message)
 
 
+def intake_key(external_id: str) -> str:
+    """A stable idempotency key per payable, so repeated and different imports capture the same one once."""
+    return str(uuid.uuid5(uuid.NAMESPACE_URL, f"arc-payables:intake:{external_id}"))
+
+
 def _merged_fee(payment: dict, result: PaymentSubmission) -> dict[str, Any]:
     """Total cost across every operation of this settlement, merged with what was already known.
 
