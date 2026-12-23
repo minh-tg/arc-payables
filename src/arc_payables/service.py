@@ -230,13 +230,16 @@ class APWorkflow:
     def evaluate(self, invoice_id: str, *, keep_rejection: bool = False) -> dict[str, Any]:
         """Evaluate an invoice on fresh evidence.
 
-        Asking for it ends an earlier rejection. The worker passes `keep_rejection`, because nobody asked.
+        A rejected invoice is refused: only a reviewer takes a rejection back, with reopen(). The worker passes
+        `keep_rejection` to get such an invoice back as it is, because skipping it is no error there.
         """
         invoice = self._invoice_or_404(invoice_id)
         # Read before the state is touched, so a rejection made from here on is seen as a new one.
         before = self.store.review_position(invoice_id)
-        if keep_rejection and self.rejected(invoice_id):
-            return self.get_invoice(invoice_id)
+        if self.rejected(invoice_id):
+            if keep_rejection:
+                return self.get_invoice(invoice_id)
+            raise self._rejected_error()
         self.store.set_state(invoice_id, WorkflowState.EVIDENCE_CHECKING.value, "EVIDENCE_CHECKING_STARTED", {})
         position = before._replace(state=WorkflowState.EVIDENCE_CHECKING.value)
         try:
@@ -294,11 +297,32 @@ class APWorkflow:
     def rejected(self, invoice_id: str) -> bool:
         """Whether a reviewer's rejection is the last word on this invoice.
 
-        A later decision or a later approval ends it. The approval counts at once, because the evaluation
-        that follows it can fail.
+        Reopening or approving ends it, at once, because the evaluation that follows can fail.
         """
-        approvals = self.store.get_approval(invoice_id) or []
-        return bool(approvals) and not approvals[-1].get("approved") and self.store.rejection_stands(invoice_id)
+        return self.store.rejection_stands(invoice_id)
+
+    @staticmethod
+    def _rejected_error() -> WorkflowError:
+        return WorkflowError(
+            409, "rejected_by_reviewer", "A reviewer rejected this invoice. A reviewer has to reopen it first."
+        )
+
+    def reopen(self, invoice_id: str, review: dict[str, Any]) -> dict[str, Any]:
+        """Take a rejection back on a reviewer's word, and evaluate the invoice again.
+
+        It approves nothing: every check runs on fresh evidence, and one a reviewer has to accept still
+        asks for that. The caller has checked that the request comes from a reviewer.
+        """
+        self._invoice_or_404(invoice_id)
+        try:
+            reopened = self.store.record_reopening(invoice_id, review)
+        except ReviewerRevoked as exc:
+            raise WorkflowError(
+                403, "reviewer_revoked", "Reviewer access changed before the reopening was recorded."
+            ) from exc
+        if not reopened:
+            raise WorkflowError(409, "not_rejected", "Only an invoice a reviewer rejected can be reopened.")
+        return self.evaluate(invoice_id)
 
     def _rejected_since(self, invoice_id: str, reviews: str | None) -> bool:
         """Whether a rejection arrived after `reviews` was read. If so, the invoice is held again."""
@@ -470,7 +494,7 @@ class APWorkflow:
         position = self.store.review_position(invoice_id)
         case = self.store.case_row(invoice_id)
         if self.rejected(invoice_id):
-            # Only a request to evaluate or approve it reopens a rejection. Doing it here could make the
+            # Only a reviewer takes a rejection back. Doing it here could make the
             # invoice payable, and an automatic payment would follow without anyone having agreed to it.
             closed = self.store.get_payment(invoice_id) or {}
             if closed.get("needs_evaluation") and closed.get("state") == WorkflowState.FAILED.value:
@@ -661,6 +685,9 @@ class APWorkflow:
         the deterministic policy result.
         """
         invoice = self._invoice_or_404(invoice_id)
+        if self.rejected(invoice_id):
+            # Linking evaluates the invoice, which would take the rejection back.
+            raise self._rejected_error()
         existing_payment = self.store.get_payment(invoice_id)
         if existing_payment and existing_payment.get("state") != WorkflowState.FAILED.value:
             # A failed payment leaves the invoice owed, and correcting its link is part of fixing it.
@@ -792,9 +819,7 @@ class APWorkflow:
         authorization_revision = self.store.payment_authorization_revision()
         position = self.store.review_position(invoice_id)
         if self.rejected(invoice_id):
-            raise WorkflowError(
-                409, "payment_not_eligible", "A reviewer rejected this invoice. Evaluate it again before paying it."
-            )
+            raise self._rejected_error()
         prior_decision = self.store.get_decision(invoice_id)
         prior_snapshot = self.store.get_evidence_snapshot(invoice_id)
         if not prior_decision or not prior_snapshot:
@@ -1628,6 +1653,26 @@ class APWorkflow:
 
     def _next_actions(self, invoice_id: str, state: str) -> list[dict[str, Any]]:
         """Machine-readable guidance for the operator or UI. Advisory only."""
+        actions = self._open_next_actions(invoice_id, state)
+        payment = self.store.get_payment(invoice_id)
+        if not self.rejected(invoice_id) or (payment and payment.get("state") != WorkflowState.FAILED.value):
+            return actions
+        # Evaluating and linking are refused until it is reopened. A review can still be recorded directly.
+        kept = [action for action in actions if action["action"] in {"review", "resolve_blocking_evidence"}]
+        return [
+            *kept,
+            {
+                "action": "reopen",
+                "method": "POST",
+                "path": f"/invoices/{invoice_id}/reopen",
+                "reason": "A reviewer rejected this invoice. Nothing evaluates or pays it until a reviewer reopens it.",
+                "requires_human_token": True,
+                "body": {"reviewer": "<name>", "note": "<why>"},
+            },
+        ]
+
+    def _open_next_actions(self, invoice_id: str, state: str) -> list[dict[str, Any]]:
+        """What comes next for an invoice, leaving a rejection aside."""
         decision = self.store.get_decision(invoice_id)
         payment = self.store.get_payment(invoice_id)
         current = _current_checks(decision, self.settings)

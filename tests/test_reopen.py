@@ -1,0 +1,111 @@
+"""Taking a rejection back is a reviewer's act, whichever way the request comes in."""
+
+from __future__ import annotations
+
+from dataclasses import replace
+from decimal import Decimal
+
+import pytest
+
+from arc_payables import live_run
+from arc_payables.auth import MUTATIONS, ROLE_PERMISSIONS
+from arc_payables.live_run import PreflightResult
+from arc_payables.service import ReviewerRevoked
+
+TOKEN = {"X-Approval-Token": "reviewer-token"}
+REJECT = {"reviewer": "Ana", "approved": False, "note": "Not ours", "acknowledged_checks": []}
+REOPEN = {"reviewer": "Ana", "note": "The order was found"}
+
+
+@pytest.fixture
+def rejected(runtime):
+    """An invoice over the limit, rejected by a reviewer. Raising the limit afterwards makes it payable."""
+    runtime["settings"].approval_token = TOKEN["X-Approval-Token"]
+    runtime["settings"].max_invoice_usdc = Decimal("1")
+    client, invoice_id = runtime["client"], runtime["legitimate_id"]
+    assert client.post(f"/invoices/{invoice_id}/evaluate").json()["state"] == "ESCALATED"
+    assert client.post(f"/invoices/{invoice_id}/approval", json=REJECT, headers=TOKEN).json()["rejected"] is True
+    runtime["settings"].max_invoice_usdc = Decimal("100000")
+    return runtime
+
+
+def test_only_a_reviewer_takes_a_rejection_back(rejected):
+    client, base = rejected["client"], f"/invoices/{rejected['legitimate_id']}"
+
+    refused = client.post(f"{base}/evaluate")
+    assert (refused.status_code, refused.json()["error"]["code"]) == (409, "rejected_by_reviewer")
+    assert client.post(f"{base}/reopen", json=REOPEN).status_code == 401
+    assert client.post(f"{base}/reopen", json=REOPEN, headers={"X-Approval-Token": "wrong"}).status_code == 401
+    assert client.post(f"{base}/payment").status_code == 409
+    assert client.get(base).json()["rejected"] is True
+
+    reopened = client.post(f"{base}/reopen", json=REOPEN, headers=TOKEN)
+
+    assert (reopened.status_code, reopened.json()["state"]) == (200, "ELIGIBLE")
+    events = client.get(f"{base}/events").json()
+    (event,) = [event for event in events if event["type"] == "HUMAN_REOPENED"]
+    assert event["payload"] == {"reviewer": "Ana", "note": "The order was found"}
+    assert rejected["store"].verify_audit_chain()["ok"]
+
+
+def test_reopening_needs_a_reason_and_a_rejection(rejected):
+    client, base = rejected["client"], f"/invoices/{rejected['legitimate_id']}"
+    assert client.post(f"{base}/reopen", json={"reviewer": "Ana"}, headers=TOKEN).status_code == 422
+    assert client.post(f"{base}/reopen", json={"note": "x"}, headers=TOKEN).status_code == 422
+    assert client.post("/invoices/unknown/reopen", json=REOPEN, headers=TOKEN).status_code == 404
+    assert client.post(f"{base}/reopen", json=REOPEN, headers=TOKEN).status_code == 200
+
+    again = client.post(f"{base}/reopen", json=REOPEN, headers=TOKEN)
+
+    assert (again.status_code, again.json()["error"]["code"]) == (409, "not_rejected")
+    events = client.get(f"{base}/events").json()
+    assert len([event for event in events if event["type"] == "HUMAN_REOPENED"]) == 1
+
+
+def test_linking_does_not_take_a_rejection_back(rejected):
+    store, invoice_id = rejected["store"], rejected["legitimate_id"]
+    linked = store.get_invoice(invoice_id)
+    store.update_invoice_record(replace(linked, purchase_invoice_id=None), "TEST_UNLINKED")
+
+    body = {"purchase_invoice_id": linked.purchase_invoice_id, "reviewer": "Ana"}
+    refused = rejected["client"].post(f"/invoices/{invoice_id}/link", json=body, headers=TOKEN)
+
+    assert (refused.status_code, refused.json()["error"]["code"]) == (409, "rejected_by_reviewer")
+    assert store.get_invoice(invoice_id).purchase_invoice_id is None
+
+
+def test_the_next_action_names_the_reviewer_step_and_not_an_evaluation(rejected):
+    actions = rejected["client"].get(f"/invoices/{rejected['legitimate_id']}").json()["next_actions"]
+    assert [action["action"] for action in actions] == ["review", "reopen"]
+    assert actions[-1]["requires_human_token"] is True
+
+
+def test_the_payment_command_refuses_a_rejected_invoice_without_a_traceback(rejected, monkeypatch, capsys):
+    monkeypatch.setattr(live_run, "get_settings", lambda: rejected["settings"])
+    monkeypatch.setattr(live_run, "create_app", lambda settings: rejected["client"].app)
+    monkeypatch.setattr(live_run, "preflight", lambda *_args: PreflightResult(ok=True))
+    monkeypatch.setattr("sys.argv", ["arc-payables-live-run", "--invoice", rejected["legitimate_id"], "--confirm"])
+
+    with pytest.raises(SystemExit) as stopped:
+        live_run.main()
+
+    assert stopped.value.code == 1
+    assert "A reviewer rejected this invoice" in capsys.readouterr().out
+    assert rejected["store"].get_payment(rejected["legitimate_id"]) is None
+
+
+def test_with_individual_sign_in_only_the_approver_role_reopens():
+    assert [role for role, granted in ROLE_PERMISSIONS.items() if MUTATIONS["reopen"] in granted] == ["approver"]
+
+
+def test_a_reviewer_whose_access_ended_cannot_reopen(rejected, monkeypatch):
+    workflow, invoice_id = rejected["workflow"], rejected["legitimate_id"]
+
+    def revoked(*_args):
+        raise ReviewerRevoked("revoked")
+
+    monkeypatch.setattr(workflow.store, "_auth_assert_not_revoked", revoked)
+    review = {**REOPEN, "reviewer_identity": {"issuer": "i", "subject": "s"}}
+    with pytest.raises(Exception, match="Reviewer access changed"):
+        workflow.reopen(invoice_id, review)
+    assert workflow.rejected(invoice_id)

@@ -942,6 +942,7 @@ def test_a_rejection_that_arrives_during_a_recheck_stands(monkeypatch):
 
 
 REJECTION = {**ACCEPT_MATCH, "approved": False, "acknowledged_checks": []}
+REOPENING = {"reviewer": "R", "note": "Cleared with the supplier"}
 
 
 @pytest.mark.parametrize("afterwards", ["supplier clears", "match stands", "policy relaxed"])
@@ -959,7 +960,7 @@ def test_a_rejected_invoice_is_not_paid_or_reopened_by_a_payment_request(afterwa
         for _ in range(2):
             with pytest.raises(WorkflowError) as refused:
                 workflow.submit_payment(invoice_id)
-            assert refused.value.code == "payment_not_eligible"
+            assert refused.value.code == "rejected_by_reviewer"
             _pass_alerts(workflow)
 
         assert store.get_state(invoice_id) == "HELD"
@@ -967,7 +968,7 @@ def test_a_rejected_invoice_is_not_paid_or_reopened_by_a_payment_request(afterwa
         assert store.get_decision(invoice_id)["action"] == "ESCALATE", "what the reviewer rejected"
 
 
-def test_the_worker_leaves_a_rejected_invoice_alone_until_a_person_evaluates_it_again():
+def test_the_worker_leaves_a_rejected_invoice_alone_until_a_reviewer_reopens_it():
     with TemporaryDirectory() as tmp:
         settings, store, payment, workflow, invoice_id = _reviewable_match(tmp)
         workflow.approve(invoice_id, REJECTION)
@@ -978,7 +979,7 @@ def test_the_worker_leaves_a_rejected_invoice_alone_until_a_person_evaluates_it_
         assert store.get_state(invoice_id) == "HELD"
         assert store.case_row(invoice_id)["status"] == "open"
 
-        assert workflow.evaluate(invoice_id)["state"] == "ELIGIBLE"
+        assert workflow.reopen(invoice_id, REOPENING)["state"] == "ELIGIBLE"
         workflow.submit_payment(invoice_id)
         assert payment.submission_calls == 1
 
@@ -992,12 +993,53 @@ def test_an_invoice_held_by_a_new_evaluation_is_no_longer_treated_as_rejected():
         supplier_id = store.get_invoice(invoice_id).supplier_id
         supplier = store.get_supplier_fixture(supplier_id)
         store.seed_fixture("supplier", supplier_id, {**supplier, "payment_blocked": True})
-        assert workflow.evaluate(invoice_id)["state"] == "HELD"
+        assert workflow.reopen(invoice_id, REOPENING)["state"] == "HELD"
 
         store.seed_fixture("supplier", supplier_id, supplier)
         _pass_alerts(workflow)
 
         assert store.get_state(invoice_id) == "ELIGIBLE"
+
+
+def test_reopening_accepts_no_exception():
+    with TemporaryDirectory() as tmp:
+        settings, store, payment, workflow, invoice_id = _reviewable_match(tmp)
+        workflow.approve(invoice_id, REJECTION)
+
+        reopened = workflow.reopen(invoice_id, REOPENING)
+
+        assert (reopened["state"], reopened["rejected"]) == ("ESCALATED", False)
+        with pytest.raises(WorkflowError):
+            workflow.submit_payment(invoice_id)
+        assert workflow.approve(invoice_id, REJECTION)["rejected"] is True, "it can be rejected again"
+        with pytest.raises(WorkflowError) as refused:
+            workflow.evaluate(invoice_id)
+        assert refused.value.code == "rejected_by_reviewer"
+
+
+def test_a_reopening_stands_when_the_evaluation_after_it_fails(monkeypatch):
+    with TemporaryDirectory() as tmp:
+        settings, store, payment, workflow, invoice_id = _reviewable_match(tmp)
+        workflow.approve(invoice_id, REJECTION)
+        with monkeypatch.context() as patched:
+            patched.setattr(workflow, "_load_context", _raise_unreachable)
+            with pytest.raises(WorkflowError):
+                workflow.reopen(invoice_id, REOPENING)
+        workflow.screener = _StubScreener(_result(ScreeningStatus.CLEAR))
+
+        assert workflow.evaluate(invoice_id)["state"] == "ELIGIBLE"
+
+
+def test_a_rejection_that_was_evaluated_away_before_reopening_existed_stays_ended():
+    with TemporaryDirectory() as tmp:
+        settings, store, payment, workflow, invoice_id = _reviewable_match(tmp)
+        workflow.approve(invoice_id, REJECTION)
+        with store._connect() as connection:
+            store._append_event(connection, invoice_id, "DECISION_RECORDED", "HELD", {})
+            connection.commit()
+
+        assert workflow.rejected(invoice_id) is False
+        assert workflow.evaluate(invoice_id)["state"] == "ESCALATED"
 
 
 def _withheld_then_rejected(tmp):
@@ -1049,7 +1091,7 @@ def test_a_rejection_that_lands_just_before_the_resend_stops_it(monkeypatch):
 def test_a_rejection_taken_back_before_the_payment_closes_still_gets_its_case():
     with TemporaryDirectory() as tmp:
         settings, store, payment, workflow, invoice_id = _withheld_then_rejected(tmp)
-        workflow.evaluate(invoice_id)
+        workflow.reopen(invoice_id, REOPENING)
         _expire(settings, store, invoice_id)
 
         assert len(_pass_alerts(workflow)) == 1
@@ -1068,9 +1110,9 @@ def test_a_rejected_invoice_is_not_planned_or_forecast_as_payable():
         plan = PaymentPrioritiser(workflow).plan()
         assert invoice_id not in [entry.invoice_id for entry in plan.ordered]
         (entry,) = [entry for entry in plan.excluded if entry.invoice_id == invoice_id]
-        assert "rejected_by_reviewer" in entry.reasons and "evaluate it again" in entry.reason
+        assert "rejected_by_reviewer" in entry.reasons and "has to reopen it" in entry.reason
 
-        workflow.evaluate(invoice_id)
+        workflow.reopen(invoice_id, REOPENING)
         assert invoice_id in [entry.invoice_id for entry in PaymentPrioritiser(workflow).plan().ordered]
 
 
@@ -1310,8 +1352,9 @@ def test_an_evaluation_that_fails_does_not_end_a_rejection(monkeypatch):
         workflow.approve(invoice_id, REJECTION)
         with monkeypatch.context() as patched:
             patched.setattr(workflow, "_load_context", _raise_unreachable)
-            with pytest.raises(WorkflowError):
+            with pytest.raises(WorkflowError) as refused:
                 workflow.evaluate(invoice_id)
+            assert refused.value.code == "rejected_by_reviewer"
         workflow.screener = _StubScreener(_result(ScreeningStatus.CLEAR))
 
         _pass_alerts(workflow)

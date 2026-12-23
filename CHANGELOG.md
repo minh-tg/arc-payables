@@ -9,6 +9,9 @@ a release renames that section to the new version.
 
 ### Upgrading
 
+- `POST /invoices/{id}/evaluate` and `/link` answer 409 `rejected_by_reviewer` for an invoice a reviewer
+  rejected. Taking a rejection back now needs a reviewer: `POST /invoices/{id}/reopen` with a `note`, and
+  the approval token or the approver role. It evaluates the invoice and accepts no exception.
 - **A reviewer can no longer approve a payment to an unverified supplier wallet.** An invoice whose
   supplier wallet is not verified in the accounting system is now held until it is verified there.
   Before, a reviewer could acknowledge `wallet_unverified` and the worker could then pay the
@@ -70,9 +73,9 @@ a release renames that section to the new version.
   reopens their cases and sends the alert.
 - A payment that was refused because the evidence had changed left the invoice without an exception
   case, so no alert was sent. It now opens one, as an evaluation does.
-- A rejected invoice stays rejected until someone approves it or asks to evaluate it again. The invoice
-  page says so, and the payment plan and the forecast list it as rejected, not as payable. The worker used to evaluate it
-  as soon as its evidence changed, which could make it payable again and, with automatic payments on,
+- A rejected invoice stays rejected until a reviewer reopens or approves it. The invoice page says so,
+  and the payment plan and the forecast list it as rejected, not as payable. The worker used to evaluate
+  it as soon as its evidence changed, which could make it payable again and, with automatic payments on,
   pay it.
 - An authorized payment with no transaction on record was sent again without a new check, even if
   its supplier had been flagged or put on hold, or the invoice paid by hand, in the meantime. It now

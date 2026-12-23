@@ -186,6 +186,11 @@ class ApprovalInput(StrictModel):
     acknowledged_checks: list[str] = Field(default_factory=list, max_length=30)
 
 
+class ReopenInput(StrictModel):
+    reviewer: str | None = Field(default=None, min_length=1, max_length=120)
+    note: str = Field(min_length=1, max_length=1000)
+
+
 class RestoreDrillInput(StrictModel):
     backup: str = Field(min_length=1, max_length=200)
 
@@ -747,6 +752,18 @@ def create_app(
         if oidc is not None:
             record["reviewer_identity"] = request.state.identity.record()
         return workflow.approve(invoice_id, record)
+
+    @app.post(
+        "/invoices/{invoice_id}/reopen",
+        tags=["workflow"],
+        dependencies=[Depends(require_api_key), Depends(require_human_approval_token)],
+    )
+    def reopen(request: Request, invoice_id: str, body: ReopenInput) -> dict[str, Any]:
+        """Take a reviewer's rejection back and evaluate the invoice again. It approves nothing."""
+        record: dict[str, Any] = {"reviewer": reviewer(request, body.reviewer), "note": body.note}
+        if oidc is not None:
+            record["reviewer_identity"] = request.state.identity.record()
+        return workflow.reopen(invoice_id, record)
 
     @app.post("/invoices/{invoice_id}/payment", tags=["payments"], dependencies=[Depends(require_api_key)])
     def submit_payment(request: Request, invoice_id: str) -> dict[str, Any]:

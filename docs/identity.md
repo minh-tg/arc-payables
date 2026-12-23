@@ -56,7 +56,7 @@ All configured roles may read this business's console, evidence and operational 
 | --- | --- |
 | reader | None |
 | operator | Create/import/link invoices, evaluate, perform setup probes and ERP writeback |
-| approver | Record a reviewable exception approval |
+| approver | Record a reviewable exception approval, reject an invoice, and reopen a rejected one |
 | payer | Submit payment or reconcile an existing authorization |
 | admin | Revoke a subject's application access |
 

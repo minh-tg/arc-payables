@@ -242,7 +242,7 @@ class PaymentPrioritiser:
                         _blocked(
                             invoice,
                             EXCLUDED_REJECTED,
-                            "A reviewer rejected this invoice. A person has to evaluate it again before it can be paid.",
+                            "A reviewer rejected this invoice. A reviewer has to reopen it before it can be paid.",
                         )
                     )
                 continue

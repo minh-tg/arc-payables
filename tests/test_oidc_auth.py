@@ -534,3 +534,21 @@ def test_external_provider_does_not_inherit_unauthenticated_demo_access(tmp_path
     )
     client = TestClient(create_app(settings=settings))
     assert client.get("/invoices", headers={"X-API-Key": "legacy"}).status_code == 503
+
+
+def test_an_operator_cannot_reopen_a_rejected_invoice_but_the_approver_can(desk):
+    invoice_id, _body = reviewed_invoice(desk)
+    checker = signed(desk, "approver")
+    rejection = {"approved": False, "note": "Not ours", "acknowledged_checks": []}
+    assert checker.post(f"/invoices/{invoice_id}/approval", json=rejection).status_code == 200
+    operator = signed(desk, "operator")
+
+    assert operator.post(f"/invoices/{invoice_id}/evaluate").status_code == 409
+    assert operator.post(f"/invoices/{invoice_id}/reopen", json={"note": "please"}).status_code == 403
+    named = {"note": "found it", "reviewer": "someone else"}
+    assert checker.post(f"/invoices/{invoice_id}/reopen", json=named).status_code == 422
+    assert checker.post(f"/invoices/{invoice_id}/reopen", json={"note": "found it"}).json()["state"] == "ESCALATED"
+
+    events = checker.get(f"/invoices/{invoice_id}/events").json()
+    (event,) = [event for event in events if event["type"] == "HUMAN_REOPENED"]
+    assert event["payload"]["reviewer_identity"] == checker.get("/auth/session").json()["identity"]

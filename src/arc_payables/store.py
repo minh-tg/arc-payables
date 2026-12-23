@@ -681,18 +681,48 @@ class SQLiteEvidenceStore:
             connection.commit()
 
     def rejection_stands(self, invoice_id: str) -> bool:
-        """Whether a reviewer rejected this invoice and no decision has been recorded since.
+        """Whether a reviewer rejected this invoice, and nobody has reopened or approved it since.
 
         Read from the events, because the state cannot tell: a decision to hold leaves the same state as a
-        rejection, and an evaluation that fails replaces it.
+        rejection, and an evaluation that fails replaces it. A later decision ends it as well. None can be
+        recorded over a rejection now, but before reopening existed that is how one was taken back.
         """
         with self._connect() as connection:
-            row = connection.execute(
-                "SELECT event_type FROM audit_events WHERE invoice_id=? "
-                "AND event_type IN ('HUMAN_REJECTED','DECISION_RECORDED') ORDER BY id DESC LIMIT 1",
-                (invoice_id,),
-            ).fetchone()
-        return bool(row) and row["event_type"] == "HUMAN_REJECTED"
+            return self._rejection_stands(connection, invoice_id)
+
+    @staticmethod
+    def _rejection_stands(connection: sqlite3.Connection, invoice_id: str) -> bool:
+        invoice = connection.execute("SELECT approval_json FROM invoices WHERE id=?", (invoice_id,)).fetchone()
+        reviews = json.loads(invoice["approval_json"]) if invoice and invoice["approval_json"] else []
+        if not reviews or reviews[-1].get("approved"):
+            return False
+        last = connection.execute(
+            "SELECT event_type FROM audit_events WHERE invoice_id=? "
+            "AND event_type IN ('HUMAN_REJECTED','HUMAN_REOPENED','DECISION_RECORDED') ORDER BY id DESC LIMIT 1",
+            (invoice_id,),
+        ).fetchone()
+        return bool(last) and last["event_type"] == "HUMAN_REJECTED"
+
+    def record_reopening(self, invoice_id: str, review: dict) -> bool:
+        """Record that a reviewer took a rejection back. False when no rejection stands, and nothing is written."""
+        with self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            try:
+                if not self._rejection_stands(connection, invoice_id):
+                    connection.rollback()
+                    return False
+                payload = {"reviewer": review["reviewer"], "note": review["note"]}
+                if review.get("reviewer_identity"):
+                    self._auth_assert_not_revoked(connection, review["reviewer_identity"])
+                    payload["reviewer_identity"] = review["reviewer_identity"]
+                self._append_event(
+                    connection, invoice_id, "HUMAN_REOPENED", self._state(connection, invoice_id), payload
+                )
+                connection.commit()
+            except Exception:
+                connection.rollback()
+                raise
+        return True
 
     def get_approval(self, invoice_id: str) -> list | None:
         with self._connect() as connection:
