@@ -28,7 +28,7 @@ STATES: dict[str, dict[str, Any]] = {
     "RECEIVED": _row("Just captured. Nothing has been checked yet."),
     "EVIDENCE_CHECKING": _row("The agent is checking this against the accounting books right now."),
     "ELIGIBLE": _row("Cleared for payment. Nothing is blocking it.", "Pay it, or let the worker pay it."),
-    "WAITING": _row("Not due yet, or only worth paying later. Waiting is a decision, not an oversight."),
+    "WAITING": _row("Not due yet, or better paid later."),
     "HELD": _row(
         "Held: a check failed that no approval can clear, or a reviewer rejected it. The agent will not pay it.",
         "Open the invoice and follow its next action.",
@@ -185,7 +185,7 @@ CHECKS: dict[str, dict[str, Any]] = {
 SCREENING: dict[str, dict[str, Any]] = {
     "CLEAR": _row("The counterparty cleared sanctions and watchlist screening."),
     "INCONCLUSIVE": _row(
-        "Screening could not decide. The counterparty is allowed less, not blocked.",
+        "Screening could not decide. Less can be paid to this supplier without a review.",
         "It may be paid up to a quarter of the automatic limit, or wait for a human.",
     ),
     "UNAVAILABLE": _row(
@@ -351,7 +351,7 @@ ALERTS: dict[str, dict[str, Any]] = {
         "Passes in a row did not finish cleanly. One degraded pass is noise; a run of them means the loop is not doing its job."
     ),
     "audit_chain_broken": _row(
-        "The audit chain no longer verifies. This outranks everything else here, because if the record cannot be trusted, nothing downstream of it can be either."
+        "The audit chain no longer verifies. Look at this first, because the other records depend on it."
     ),
     "reserve_breached": _row("The treasury is below the configured reserve floor."),
     "settlements_unconfirmed": _row("Settlements that have not been confirmed."),
@@ -365,9 +365,7 @@ ALERTS: dict[str, dict[str, Any]] = {
 #: The frequently misunderstood consequences, in plain questions.
 GUARD: dict[str, dict[str, Any]] = {
     "caps": _row("The guard enforces three hard budgets: per payment, per time window, and per recipient per window."),
-    "immutable": _row(
-        "The budget cannot be raised or lowered in place. A new budget is a new deployment, which keeps temporary pressure from becoming a permanent limit."
-    ),
+    "immutable": _row("The limits cannot be changed. New limits need a new contract."),
     "refund": _row(
         "Returning funds does not restore a spent allowance. The allowance counts payments made, not money currently held.",
         "When a recipient's allowance is spent, pay a different recipient or wait for the window to roll.",
@@ -398,7 +396,7 @@ TIERS: dict[str, dict[str, Any]] = {
     "low": _row("Screened clear. Pays unattended up to the full automatic limit."),
     "medium": _row(
         "Unclear, not forbidden. Pays unattended at a quarter of the automatic limit when configured that way, otherwise needs a human.",
-        "An unclear result buys a smaller payment, never an automatic pass.",
+        "An unclear result lowers the amount that can be paid without a review.",
     ),
     "high": _row("Flagged. Pays nothing unattended and, by default, nothing even with a reviewer."),
 }
@@ -429,7 +427,7 @@ CONCEPTS: dict[str, dict[str, Any]] = {
     ),
     "reserve_floor": _row(
         "A balance the system refuses to spend below, so one unexpected bill cannot empty the account.",
-        "A payment that would cross the floor is refused on purpose, and the refusal is reported rather than forced.",
+        "A payment that would go below it is refused, and the invoice says so.",
     ),
     "guard": _row(
         "A separate contract on the chain that inspects every payment before it settles. It holds the hard budgets.",
@@ -445,7 +443,7 @@ CONCEPTS: dict[str, dict[str, Any]] = {
     ),
     "screening": _row(
         "Checking a counterparty against sanctions and watchlists before paying them.",
-        "No result is not a clearance. Screening that never ran is treated as unclear, never as clear.",
+        "Screening that never ran counts as unclear.",
     ),
     "tier": _row(
         "How much a counterparty may be paid without a human. A clear screening earns the full automatic limit.",

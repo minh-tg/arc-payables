@@ -43,7 +43,7 @@ async function receivablesPanel() {
   return panel(
     'Receivables from accounting',
     lede(
-      'Money customers owe, counted into the running balance on its expected date. Once it has arrived, mark it collected so it stops counting.',
+      'Open sales invoices from the accounting system. Mark one collected once the money has arrived, so it stops counting.',
     ),
     h('div', { class: 'credentials' }, sync),
     feedback,
@@ -51,18 +51,22 @@ async function receivablesPanel() {
   );
 }
 
+function dueIn(days) {
+  if (days === 0) return 'today';
+  const count = `${Math.abs(days)} ${Math.abs(days) === 1 ? 'day' : 'days'}`;
+  return days < 0 ? `${count} overdue` : `in ${count}`;
+}
+
 async function renderTreasury(root) {
   const forecast = await api('/forecast?days=30');
   const suppliers = await api('/suppliers');
-  root.append(sectionHeading({ title: 'Treasury and risk', count: suppliers.length }));
+  root.append(sectionHeading({ title: 'Treasury and risk' }));
 
   // A view-level lede, rendered whatever the deployment publishes. Placed inside a panel that only
   // appears when a provider reports caps, it would disappear on any deployment without them.
   root.append(
     lede(
-      'What the money covers, what is coming, and who may be paid without a person looking. ',
-      'Coverage counts what is owed whether or not the agent may pay it, so a blocked invoice cannot ',
-      'quietly leave the forecast.',
+      'What the balance covers, what is due, and which suppliers carry risk. Invoices on hold count as money owed.',
     ),
   );
 
@@ -70,8 +74,8 @@ async function renderTreasury(root) {
     statGrid([
       { label: 'Balance', value: String(forecast.balance_usdc ?? '—'), unit: 'USDC', concept: 'treasury' },
       { label: 'Reserve floor', value: String(forecast.reserve_floor_usdc ?? '—'), unit: 'USDC', concept: 'reserve_floor' },
-      { label: 'Due within horizon', value: String(forecast.due_within_horizon_usdc ?? '—'), unit: 'USDC' },
-      { label: 'Coverable', value: String(forecast.coverable_usdc ?? '—'), unit: 'USDC' },
+      { label: `Due in ${forecast.horizon_days} days`, value: String(forecast.due_within_horizon_usdc ?? '—'), unit: 'USDC' },
+      { label: 'Can be paid', value: String(forecast.coverable_usdc ?? '—'), unit: 'USDC' },
     ]),
   );
 
@@ -90,21 +94,20 @@ async function renderTreasury(root) {
     const epochSpent = Number(caps.epoch_spent ?? 0);
     root.append(
       panel(
-        'Guard budgets · per payment, per epoch, per recipient',
+        'Contract limits',
         lede(
-          'The ', concept('guard', 'guard'), ' holds these caps on the chain itself, so they apply even '
-          + 'if everything above this contract is wrong. A budget cannot be edited in place, and a '
-          + 'refund does not give back what it spent.',
+          'Every payment goes through the ', concept('guard', 'guard'), ' contract. Its limits were set when it was '
+          + 'deployed and cannot be changed. A refund does not free up the budget again.',
         ),
         table(
           ['Budget', 'Cap', 'Used', ''],
           [
-            h('tr', {}, h('td', {}, 'Per payment'), h('td', { class: 'num' }, money(caps.per_payment)), h('td', { class: 'muted' }, 'hard cap per call'), h('td', {}, bar(0, caps.per_payment))),
+            h('tr', {}, h('td', {}, 'Per payment'), h('td', { class: 'num' }, money(caps.per_payment)), h('td', { class: 'muted' }, 'applies to each payment'), h('td', {}, bar(0, caps.per_payment))),
             h('tr', {}, h('td', {}, 'Epoch total'), h('td', { class: 'num' }, money(caps.epoch)), h('td', { class: 'num' }, money(epochSpent)), h('td', {}, bar(epochSpent, caps.epoch))),
-            h('tr', {}, h('td', {}, 'Per recipient'), h('td', { class: 'num' }, money(caps.recipient_epoch)), h('td', { class: 'muted' }, 'tracked per recipient on chain'), h('td', {}, null)),
+            h('tr', {}, h('td', {}, 'Per recipient'), h('td', { class: 'num' }, money(caps.recipient_epoch)), h('td', { class: 'muted' }, 'counted in the contract'), h('td', {}, null)),
           ],
         ),
-        h('p', { class: 'muted' }, caps.paused ? 'The guard is paused: no payment can settle.' : `Window rolls every ${caps.epoch_days} day(s). Refunds do not restore a spent allowance.`),
+        h('p', { class: 'muted' }, caps.paused ? 'The guard is paused: no payment can settle.' : `The budget starts again every ${caps.epoch_days} ${caps.epoch_days === 1 ? 'day' : 'days'}.`),
       ),
     );
   }
@@ -114,7 +117,7 @@ async function renderTreasury(root) {
       `Forward coverage · next ${forecast.horizon_days} days`,
       forecast.shortfall
         ? h('p', { class: 'error' }, `From ${formatDate(forecast.shortfall_date)}, ${forecast.uncovered_invoice_ids.length} ${forecast.uncovered_invoice_ids.length === 1 ? 'obligation' : 'obligations'} worth ${money(forecast.shortfall_usdc)} cannot be paid without going below the reserve.`)
-        : h('p', {}, badge('every obligation in the horizon is covered while keeping the reserve', 'good')),
+        : h('p', {}, badge('everything due is covered without touching the reserve', 'good')),
       h('p', { class: 'muted' }, forecast.rationale),
       forecast.notes.length ? h('ul', { class: 'tight' }, forecast.notes.map((note) => h('li', {}, note))) : null,
     ),
@@ -124,11 +127,10 @@ async function renderTreasury(root) {
     h(
       'tr',
       {},
-      h('td', {}, h('a', { href: `#/invoice/${item.invoice_id}` }, item.invoice_number)),
-      h('td', {}, item.supplier_id),
+      h('td', { class: 'ref' }, h('a', { href: `#/invoice/${item.invoice_id}` }, item.invoice_number)),
+      h('td', { class: 'ref-short' }, item.supplier_id),
       h('td', { class: 'num' }, money(item.amount_usdc)),
-      h('td', { title: item.due_date || null }, formatDate(item.due_date)),
-      h('td', {}, String(item.days_until_due)),
+      h('td', { class: 'date', title: item.due_date || null }, formatDate(item.due_date), h('span', { class: 'muted', style: 'display: block; font-size: var(--text-sm);' }, dueIn(item.days_until_due))),
       h('td', {}, item.coverable ? badge('covered', 'good') : badge('uncovered', 'bad')),
       h('td', {}, item.payable_by_agent ? badge('payable', 'good') : badge('not payable', 'warn')),
       h('td', {}, item.discount_value_usdc ? `${money(item.discount_value_usdc)} by ${formatDate(item.discount_deadline)}` : '—'),
@@ -138,8 +140,8 @@ async function renderTreasury(root) {
   root.append(
     panel(
       'Obligations, in due-date order',
-      h('p', { class: 'muted' }, 'Money owed is counted whether or not the agent may pay it, so a blocked invoice cannot quietly disappear from the forecast.'),
-      table(['Invoice', 'Supplier', 'Amount', 'Due', 'Days', 'Coverage', 'Agent', 'Discount', 'Why not payable'], obligationRows),
+      h('p', { class: 'muted' }, 'Everything owed, including invoices the agent may not pay yet.'),
+      table(['Invoice', 'Supplier', 'Amount', 'Due', 'Coverage', 'Agent', 'Discount', 'Why not payable'], obligationRows),
     ),
   );
 
@@ -158,7 +160,7 @@ async function renderTreasury(root) {
   root.append(
     panel(
       'Expected inflows, in expected-date order',
-      h('p', { class: 'muted' }, 'Money customers owe us, added back to the running balance on the expected date. Inflows never authorize anything.'),
+      h('p', { class: 'muted' }, 'Money customers owe you, counted from the date it is expected.'),
       table(['Sales invoice', 'Customer', 'Reference', 'Amount', 'Expected', 'Days'], inflowRows),
     ),
   );
@@ -208,7 +210,7 @@ async function renderTreasury(root) {
   root.append(
     panel(
       'Counterparty risk',
-      h('p', { class: 'muted' }, 'The tier scales the automatic limit rather than gating the counterparty: an unclear result buys a smaller unattended payment, and a flagged one still needs a human.'),
+      h('p', { class: 'muted' }, 'The tier sets how much can be paid without a review. An unclear screening result lowers that amount.'),
       h('div', { class: 'credentials' }, rescreen),
       table(
         [

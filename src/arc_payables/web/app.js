@@ -580,14 +580,13 @@ export function statGrid(items) {
  * long table looking like it starts in the middle of nowhere. When the title only repeats the page
  * header, the row keeps the count and the actions and drops the heading.
  */
-export function sectionHeading({ title, count, trailing = null }) {
+export function sectionHeading({ title, trailing = null }) {
   const side =
-    count === undefined && !trailing
+    !trailing
       ? null
       : h(
           'div',
           { class: 'section-heading-side' },
-          count === undefined ? null : h('span', { class: 'section-count' }, `${count} ${count === 1 ? 'row' : 'rows'}`),
           trailing,
         );
   // The header already names the page. Printing the same words again as a second heading gives a

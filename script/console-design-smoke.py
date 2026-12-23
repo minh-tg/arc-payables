@@ -327,6 +327,23 @@ def assert_reconcile_finding(page: Page) -> None:
     page.close()
 
 
+def assert_contract_limits(page: Page) -> None:
+    """The overview prints the contract's own limits, and leaves out one that is switched off."""
+    caps = {"per_payment": 50, "epoch": 200, "recipient_epoch": 0, "epoch_days": 7, "epoch_spent": 0, "paused": True}
+
+    def with_caps(route) -> None:
+        response = route.fetch()
+        route.fulfill(response=response, json={**response.json(), "guard_caps_usdc": caps})
+
+    page.route("**/forecast?*", with_caps)
+    page.goto(f"{BASE_URL}/console/#/overview", wait_until="domcontentloaded")
+    line = page.locator(".contract-limits")
+    line.wait_for(timeout=10000)
+    text = line.inner_text()
+    assert "50.00 USDC per payment · 200.00 USDC every 7 days" in text, text
+    assert "per recipient" not in text and "Payments paused" in text, text
+
+
 def assert_layout_rules(browser) -> None:
     """Regressions found by eye: stray text with the explanations off, a button off its input's line,
     and a filter row pressed against its table."""
@@ -364,7 +381,12 @@ def assert_layout_rules(browser) -> None:
     )
     assert abs(boxes["inputBottom"] - boxes["buttonBottom"]) <= 1, ("import button is off its input", boxes)
 
+    # The filters only appear once there is a payment to filter.
     page.goto(f"{BASE_URL}/console/#/payments", wait_until="domcontentloaded")
+    page.get_by_text("No payments yet").wait_for(timeout=10000)
+    assert page.get_by_role("button", name="Failed").count() == 0
+    add_long_hash_payment(page)
+    page.reload(wait_until="domcontentloaded")
     page.get_by_role("button", name="Failed").wait_for(timeout=10000)
     gap = page.evaluate(
         """() => {
@@ -453,6 +475,7 @@ def main() -> None:
             context.close()
         assert_payment_report(browser.new_page(viewport={"width": 1280, "height": 900}))
         assert_reconcile_finding(browser.new_page(viewport={"width": 1280, "height": 900}))
+        assert_contract_limits(browser.new_page(viewport={"width": 1280, "height": 900}))
         assert_layout_rules(browser)
         save_screenshots(browser)
         browser.close()

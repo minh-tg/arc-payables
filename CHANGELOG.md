@@ -52,9 +52,13 @@ a release renames that section to the new version.
 - The console is named Arc Payables, like the package, the image and the docs. It was called
   Tameion, after the hackathon it started in. The settlements export is now
   `arc-payables-settlements.csv`.
+- In the payment queue, an evaluated invoice links to its next step, such as **Review payment**, and no longer
+  offers **Evaluate** again. The pay order and the invoices on hold are in one closed section below the queue.
+- The overview shows the payment contract's limits. The settlement log and its filters are one panel.
+- The console follows the system's dark mode until you choose a theme. Its texts are shorter and plainer.
 - The console leads each screen with what needs doing. A held invoice lists each failure once, with
-  its next step, and the full evidence starts closed. The payment queue shows the queue, the pay
-  order and what is not payable, with adding a payable and the planning detail closed below.
+  its next step, and the full evidence starts closed. The payment queue opens on the invoices, with
+  adding a payable and the planning detail closed below.
   Setup opens only the groups that still need something.
 
 ### Fixed

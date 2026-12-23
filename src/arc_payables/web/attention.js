@@ -69,7 +69,7 @@ function detailTable(item) {
 
 async function renderAttention(root) {
   const data = await api('/attention');
-  root.append(sectionHeading({ title: 'Exceptions', count: (data.items || []).length }));
+  root.append(sectionHeading({ title: 'Exceptions' }));
 
   const kpis = statGrid([
     { label: 'Treasury', value: String(data.treasury_usdc ?? '—'), unit: 'USDC', concept: 'treasury' },
@@ -85,8 +85,7 @@ async function renderAttention(root) {
     panel(
       'Waiting on a person',
       lede(
-        'Everything here is something the system would not decide on its own. It is waiting for a '
-          + 'person, and none of it moves money while it waits. An item is either an ',
+        'These need a person, and nothing is paid while they wait. An item is either an ',
         concept('escalation', 'escalation'),
         ' or an unconfirmed payment awaiting reconciliation.',
       ),
@@ -112,7 +111,7 @@ async function renderAttention(root) {
       h(
         'p',
         { class: 'muted' },
-        'Nothing on this page resolves anything. Acting on an item goes through the same approval or reconciliation path as doing it by hand.',
+        'Open an item to act on it. This page only lists them.',
       ),
     ),
   );

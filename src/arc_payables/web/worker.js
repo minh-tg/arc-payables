@@ -53,7 +53,7 @@ async function backupsPanel() {
   return panel(
     'Backups on this host',
     lede(
-      'A backup is a consistent copy of the database, checked before it is published. A restore drill restores one into a scratch file and verifies it. The copy stays on this host. An off-host copy is a separate command-line step.',
+      'A copy of the database, checked before it is kept. A restore drill opens one in a scratch file and checks it again. Backups stay on this host. Copying one elsewhere is a command-line step.',
     ),
     h('div', { class: 'credentials' }, backUp),
     feedback,
@@ -142,7 +142,6 @@ async function renderWorker(root) {
   root.append(
     sectionHeading({
       title: 'Worker',
-      count: (status.last && status.last.detail && status.last.detail.steps ? status.last.detail.steps.length : 0),
     }),
   );
 
@@ -162,9 +161,8 @@ async function renderWorker(root) {
     panel(
       'Worker health',
       lede(
-        'A pass is one trip through the work: reading what the ', concept('ledger', 'ledger'),
-        ' still owes, paying what policy already authorized, finishing the ledger entries, and asking ',
-        'the chain about anything still unconfirmed. The worker approves nothing.',
+        'On each pass the worker imports what the ', concept('ledger', 'ledger'),
+        ' still owes, pays what is already allowed, finishes ledger entries and checks unconfirmed payments. It never approves anything.',
       ),
       status.last ? facts : h('p', { class: 'muted' }, 'No pass has been recorded yet. The loop writes here once it runs.'),
       h('a', { href: '#/queue' }, 'Inspect recorded payment plans'),

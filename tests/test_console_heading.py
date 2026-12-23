@@ -44,14 +44,14 @@ globalThis.fetch = async () => ({ok: true, json: async () => ({})});
 const { sectionHeading } = await import('./app.js');
 const tags = (node) => [node.tag, ...node.children.filter(Boolean).flatMap((child) => (child.tag ? tags(child) : []))];
 
-const repeated = sectionHeading({ eyebrow: 'Payment history', title: 'Settlements', count: 3 });
+const repeated = sectionHeading({ title: 'Settlements', trailing: new El('button') });
 assert.equal(repeated.className, 'section-heading section-toolbar');
 assert.ok(!tags(repeated).includes('h2'));
 
-const bare = sectionHeading({ eyebrow: 'Payment history', title: 'Settlements' });
+const bare = sectionHeading({ title: 'Settlements' });
 assert.equal(bare.tag, '#fragment');
 
-const distinct = sectionHeading({ eyebrow: 'Next actions', title: 'Needs your judgement', count: 1 });
+const distinct = sectionHeading({ title: 'Needs your judgement' });
 assert.equal(distinct.className, 'section-heading');
 assert.ok(tags(distinct).includes('h2'));
 """)

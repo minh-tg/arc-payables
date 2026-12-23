@@ -1,5 +1,5 @@
 // Business questions first; operational detail remains available without dominating the landing page.
-import { api, apiPage, badge, concept, h, lede, logPanel, panel, registerView, sectionHeading, statGrid, table, workerHealth, formatAmount, formatDate, money } from './app.js';
+import { api, apiPage, badge, concept, h, lede, logPanel, panel, registerView, sectionHeading, statGrid, table, workerHealth, formatDate, money } from './app.js';
 import { demoJourney } from './journey.js';
 
 const optional = (path) => api(path).catch(() => null);
@@ -29,6 +29,25 @@ function activityLines(status) {
   ];
 }
 
+// The limits themselves, on the first screen. A cap of 0 is switched off in the contract, so it is not listed.
+function contractLimits(caps, deployment) {
+  const limits = caps
+    ? [
+      caps.per_payment ? `${money(caps.per_payment)} per payment` : null,
+      caps.epoch ? `${money(caps.epoch)} every ${caps.epoch_days} ${caps.epoch_days === 1 ? 'day' : 'days'}` : null,
+      caps.recipient_epoch ? `${money(caps.recipient_epoch)} per recipient in that time` : null,
+    ].filter(Boolean).join(' · ')
+    : null;
+  return h('p', { class: 'contract-limits' },
+    h('strong', {}, 'Contract limits '),
+    limits
+      || (deployment?.payment_provider === 'mock'
+        ? 'This demo has no contract. A live deployment shows its limits per payment, per period and per recipient here.'
+        : 'They could not be read. Refresh to try again.'),
+    caps?.paused ? badge('Payments paused', 'bad') : null,
+  );
+}
+
 async function renderOverview(root) {
   const [forecast, attention, worker, setup, plan] = await Promise.all([
     api('/forecast?days=30'), api('/attention'), optional('/worker/status'), optional('/setup'), optional('/plan'),
@@ -54,18 +73,19 @@ async function renderOverview(root) {
   const banner = hostedBanner(setup?.deployment);
   if (banner) root.append(banner);
   root.append(sectionHeading({ title: 'Payables at a glance', trailing: h('a', { class: 'btn btn-primary', href: '#/queue' }, 'Open payment queue') }));
-  root.append(lede('Verified supplier invoices, bounded payments, and a ', concept('ledger', 'ledger'), ' that stays in sync. The policy decides what is safe; you decide how to resolve exceptions.'));
+  root.append(lede('The agent proposes payments. It can\'t choose who gets paid, because the payee comes from the supplier record, and it can\'t pay more than the ', concept('guard', 'payment contract'), ' allows.'));
   root.append(statGrid([
-    { label: 'Planned payment value', value: String(plan?.planned_spend_usdc ?? '—'), unit: 'USDC', note: 'Current read-only plan, not payment authorization', icon: 'check' },
-    { label: 'Due in 30 days', value: String(forecast.due_within_horizon_usdc ?? '—'), unit: 'USDC', note: 'Includes obligations the agent cannot yet pay', icon: 'fileText' },
+    { label: 'Planned payment value', value: String(plan?.planned_spend_usdc ?? '—'), unit: 'USDC', note: 'Proposed, not authorized yet', icon: 'check' },
+    { label: 'Due in 30 days', value: String(forecast.due_within_horizon_usdc ?? '—'), unit: 'USDC', note: 'Includes invoices on hold', icon: 'fileText' },
     { label: 'Available after reserve', value: String(plan?.spendable_usdc ?? '—'), unit: 'USDC', note: `Reserve floor: ${money(forecast.reserve_floor_usdc)}`, concept: 'reserve_floor', icon: 'wallet' },
-    { label: 'Needs your attention', value: String(listed), tone: waiting ? 'warn' : 'good', note: `${attention.critical || 0} critical · ${attention.warning || 0} warning · ${notes} ${notes === 1 ? 'note' : 'notes'}`, icon: 'alert' },
+    { label: 'Needs your attention', value: String(listed), tone: waiting ? 'warn' : listed ? undefined : 'good', note: `${attention.critical || 0} critical · ${attention.warning || 0} ${attention.warning === 1 ? 'warning' : 'warnings'} · ${notes} ${notes === 1 ? 'note' : 'notes'}`, icon: 'alert' },
   ]));
+  root.append(contractLimits(forecast.guard_caps_usdc, setup?.deployment));
   if (!setup) root.append(h('p', { class: 'warn-text', role: 'status' }, 'Environment details unavailable. Payment mode must be confirmed again before submitting.'));
   const journey = demoJourney(invoices, setup?.deployment, invoiceCount);
   if (journey) root.append(h('details', { class: 'demo-guide', open: !(invoices || []).some((row) => row.invoice.id === 'demo-invoice-legitimate' && row.state === 'ERP_RECORDED') }, h('summary', {}, 'Guided demo · no on-chain funds move'), journey));
   else root.append(panel('Ready for your first payment?',
-    h('p', { class: 'muted' }, 'Check the ledger connection, verify supplier destinations, and preview policy decisions before enabling unattended payments.'),
+    h('p', { class: 'muted' }, 'Check the connection to your accounting system and the supplier wallets before you turn on automatic payments.'),
     h('a', { class: 'btn', href: '#/setup' }, 'Review setup checklist'),
   ));
 
@@ -81,7 +101,7 @@ async function renderOverview(root) {
     );
   });
   const exceptions = h('section', { class: 'card' },
-    sectionHeading({ title: 'Needs your attention', count: listed, trailing: h('a', { class: 'btn', href: '#/attention' }, 'View all') }),
+    sectionHeading({ title: 'Needs your attention', trailing: h('a', { class: 'btn', href: '#/attention' }, 'View all') }),
     rows.length ? table(['Priority', 'What needs attention', 'Invoice', 'Action'], rows) : h('p', { class: 'muted' }, 'No issues waiting on you. Open the queue to review upcoming payments.'),
   );
   const health = workerHealth(worker);
@@ -95,14 +115,8 @@ async function renderOverview(root) {
   );
   root.append(h('div', { class: 'split' }, exceptions, coverage));
 
-  const caps = forecast.guard_caps_usdc;
   root.append(h('details', { class: 'card' },
-    h('summary', {}, 'Payment safeguards & recorded activity'),
-    h('p', { class: 'muted' }, caps
-      ? `${money(caps.per_payment)} per payment · ${formatAmount(caps.epoch)} per epoch · ${formatAmount(caps.recipient_epoch)} per recipient. Fixed at deployment; refunds do not restore spent allowance.`
-      : 'No on-chain guard budgets were published by this provider. Demo values are not deployed contract limits.'),
-    caps?.paused ? badge('Guard paused', 'bad') : null,
-    h('p', { class: 'guide-note' }, 'An agent can advise, but it cannot approve an exception or choose a different recipient.'),
+    h('summary', {}, 'Recorded worker activity'),
     logPanel(activityLines(worker)),
     setup ? h('a', { href: '#/setup' }, 'Configuration & decision layer') : null,
   ));

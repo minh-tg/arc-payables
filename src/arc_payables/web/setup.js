@@ -14,16 +14,16 @@ function stateBadge(state) {
 
 async function renderSetup(root) {
   const data = await api('/setup');
-  root.append(sectionHeading({ title: 'Setup', count: (data.groups || []).length }));
+  root.append(sectionHeading({ title: 'Setup' }));
 
   const stages = [
-    ['Connect the accounting system', 'Verify the payable, supplier wallet fields and account mapping. Mock records are examples, not a verified ERPNext connection.'],
-    ['Verify the supplier destination', 'A human must verify the supplier wallet in ERPNext. An address on an invoice is never sufficient.'],
-    ['Check policy & deployment limits', 'Review the reserve floor, screening and immutable guard budgets. Run the read-only live checks below before a testnet payment.'],
-    ['Preview, then explicitly confirm', 'Evaluate one invoice in the queue. Resolve blocking evidence first, review the exact amount and destination, and verify the ledger entry afterward.'],
+    ['Connect the accounting system', 'Check that invoices, supplier wallets and accounts arrive correctly. Demo records do not test this.'],
+    ['Verify the supplier destination', 'Someone has to verify each supplier wallet in ERPNext. The address on an invoice does not count.'],
+    ['Check policy & deployment limits', 'Look at the reserve, the screening and the contract limits. Then run the live checks below.'],
+    ['Preview, then explicitly confirm', 'Evaluate one invoice in the queue and fix what blocks it. Check the amount and the payee, pay it, and look up the ledger entry.'],
   ];
   root.append(panel('First-payment checklist',
-    h('p', { class: 'muted' }, 'Configuration present does not mean an integration has been verified. Nothing in this checklist changes settings or moves funds.'),
+    h('p', { class: 'muted' }, 'Do these in order before the first real payment.'),
     h('ol', { class: 'setup-stages' }, stages.map(([title, description], index) => h('li', {}, h('span', { class: 'step-number' }, index + 1), h('div', {}, h('h3', {}, title), h('p', {}, description))))),
     h('a', { class: 'btn', href: '#/queue' }, 'Preview invoice decisions'),
   ));
@@ -32,8 +32,7 @@ async function renderSetup(root) {
     panel(
       'Configuration',
       lede(
-        'A setting that is missing is not a warning about something that might happen. It is the ',
-        'reason a named piece of the system is not working right now.',
+        'Each missing setting turns off part of the system. The tables below say which part.',
       ),
       h(
         'p',
@@ -53,7 +52,7 @@ async function renderSetup(root) {
       h(
         'p',
         { class: 'muted' },
-        'Secrets are reported as set or missing and never in full. A URL is reported as its host, because the RPC endpoints for this project carry a token in the path.',
+        'Secrets only show as set or missing. URLs show only the host, because the rest can contain a token.',
       ),
     ),
   );
@@ -130,13 +129,12 @@ async function renderSetup(root) {
     panel(
       'Live checks',
       lede(
-        'These ask the accounting system and the chain what they actually hold, rather than what the ',
-        'settings say they should. The ', concept('guard', 'guard'), ' is the contract that caps payments.',
+        'Connects to the accounting system and the chain and compares them with your settings. The ', concept('guard', 'guard'), ' is the contract that limits payments.',
       ),
       h(
         'p',
         { class: 'muted' },
-        'Reads only. Nothing is signed, sent or written. The chain check reads back the guard address, its policy signer, its payment token and every cap, and the wallet balance.',
+        'It only reads. The chain check covers the guard address, its signer, its token, every limit and the wallet balance.',
       ),
       can('operate')
         ? h('div', { class: 'credentials' }, run)
@@ -178,7 +176,7 @@ function emergencyControlsPanel(data) {
   return panel(
     'Emergency controls',
     lede(
-      'The payment guard contract carries an emergency pause control. Pausing halts settlements immediately across unattended worker passes and manual payments without altering contract caps.',
+      'Pausing the contract stops all payments through it, manual and automatic. The limits stay as they are.',
     ),
     h('p', {}, isPaused ? badge('Guard is currently paused; payments halted', 'bad') : badge('Guard is active', 'good')),
     can('operate')
@@ -194,7 +192,7 @@ function provisioningPanel() {
   return panel(
     'ERPNext provisioning',
     lede(
-      'Prepares the sandbox company, roles and demo documents that the connector needs. It writes to the ledger system, so it stays a command-line step.',
+      'Creates the sandbox company, roles and demo documents in ERPNext. This runs on the command line because it writes to your accounting system.',
     ),
     h('p', { class: 'muted' }, 'Preview first. Without --apply the command only reads and prints what it would create:'),
     h('pre', {}, "uv run arc-payables-erpnext-bootstrap --company 'Arc Demo Inc' --wallet <supplier wallet> --quantity 1 --rate 0.01 --invoice-reference <reference>"),
