@@ -538,14 +538,26 @@ class SQLiteEvidenceStore:
         evidence_snapshot: dict,
         *,
         unchanged_since: ReviewPosition | None = None,
+        reopening: dict | None = None,
     ) -> None:
         """Store a decision. With `unchanged_since`, a review_position() read earlier, the write is refused
-        if a person or another request has moved the invoice since."""
+        if a person or another request has moved the invoice since. `reopening` is the review that takes a
+        rejection back: it is stored with the decision or not at all."""
         with self._connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
             try:
                 if unchanged_since is not None and self._review_position(connection, invoice_id) != unchanged_since:
                     raise InvoiceMovedOn("The invoice changed while it was being evaluated")
+                if reopening is not None:
+                    if not self._rejection_stands(connection, invoice_id):
+                        raise InvoiceMovedOn("The rejection was taken back already")
+                    payload = {"reviewer": reopening["reviewer"], "note": reopening["note"]}
+                    if reopening.get("reviewer_identity"):
+                        self._auth_assert_not_revoked(connection, reopening["reviewer_identity"])
+                        payload["reviewer_identity"] = reopening["reviewer_identity"]
+                    self._append_event(
+                        connection, invoice_id, "HUMAN_REOPENED", self._state(connection, invoice_id), payload
+                    )
                 existing_payment = connection.execute(
                     "SELECT state FROM payments WHERE invoice_id=?", (invoice_id,)
                 ).fetchone()
@@ -701,42 +713,12 @@ class SQLiteEvidenceStore:
         reviews = json.loads(invoice["approval_json"]) if invoice and invoice["approval_json"] else []
         if not reviews or reviews[-1].get("approved"):
             return False
-        return SQLiteEvidenceStore._last_verdict(connection, invoice_id) == "HUMAN_REJECTED"
-
-    @staticmethod
-    def _last_verdict(connection: sqlite3.Connection, invoice_id: str) -> str | None:
         row = connection.execute(
             "SELECT event_type FROM audit_events WHERE invoice_id=? "
             "AND event_type IN ('HUMAN_REJECTED','HUMAN_REOPENED','DECISION_RECORDED') ORDER BY id DESC LIMIT 1",
             (invoice_id,),
         ).fetchone()
-        return row["event_type"] if row else None
-
-    def reopened_without_decision(self, invoice_id: str) -> bool:
-        """Whether a reviewer reopened this invoice and the evaluation that belongs to it is still missing."""
-        with self._connect() as connection:
-            return self._last_verdict(connection, invoice_id) == "HUMAN_REOPENED"
-
-    def record_reopening(self, invoice_id: str, review: dict) -> bool:
-        """Record that a reviewer took a rejection back. False when no rejection stands, and nothing is written."""
-        with self._connect() as connection:
-            connection.execute("BEGIN IMMEDIATE")
-            try:
-                if not self._rejection_stands(connection, invoice_id):
-                    connection.rollback()
-                    return False
-                payload = {"reviewer": review["reviewer"], "note": review["note"]}
-                if review.get("reviewer_identity"):
-                    self._auth_assert_not_revoked(connection, review["reviewer_identity"])
-                    payload["reviewer_identity"] = review["reviewer_identity"]
-                self._append_event(
-                    connection, invoice_id, "HUMAN_REOPENED", self._state(connection, invoice_id), payload
-                )
-                connection.commit()
-            except Exception:
-                connection.rollback()
-                raise
-        return True
+        return bool(row) and row["event_type"] == "HUMAN_REJECTED"
 
     def get_approval(self, invoice_id: str) -> list | None:
         with self._connect() as connection:

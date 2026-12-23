@@ -1017,7 +1017,7 @@ def test_reopening_accepts_no_exception():
         assert refused.value.code == "rejected_by_reviewer"
 
 
-def test_a_reopening_stands_when_the_evaluation_after_it_fails(monkeypatch):
+def test_a_rejection_stands_when_the_evaluation_of_its_reopening_fails(monkeypatch):
     with TemporaryDirectory() as tmp:
         settings, store, payment, workflow, invoice_id = _reviewable_match(tmp)
         workflow.approve(invoice_id, REJECTION)
@@ -1026,8 +1026,11 @@ def test_a_reopening_stands_when_the_evaluation_after_it_fails(monkeypatch):
             with pytest.raises(WorkflowError):
                 workflow.reopen(invoice_id, REOPENING)
         workflow.screener = _StubScreener(_result(ScreeningStatus.CLEAR))
+        with pytest.raises(WorkflowError) as refused:
+            workflow.evaluate(invoice_id)
+        assert refused.value.code == "rejected_by_reviewer"
 
-        assert workflow.evaluate(invoice_id)["state"] == "ELIGIBLE"
+        assert workflow.reopen(invoice_id, REOPENING)["state"] == "ELIGIBLE"
 
 
 def test_a_rejection_that_was_evaluated_away_before_reopening_existed_stays_ended():

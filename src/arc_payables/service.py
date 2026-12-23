@@ -267,12 +267,18 @@ class APWorkflow:
         decision: Any,
         context: dict[str, Any],
         unchanged_since: ReviewPosition | None = None,
+        reopening: dict[str, Any] | None = None,
     ) -> None:
         """Store a decision and bring the case in step, so a refused payment opens one as well."""
         recorded = decision.to_dict()
         state = self._state_for_decision(decision.action)
         self.store.save_evaluation(
-            invoice.id, recorded, state.value, self._snapshot(invoice, context), unchanged_since=unchanged_since
+            invoice.id,
+            recorded,
+            state.value,
+            self._snapshot(invoice, context),
+            unchanged_since=unchanged_since,
+            reopening=reopening,
         )
         self._sync_case(invoice, recorded)
         payment = self.store.get_payment(invoice.id)
@@ -297,7 +303,8 @@ class APWorkflow:
     def rejected(self, invoice_id: str) -> bool:
         """Whether a reviewer's rejection is the last word on this invoice.
 
-        Reopening or approving ends it, at once, because the evaluation that follows can fail.
+        Approving ends it at once, because the evaluation that follows can fail. Reopening ends it with its
+        evaluation.
         """
         return self.store.rejection_stands(invoice_id)
 
@@ -308,32 +315,40 @@ class APWorkflow:
         )
 
     def reopen(self, invoice_id: str, review: dict[str, Any]) -> dict[str, Any]:
-        """Take a rejection back on a reviewer's word, and evaluate the invoice again.
+        """Take a rejection back on a reviewer's word, together with a fresh evaluation.
 
         It approves nothing: every check runs on fresh evidence, and one a reviewer has to accept still
         asks for that. The caller has checked that the request comes from a reviewer. When the evidence cannot
-        be read, the reopening stands, and the same request again finishes it.
+        be read, nothing is stored and the rejection stands.
         """
-        self._invoice_or_404(invoice_id)
+        invoice = self._invoice_or_404(invoice_id)
+        position = self.store.review_position(invoice_id)
+        if not self.rejected(invoice_id):
+            raise WorkflowError(409, "not_rejected", "Only an invoice a reviewer rejected can be reopened.")
         try:
-            reopened = self.store.record_reopening(invoice_id, review)
+            context = self._load_context(invoice)
+            decision = self._decide_now(invoice, context)
+        except WorkflowError:
+            raise
+        except Exception as exc:
+            raise WorkflowError(
+                503,
+                "evidence_unavailable",
+                "The evidence could not be read, so the invoice was not reopened and stays rejected. Try again.",
+            ) from exc
+        try:
+            self._record_decision(invoice, decision, context, unchanged_since=position, reopening=review)
+        except InvoiceMovedOn as exc:
+            raise WorkflowError(
+                409,
+                "invoice_changed",
+                "The invoice changed while its checks ran, so it was not reopened. Load it again.",
+            ) from exc
         except ReviewerRevoked as exc:
             raise WorkflowError(
                 403, "reviewer_revoked", "Reviewer access changed before the reopening was recorded."
             ) from exc
-        if not reopened and not self.store.reopened_without_decision(invoice_id):
-            raise WorkflowError(409, "not_rejected", "Only an invoice a reviewer rejected can be reopened.")
-        try:
-            return self.evaluate(invoice_id)
-        except WorkflowError as exc:
-            if exc.code != "evidence_unavailable":
-                raise
-            raise WorkflowError(
-                503,
-                "evidence_unavailable",
-                "The invoice is reopened, but its evidence could not be read. Try again to run the checks; "
-                "until then it cannot be paid.",
-            ) from exc
+        return self.get_invoice(invoice_id)
 
     def _rejected_since(self, invoice_id: str, reviews: str | None) -> bool:
         """Whether a rejection arrived after `reviews` was read. If so, the invoice is held again."""

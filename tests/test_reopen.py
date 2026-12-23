@@ -62,26 +62,46 @@ def test_reopening_needs_a_reason_and_a_rejection(rejected):
     assert len([event for event in events if event["type"] == "HUMAN_REOPENED"]) == 1
 
 
-def test_a_reopening_whose_checks_could_not_run_is_finished_by_the_same_request(rejected, monkeypatch):
-    client, base = rejected["client"], f"/invoices/{rejected['legitimate_id']}"
+def test_a_reopening_whose_checks_cannot_run_leaves_the_rejection_in_place(rejected, monkeypatch):
+    client, workflow, invoice_id = rejected["client"], rejected["workflow"], rejected["legitimate_id"]
+    base = f"/invoices/{invoice_id}"
+    before = client.get(base).json()
 
     def unreachable(*_args):
         raise RuntimeError("ERPNext does not answer")
 
     with monkeypatch.context() as patched:
-        patched.setattr(rejected["workflow"], "_load_context", unreachable)
-        for _ in range(2):
-            failed = client.post(f"{base}/reopen", json=REOPEN, headers=TOKEN)
-            assert failed.status_code == 503
-            assert "is reopened" in failed.json()["error"]["message"]
-        assert client.post(f"{base}/payment").status_code >= 400
+        patched.setattr(workflow, "_load_context", unreachable)
+        failed = client.post(f"{base}/reopen", json=REOPEN, headers=TOKEN)
+    assert (failed.status_code, failed.json()["error"]["code"]) == (503, "evidence_unavailable")
+    assert client.get(base).json() == before and before["rejected"] is True
+    assert workflow.recheck_case(invoice_id)["changed"] is False
+    assert client.post(f"{base}/payment").status_code == 409
 
     finished = client.post(f"{base}/reopen", json=REOPEN, headers=TOKEN)
 
     assert (finished.status_code, finished.json()["state"]) == (200, "ELIGIBLE")
-    events = client.get(f"{base}/events").json()
-    assert len([event for event in events if event["type"] == "HUMAN_REOPENED"]) == 1
-    assert client.post(f"{base}/reopen", json=REOPEN, headers=TOKEN).status_code == 409
+    events = [event["type"] for event in client.get(f"{base}/events").json()]
+    assert events.count("HUMAN_REOPENED") == 1
+
+
+def test_a_second_rejection_while_the_checks_run_is_not_taken_back(rejected, monkeypatch):
+    workflow, invoice_id = rejected["workflow"], rejected["legitimate_id"]
+    load = workflow._load_context
+
+    def rejected_again(invoice):
+        context = load(invoice)
+        workflow.store.record_approval(
+            invoice_id, {**REJECT, "note": "Still not ours"}, rejected=workflow.store.get_decision(invoice_id)
+        )
+        return context
+
+    monkeypatch.setattr(workflow, "_load_context", rejected_again)
+    with pytest.raises(WorkflowError) as refused:
+        workflow.reopen(invoice_id, REOPEN)
+
+    assert (refused.value.status_code, refused.value.code) == (409, "invoice_changed")
+    assert workflow.rejected(invoice_id)
 
 
 def test_linking_does_not_take_a_rejection_back(rejected):
