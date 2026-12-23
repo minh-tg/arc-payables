@@ -11,6 +11,9 @@ import itertools
 import json
 from pathlib import Path
 
+import pytest
+
+from arc_payables.backup import verify_database
 from arc_payables.currency import USDCOnlyConverter
 from arc_payables.mock_adapters import MockAccountingConnector
 from arc_payables.policy import DeterministicPolicy
@@ -259,3 +262,67 @@ def test_the_verify_endpoint_reports_tampered_audit_chain_with_broken_id(tmp_pat
     assert body["ok"] is False
     assert body["first_broken_id"] == target["id"]
     assert body["reason"] == "entry_contents_do_not_match_its_hash"
+
+
+def _rewrite_without_signatures(store: SQLiteEvidenceStore, *, first: int) -> None:
+    """What someone with the database file but without the signing key can do."""
+    from arc_payables.store import _event_digest
+
+    rows = _chain_rows(store)
+    previous = rows[first]["prev_hash"]
+    with store._connect() as connection:
+        for row in rows[first:]:
+            payload = json.dumps({"forged": row["id"]}) if row is rows[first] else row["payload_json"]
+            digest = _event_digest({**row, "payload_json": payload, "prev_hash": previous})
+            event_hash = "0x" + digest.hex()
+            connection.execute(
+                "UPDATE audit_events SET payload_json=?, prev_hash=?, event_hash=?, signature=NULL, signer=NULL "
+                "WHERE id=?",
+                (payload, previous, event_hash, row["id"]),
+            )
+            previous = event_hash
+
+
+@pytest.mark.parametrize("first", [0, 2])
+def test_a_rewrite_that_drops_the_signatures_is_detected(tmp_path, first):
+    store, _, _ = _runtime(tmp_path)
+    broken = _chain_rows(store)[first]["id"]
+    _rewrite_without_signatures(store, first=first)
+
+    result = store.verify_audit_chain()
+
+    assert (result["ok"], result["reason"], result["first_broken_id"]) == (False, "signature_is_missing", broken)
+
+
+def test_an_entry_taken_out_of_the_chain_is_detected(tmp_path):
+    store, _, _ = _runtime(tmp_path)
+    last = _chain_rows(store)[-1]["id"]
+    with store._connect() as connection:
+        connection.execute("UPDATE audit_events SET event_hash=NULL, payload_json='{}' WHERE id=?", (last,))
+
+    result = store.verify_audit_chain()
+    backup = verify_database(Path(store.path))["audit"]
+
+    for report in (result, backup):
+        assert (report["ok"], report["reason"]) == (False, "unchained_entry_after_the_chain_started")
+        assert report["first_broken_id"] == last
+
+
+def test_a_backup_with_signatures_removed_part_way_is_detected(tmp_path):
+    """The backup check has no key, so it can only tell that signing stopped."""
+    store, _, _ = _runtime(tmp_path)
+    assert verify_database(Path(store.path))["audit"]["ok"]
+    _rewrite_without_signatures(store, first=2)
+    assert verify_database(Path(store.path))["audit"]["reason"] == "signature_is_missing"
+
+
+def test_the_seed_command_signs_its_entries(tmp_path, monkeypatch):
+    from arc_payables import seed
+    from arc_payables.runtime import build_workflow
+
+    settings = Settings(_env_file=None, database_path=tmp_path / "seeded.sqlite3")
+    monkeypatch.setattr(seed, "get_settings", lambda: settings)
+    monkeypatch.setattr("sys.argv", ["arc-payables-seed"])
+    seed.main()
+    result = build_workflow(settings).store.verify_audit_chain()
+    assert result["ok"] and result["signed"] == result["checked"] == 2

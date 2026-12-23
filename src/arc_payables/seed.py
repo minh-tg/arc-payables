@@ -252,7 +252,10 @@ def main() -> None:
     parser.add_argument("--db", default=None, help="Override local database path")
     args = parser.parse_args()
     settings = get_settings()
-    store = SQLiteEvidenceStore(args.db or settings.database_path)
+    # Through the workflow, so the first entries of the audit chain are signed like all others.
+    from .runtime import build_workflow
+
+    store = build_workflow(settings, store=SQLiteEvidenceStore(args.db or settings.database_path)).store
     legitimate_id, suspicious_id = seed_demo(
         store,
         invoice_currency=settings.frappe_invoice_currency or "USD",

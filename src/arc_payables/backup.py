@@ -133,9 +133,13 @@ def _audit_self_consistency(connection: sqlite3.Connection) -> dict[str, Any]:
     genesis = "0x" + "00" * 32
     expected_prev = genesis
     signed = 0
+    chained = False
     for row in rows:
         if row["event_hash"] is None:
+            if chained:
+                return {"ok": False, "reason": "unchained_entry_after_the_chain_started", "first_broken_id": row["id"]}
             continue
+        chained = True
         if row["prev_hash"] != expected_prev:
             return {"ok": False, "reason": "prev_hash_does_not_match_the_previous_entry", "first_broken_id": row["id"]}
         if row["signature"]:
@@ -147,6 +151,8 @@ def _audit_self_consistency(connection: sqlite3.Connection) -> dict[str, Any]:
                     "reason": "signature_does_not_match_the_signer_recorded_on_the_entry",
                     "first_broken_id": row["id"],
                 }
+        elif signed:
+            return {"ok": False, "reason": "signature_is_missing", "first_broken_id": row["id"]}
         expected_prev = row["event_hash"]
     return {"ok": True, "reason": None, "entries": len(rows), "signed_entries": signed, "head": expected_prev}
 

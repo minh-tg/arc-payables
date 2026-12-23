@@ -9,6 +9,11 @@ a release renames that section to the new version.
 
 ### Upgrading
 
+- `GET /audit/verify` now fails on entries without a signature. The service has always signed its entries,
+  but `arc-payables-seed` did not sign the two demo invoices it adds. A database that was filled with that command
+  before this version reports `signature_is_missing` and raises the `audit_chain_broken` alert, and its
+  backups fail if the command ran after other entries were written. Start those deployments with a new
+  database.
 - `POST /invoices/{id}/evaluate` and `/link` answer 409 `rejected_by_reviewer` for an invoice a reviewer
   rejected. Taking a rejection back now needs a reviewer: `POST /invoices/{id}/reopen` with a `note`, and
   the approval token or the approver role. It evaluates the invoice and accepts no exception.
@@ -52,6 +57,10 @@ a release renames that section to the new version.
 
 ### Fixed
 
+- Audit verification accepted entries without a signature. Someone who could write to the database file, but
+  had no signing key, could edit an entry, recompute the hashes and remove the signatures, and
+  `GET /audit/verify` still answered `ok: true`. It now reports `signature_is_missing`, and
+  `unchained_entry_after_the_chain_started` for an entry without a hash. The backup check reports both too.
 - A supplier wallet that is the deployment's own paying wallet, payment guard or token address is refused
   before the payment is authorized, with 409 `payee_is_own_address`. The payment used to be authorized
   first and then stayed in reconciliation.
