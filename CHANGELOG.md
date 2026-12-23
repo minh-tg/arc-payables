@@ -63,6 +63,9 @@ a release renames that section to the new version.
 
 ### Fixed
 
+- `arc-payables-reconcile` set up the payment provider and the signing key although it only reads. It now needs
+  the database and the RPC endpoint only, so it also runs after a key was lost or withdrawn. A database of
+  another Arc network exits with 2 instead of 1, the code for a disagreement between the books and the chain.
 - With 1,000 sign-ins waiting to be finished, `/auth/login` answered with a bare 500. It now answers 503 with
   the code `login_capacity` and says to try again in a few minutes.
 - The README and the docs said a compromised server could not spend past the guard's caps. The caps only

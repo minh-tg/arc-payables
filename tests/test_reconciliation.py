@@ -679,6 +679,36 @@ def test_the_cli_report_does_not_claim_a_block_range_that_was_never_searched(tmp
     assert "None" not in rendered
 
 
+@pytest.mark.parametrize("provider", ["circle", "local"])
+def test_the_cli_compares_a_signed_history_without_any_key(tmp_path, monkeypatch, capsys, provider):
+    """It signs nothing, and it is needed most when a key was lost or withdrawn."""
+    workflow, store, invoice_id = _workflow(tmp_path)
+    store.set_audit_signer(workflow.signer)
+    payment = _settle(workflow, invoice_id)
+    settings = _settings(
+        tmp_path,
+        payment_provider=provider,
+        circle_guard_address=GUARD,
+        local_payment_private_key=None,
+        permit_signing_private_key=None,
+    )
+    monkeypatch.setattr(reconcile_module, "get_settings", lambda: settings)
+    monkeypatch.setattr(reconcile_module, "RpcClient", lambda _url: StubRpc(logs=[_log(payment)]))
+    entries = len(store.events(invoice_id))
+
+    assert reconcile_module.main([]) == 0
+    assert "every recorded payment is accounted for" in capsys.readouterr().out
+    assert len(store.events(invoice_id)) == entries
+
+
+def test_the_cli_refuses_a_database_of_another_network(tmp_path, monkeypatch, capsys):
+    _, store, _ = _workflow(tmp_path)
+    settings = _settings(tmp_path, **_MAINNET)
+    monkeypatch.setattr(reconcile_module, "get_settings", lambda: settings)
+    assert reconcile_module.main([]) == 2, "1 would mean that the books and the chain disagree"
+    assert "belongs to Arc Testnet" in capsys.readouterr().err
+
+
 def test_the_cli_report_names_the_range_and_the_severity(tmp_path):
     from arc_payables.reconcile import _format
 
