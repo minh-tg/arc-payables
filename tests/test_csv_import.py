@@ -555,14 +555,33 @@ def test_an_invoice_someone_else_records_meanwhile_does_not_stop_the_others(empt
     assert (result["imported"], result["states"]) == (1, {"HELD": 1})
 
 
-def test_a_number_used_again_years_later_in_another_spelling_is_accepted(empty):
+def test_a_number_used_again_years_later_is_accepted_once_the_old_invoice_is_paid(empty):
+    """Until then the duplicate check would hold the old one for good, because of the new one."""
+    workflow = empty["workflow"]
+    header = "invoice_number,supplier,amount,due_date,invoice_date,supplier_wallet,wallet_verified\n"
+    old = f"A-1,N,1.00,2020-02-01,2020-01-01,{WALLET},yes\n"
+    new = f"A1,N,1.00,{TODAY},{TODAY},{WALLET},yes\n"
+    assert _problems(empty, header + old + new) == [(3, "invoice_number")]
+    assert _problems(empty, header + new + old) == [(3, "invoice_number")]
+    (invoice_id,) = _import(empty, header + old)["invoice_ids"]
+    assert _problems(empty, header + new) == [(2, "invoice_number")]
+
+    failing = [c["code"] for c in empty["store"].get_decision(invoice_id)["policy_checks"] if not c["passed"]]
+    workflow.approve(invoice_id, {"reviewer": "Ana", "approved": True, "note": "x", "acknowledged_checks": failing})
+    workflow.submit_payment(invoice_id)
+
+    assert _import(empty, header + new)["states"] == {"ESCALATED": 1}
+    assert _problems(empty, header + new.replace("A1,", "A 1,")) == [(2, "invoice_number")]
+
+
+def test_two_old_invoices_are_compared_as_the_duplicate_check_does_it(empty):
     header = "invoice_number,supplier,amount,due_date,invoice_date\n"
-    old, new = "A-1,N,1.00,2020-02-01,2020-01-01\n", f"A1,N,1.00,{TODAY},{TODAY}\n"
-    assert _problems(empty, header + old + new) == []
-    _import(empty, header + old)
-    assert _problems(empty, header + new) == []
-    _import(empty, header + new)
-    assert _problems(empty, header + f"A 1,N,1.00,{TODAY},{TODAY}\n") == [(2, "invoice_number")]
+    rows = "A-1,N,1.00,2020-02-01,2020-01-01\nA1,N,2.00,2022-02-01,2022-01-01\n"
+    assert _problems(empty, header + rows) == []
+    result = _import(empty, header + rows)
+    for invoice_id in result["invoice_ids"]:
+        checks = empty["store"].get_decision(invoice_id)["policy_checks"]
+        assert "duplicate_number_same_supplier" not in {check["code"] for check in checks if not check["passed"]}
 
 
 def test_only_what_the_check_showed_is_imported(empty):
