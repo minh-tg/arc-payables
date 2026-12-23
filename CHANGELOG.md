@@ -52,6 +52,8 @@ a release renames that section to the new version.
 
 ### Fixed
 
+- The duplicate check skipped invoices dated in the future, so one bill recorded under two spellings of its
+  number, such as `INV-1` and `INV-001`, could be paid twice. Both are now held.
 - Outside UTC, a payment could be dated a day off. West of UTC, evening payments were left out of the
   unusual-amount check until midnight. East of UTC, morning payments were booked to the day before,
   which at the start of a month is the wrong period. The check now uses the server's local day (`TZ`),

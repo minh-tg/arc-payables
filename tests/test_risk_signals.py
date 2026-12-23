@@ -166,6 +166,17 @@ def test_duplicate_number_look_back_window_boundary(runtime):
     assert _check(_evaluate(runtime, _history_with_invoice_state(too_old)), "duplicate_number_same_supplier") is None
 
 
+def test_a_duplicate_dated_in_the_future_is_held_too(runtime):
+    postdated = replace(
+        runtime["invoice"],
+        id="postdated",
+        invoice_number="acme inv 2026 001",
+        invoice_date=TODAY + timedelta(days=1),
+    )
+    check = _check(_evaluate(runtime, _history_with_invoice_state(postdated)), "duplicate_number_same_supplier")
+    assert check is not None and check.passed is False
+
+
 def test_a_reviewer_acknowledgement_cannot_clear_the_duplicate_hold(runtime):
     invoice = runtime["invoice"]
     earlier = replace(

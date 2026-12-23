@@ -418,8 +418,8 @@ def _duplicate_number_checks(
 
     A live or paid record for the same supplier is a hard hold, and a reviewer cannot clear it.
     Cancelled and otherwise non-payable records are ignored. Another supplier is an advisory note;
-    different suppliers may legitimately use the same number. Only invoices dated inside `risk_duplicate_window_days`
-    are compared, so a legitimate annual number reused years later is not held.
+    different suppliers may legitimately use the same number. Invoices dated more than `risk_duplicate_window_days`
+    ago are not compared, so a legitimate annual number reused years later is not held. One dated in the future is.
     """
     target = normalize_invoice_number(invoice.invoice_number)
     if not target:
@@ -431,7 +431,7 @@ def _duplicate_number_checks(
     for candidate in history.other_invoices:
         if normalize_invoice_number(candidate.invoice_number) != target:
             continue
-        if not 0 <= (today - candidate.invoice_date).days <= window:
+        if (today - candidate.invoice_date).days > window:
             continue
         if candidate.supplier_id == invoice.supplier_id:
             if states.get(candidate.id, "").upper() in DUPLICATE_LIVE_STATES:
