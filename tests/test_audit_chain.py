@@ -304,7 +304,7 @@ def test_an_entry_taken_out_of_the_chain_is_detected(tmp_path):
     backup = verify_database(Path(store.path))["audit"]
 
     for report in (result, backup):
-        assert (report["ok"], report["reason"]) == (False, "unchained_entry_after_the_chain_started")
+        assert (report["ok"], report["reason"]) == (False, "entry_is_not_in_the_chain")
         assert report["first_broken_id"] == last
 
 
@@ -326,3 +326,30 @@ def test_the_seed_command_signs_its_entries(tmp_path, monkeypatch):
     seed.main()
     result = build_workflow(settings).store.verify_audit_chain()
     assert result["ok"] and result["signed"] == result["checked"] == 2
+
+
+def test_a_history_with_all_hashes_cleared_is_detected(tmp_path):
+    store, _, suspicious_id = _runtime(tmp_path)
+    first = _chain_rows(store)[0]["id"]
+    with store._connect() as connection:
+        connection.execute(
+            "UPDATE audit_events SET event_hash=NULL, prev_hash=NULL, signature=NULL, signer=NULL, payload_json='{}'"
+        )
+    for _ in range(2):
+        result = store.verify_audit_chain()
+        assert (result["ok"], result["reason"]) == (False, "entry_is_not_in_the_chain")
+        assert result["first_broken_id"] == first
+        _evaluate_suspicious(store, suspicious_id)
+
+
+@pytest.mark.parametrize("live", [{"payment_provider": "local"}, {"accounting_provider": "frappe"}])
+def test_the_seed_command_refuses_a_live_deployment(tmp_path, monkeypatch, capsys, live):
+    from arc_payables import seed
+
+    path = tmp_path / "live.sqlite3"
+    monkeypatch.setattr(seed, "get_settings", lambda: Settings(_env_file=None, database_path=path, **live))
+    monkeypatch.setattr("sys.argv", ["arc-payables-seed"])
+    with pytest.raises(SystemExit):
+        seed.main()
+    assert "only for a mock deployment" in capsys.readouterr().err
+    assert not path.exists()

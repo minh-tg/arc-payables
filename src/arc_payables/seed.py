@@ -252,6 +252,10 @@ def main() -> None:
     parser.add_argument("--db", default=None, help="Override local database path")
     args = parser.parse_args()
     settings = get_settings()
+    if (settings.network.name, settings.payment_provider, settings.accounting_provider) != ("testnet", "mock", "mock"):
+        parser.error(
+            "Demo records are only for a mock deployment: testnet, PAYMENT_PROVIDER and ACCOUNTING_PROVIDER=mock."
+        )
     # Through the workflow, so the first entries of the audit chain are signed like all others.
     from .runtime import build_workflow
 

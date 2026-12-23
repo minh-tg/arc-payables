@@ -53,7 +53,7 @@ CHAIN_REASON_PHRASES = {
     "signature_is_not_from_the_configured_signer": "signature mismatch",
     "recorded_signer_is_not_the_configured_signer": "signer mismatch",
     "signature_is_missing": "signature missing",
-    "unchained_entry_after_the_chain_started": "entry outside the chain",
+    "entry_is_not_in_the_chain": "entry outside the chain",
 }
 
 

@@ -482,10 +482,10 @@ AUDIT: dict[str, dict[str, Any]] = {
     ),
     "signature_is_missing": _row(
         "The entry has no signature, although every entry is signed when it is written.",
-        "Someone may have changed the entry and removed the signature. Demo invoices added by arc-payables-seed before version 0.2.0 are unsigned too.",
+        "Someone may have changed the entry and removed the signature. Demo invoices added by arc-payables-seed in version 0.2.0 or earlier are unsigned too.",
     ),
-    "unchained_entry_after_the_chain_started": _row(
-        "An entry without a hash follows entries that have one.",
+    "entry_is_not_in_the_chain": _row(
+        "The entry has no hash, although every entry gets one when it is written.",
         "The entry was added or changed outside the service. Check who can write to the database file.",
     ),
     "prev_hash_does_not_match_the_previous_entry": _row(

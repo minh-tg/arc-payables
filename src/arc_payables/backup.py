@@ -137,7 +137,7 @@ def _audit_self_consistency(connection: sqlite3.Connection) -> dict[str, Any]:
     for row in rows:
         if row["event_hash"] is None:
             if chained:
-                return {"ok": False, "reason": "unchained_entry_after_the_chain_started", "first_broken_id": row["id"]}
+                return {"ok": False, "reason": "entry_is_not_in_the_chain", "first_broken_id": row["id"]}
             continue
         chained = True
         if row["prev_hash"] != expected_prev:

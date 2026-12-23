@@ -1298,9 +1298,11 @@ class SQLiteEvidenceStore:
 
         for row in rows:
             if row["event_hash"] is None:
-                if checked:
-                    return failure("unchained_entry_after_the_chain_started", row["id"])
-                # Written before the chain existed: reported, never counted as verified.
+                if checked or accepted:
+                    # The service has signed entries for as long as it has chained them. Skipping entries without
+                    # a hash would let someone clear all hashes and start over.
+                    return failure("entry_is_not_in_the_chain", row["id"])
+                # Nothing to check against without a key: reported, never counted as verified.
                 unchained += 1
                 continue
             problem = self._chain_problem(row, expected_prev)

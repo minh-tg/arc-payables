@@ -9,6 +9,8 @@ a release renames that section to the new version.
 
 ### Upgrading
 
+- `arc-payables-seed` refuses to run unless the network is testnet and the payment and accounting providers
+  are `mock`.
 - `GET /audit/verify` now fails on entries without a signature. The service has always signed its entries,
   but `arc-payables-seed` did not sign the two demo invoices it adds. A database that was filled with that command
   before this version reports `signature_is_missing` and raises the `audit_chain_broken` alert, and its
@@ -59,8 +61,9 @@ a release renames that section to the new version.
 
 - Audit verification accepted entries without a signature. Someone who could write to the database file, but
   had no signing key, could edit an entry, recompute the hashes and remove the signatures, and
-  `GET /audit/verify` still answered `ok: true`. It now reports `signature_is_missing`, and
-  `unchained_entry_after_the_chain_started` for an entry without a hash. The backup check reports both too.
+  `GET /audit/verify` still answered `ok: true`. Clearing the hashes as well worked too. It now reports
+  `signature_is_missing` or `entry_is_not_in_the_chain`. The backup check has no key, so it only notices when
+  signing or hashing stops part way through the history.
 - A supplier wallet that is the deployment's own paying wallet, payment guard or token address is refused
   before the payment is authorized, with 409 `payee_is_own_address`. The payment used to be authorized
   first and then stayed in reconciliation.
