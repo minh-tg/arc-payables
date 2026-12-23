@@ -10,7 +10,7 @@ from contextlib import contextmanager
 from dataclasses import asdict
 from datetime import UTC, date, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 from .domain import InvoiceLine, InvoiceRecord, WorkflowState, utcnow
 from .security import recover_digest_signer
@@ -140,6 +140,14 @@ def payment_progress(payment: dict) -> tuple:
             "resume_decisions",
         )
     )
+
+
+class ReviewPosition(NamedTuple):
+    """Where an invoice stood when it was read: enough to notice that a person or a request moved it."""
+
+    state: str | None
+    reviews: str | None
+    decision: str | None
 
 
 class InvoiceMovedOn(ValueError):
@@ -505,15 +513,17 @@ class SQLiteEvidenceStore:
             row = connection.execute("SELECT evidence_snapshot_json FROM invoices WHERE id=?", (invoice_id,)).fetchone()
         return json.loads(row["evidence_snapshot_json"]) if row and row["evidence_snapshot_json"] else None
 
-    def review_position(self, invoice_id: str) -> tuple[str | None, str | None]:
-        """The invoice's state and approvals as stored: what a reviewer's decision changes."""
+    def review_position(self, invoice_id: str) -> ReviewPosition:
+        """The invoice's state, approvals and decision as stored, to hand back with a later write."""
         with self._connect() as connection:
             return self._review_position(connection, invoice_id)
 
     @staticmethod
-    def _review_position(connection: sqlite3.Connection, invoice_id: str) -> tuple[str | None, str | None]:
-        row = connection.execute("SELECT state,approval_json FROM invoices WHERE id=?", (invoice_id,)).fetchone()
-        return (row["state"], row["approval_json"]) if row else (None, None)
+    def _review_position(connection: sqlite3.Connection, invoice_id: str) -> ReviewPosition:
+        row = connection.execute(
+            "SELECT state,approval_json,decision_json FROM invoices WHERE id=?", (invoice_id,)
+        ).fetchone()
+        return ReviewPosition(*row) if row else ReviewPosition(None, None, None)
 
     def save_evaluation(
         self,
@@ -522,7 +532,7 @@ class SQLiteEvidenceStore:
         state: str,
         evidence_snapshot: dict,
         *,
-        unchanged_since: tuple[str | None, str | None] | None = None,
+        unchanged_since: ReviewPosition | None = None,
     ) -> None:
         """Store a decision. With `unchanged_since`, a review_position() read earlier, the write is refused
         if a person or another request has moved the invoice since."""
@@ -992,7 +1002,7 @@ class SQLiteEvidenceStore:
         *,
         expected_payment_id: str | None = None,
         unchanged_since: dict | None = None,
-        reviewed_as: tuple[str | None, str | None] | None = None,
+        reviewed_as: ReviewPosition | None = None,
     ) -> None:
         """Merge `updates` into the invoice's payment. `unchanged_since` is the payment as the caller read
         it: the write is refused if another request has moved that payment on in the meantime. `reviewed_as`
@@ -1011,7 +1021,10 @@ class SQLiteEvidenceStore:
                 record = json.loads(row["record_json"])
                 if unchanged_since is not None and payment_progress(record) != payment_progress(unchanged_since):
                     raise PaymentAttemptChanged("Another request moved this payment on before this update")
-                if reviewed_as is not None and self._review_position(connection, invoice_id)[1] != reviewed_as[1]:
+                if (
+                    reviewed_as is not None
+                    and self._review_position(connection, invoice_id).reviews != reviewed_as.reviews
+                ):
                     raise PaymentAttemptChanged("A reviewer decided on the invoice before this update")
                 record.update(updates)
                 record["state"] = state

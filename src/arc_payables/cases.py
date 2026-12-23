@@ -172,12 +172,16 @@ def current_items(items: list[dict[str, Any]], reviewable: frozenset[str]) -> li
     ]
 
 
-def case_payload(row: dict[str, Any], items: list[dict[str, Any]], events: list[dict[str, Any]]) -> dict[str, Any]:
+def case_payload(
+    row: dict[str, Any], items: list[dict[str, Any]], events: list[dict[str, Any]], *, rejected: bool = False
+) -> dict[str, Any]:
     """The case as the API returns it. Only these fields, so the console has one shape to read."""
     draft_json = row.get("draft_json")
     return {
         "invoice_id": row["invoice_id"],
         "status": row["status"],
+        # The worker leaves a rejected invoice alone, so its case waits for a person and not for a recheck.
+        "rejected": rejected,
         "opened_at": row["opened_at"],
         "last_checked_at": row["last_checked_at"],
         "items": [
@@ -192,8 +196,9 @@ def case_payload(row: dict[str, Any], items: list[dict[str, Any]], events: list[
             for item in items
         ],
         # A draft stored by an older version can still ask for a flagged supplier's record to be
-        # corrected, and an unchanged case keeps its draft, so the rule applies on reading too.
-        "draft": json.loads(draft_json) if draft_json and not _screening_flagged(items) else None,
+        # corrected, and an unchanged case keeps its draft, so the rule applies on reading too. A draft
+        # asks for a correction so that the next check passes, and a rejected invoice has no next check.
+        "draft": json.loads(draft_json) if draft_json and not rejected and not _screening_flagged(items) else None,
         "events": [{"type": event["type"], "at": event["at"], "detail": event["detail"]} for event in events],
     }
 

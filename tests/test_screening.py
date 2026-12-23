@@ -1074,6 +1074,45 @@ def test_a_rejected_invoice_is_not_planned_or_forecast_as_payable():
         assert invoice_id in [entry.invoice_id for entry in PaymentPrioritiser(workflow).plan().ordered]
 
 
+def test_a_rejected_case_is_not_stamped_as_rechecked():
+    with TemporaryDirectory() as tmp:
+        settings, store, payment, workflow, invoice_id = _reviewable_match(tmp)
+        assert workflow.get_case(invoice_id)["rejected"] is False
+        assert workflow.approve(invoice_id, REJECTION)["rejected"] is True
+        checked = store.case_row(invoice_id)["last_checked_at"]
+
+        _pass_alerts(workflow)
+
+        case = workflow.get_case(invoice_id)
+        assert case["rejected"] is True and case["draft"] is None
+        assert case["last_checked_at"] == checked
+
+
+def test_a_slow_recheck_does_not_replace_a_newer_decision(monkeypatch):
+    """Both end escalated and nobody reviewed anything, so only the decision itself tells them apart."""
+    with TemporaryDirectory() as tmp:
+        settings, store, payment, workflow, invoice_id = _reviewable_match(tmp)
+        settings.min_reserve_usdc = Decimal("1000000")
+        workflow.evaluate(invoice_id)
+        settings.min_reserve_usdc = Decimal("2000000")
+        settings.screening_positive_match_policy = "block"
+        decide = workflow._decide_now
+
+        def evaluated_meanwhile(invoice, context):
+            stale = decide(invoice, context)
+            monkeypatch.setattr(workflow, "_decide_now", decide)
+            settings.min_reserve_usdc = Decimal("0")
+            assert workflow.evaluate(invoice_id)["state"] == "ESCALATED"
+            return stale
+
+        monkeypatch.setattr(workflow, "_decide_now", evaluated_meanwhile)
+        workflow.recheck_case(invoice_id)
+
+        failing = [c["code"] for c in store.get_decision(invoice_id)["policy_checks"] if not c["passed"]]
+        assert "cash_reserve" not in failing
+        assert "cash_reserve" not in [item["check_code"] for item in store.case_items(invoice_id)]
+
+
 def test_a_rejected_invoice_whose_payment_closed_takes_no_action_from_every_pass():
     with TemporaryDirectory() as tmp:
         settings, store, payment, workflow, invoice_id = _withheld_then_rejected(tmp)

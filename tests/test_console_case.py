@@ -125,6 +125,39 @@ assert.ok(!both.includes('record the missing receipt') && !both.includes('PR-1')
     )
 
 
+@pytest.mark.skipif(NODE is None, reason="node is required for console behavior checks")
+def test_a_rejected_case_does_not_promise_a_recheck(tmp_path):
+    _run(
+        tmp_path,
+        _case_card_harness("""
+const words = (rejected) => collect(caseCard({
+  invoice_id: 'inv-1', status: 'open', rejected, last_checked_at: null, events: [],
+  items: [{check_code: 'receipt_match', detail: 'Short', fix: 'source_record', source_type: 'Purchase Receipt', source_id: 'PR-1', owner_role: 'Receiving'}],
+}, true)).texts.join(' ');
+assert.ok(words(false).includes('The worker rechecks on its next pass'));
+assert.ok(!words(true).includes('rechecks on its next pass') && !words(true).includes('by the worker yet'));
+assert.ok(words(true).includes('a person has to re-evaluate the evidence'));
+"""),
+    )
+
+
+@pytest.mark.skipif(NODE is None, reason="node is required for console behavior checks")
+def test_a_rejected_invoice_offers_approval_only_where_the_form_is_shown(tmp_path):
+    source = (WEB / "invoice.js").read_text()
+    _run(
+        tmp_path,
+        PRELUDE
+        + _function(source, "nextActionText")
+        + """
+const text = (approve, approval) => nextActionText(
+  { state: 'HELD', rejected: true, payment: null, decision: { reason: 'x' } }, { blocking: approve ? [] : [{ code: 'receipt_match' }], approve }, false, approval);
+assert.ok(text(true, 'token').includes('or approves it below'));
+assert.ok(text(false, 'token').endsWith('re-evaluates the evidence.'));
+assert.ok(text(true, 'off').endsWith('re-evaluates the evidence.'));
+""",
+    )
+
+
 @pytest.mark.skipif(NODE is None, reason="node is required for console behavior tests")
 def test_a_cleared_case_is_neutral_and_says_it_is_not_an_approval(tmp_path):
     _run(
