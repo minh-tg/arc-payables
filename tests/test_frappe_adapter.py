@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 from datetime import UTC, date, datetime
 from decimal import Decimal
+from importlib.metadata import requires
 from urllib.parse import unquote
 from zoneinfo import ZoneInfo
 
@@ -811,10 +812,14 @@ def test_entries_are_booked_on_the_day_the_money_moved_not_the_day_of_the_retry(
 @pytest.mark.parametrize(
     "answer,booked",
     [
-        ({"message": {"time_zone": "Asia/Tokyo"}}, "2026-11-01"),
-        ({"message": {"time_zone": "America/New_York"}}, "2026-10-31"),
-        ({"message": {"time_zone": "Not/AZone"}}, "2026-10-30"),
-        (None, "2026-10-30"),
+        (httpx.Response(200, json={"message": {"time_zone": "Asia/Tokyo"}}), "2026-11-01"),
+        (httpx.Response(200, json={"message": {"time_zone": "US/Eastern"}}), "2026-10-31"),
+        (httpx.Response(200, json={"message": {"time_zone": "Not/AZone"}}), "2026-10-30"),
+        (httpx.Response(200, json={"message": {}}), "2026-10-30"),
+        (httpx.Response(200, text="<html>proxy</html>"), "2026-10-30"),
+        (httpx.Response(403, json={}), "2026-10-30"),
+        (httpx.Response(417, json={}), "2026-10-30"),
+        (httpx.Response(500, json={}), "2026-10-30"),
     ],
 )
 def test_entries_are_booked_on_the_sites_calendar_whatever_this_server_uses(answer, booked):
@@ -823,12 +828,10 @@ def test_entries_are_booked_on_the_sites_calendar_whatever_this_server_uses(answ
     fee_entries: dict[str, dict] = {}
     counters = {"create": 0, "submit": 0, "fee_create": 0}
     ledger = _payment_handler(entries, counters, fee_entries=fee_entries)
-    asked = []
 
     def handler(request: httpx.Request) -> httpx.Response:
         if _path(request) == "/api/method/frappe.client.get_time_zone":
-            asked.append(1)
-            return httpx.Response(200, json=answer) if answer else httpx.Response(403, json={})
+            return answer
         return ledger(request)
 
     connector = FrappeAccountingConnector(_settings(), httpx.Client(transport=httpx.MockTransport(handler)))
@@ -848,14 +851,44 @@ def test_entries_are_booked_on_the_sites_calendar_whatever_this_server_uses(answ
 
     assert entries["PE-1"]["posting_date"] == booked
     assert fee_entries["JV-1"]["posting_date"] == booked
-    assert len(asked) == 1
+
+
+def test_a_failed_zone_lookup_is_not_remembered(monkeypatch):
+    connector = FrappeAccountingConnector(_settings())
+    answers = [FrappeAdapterError(404, "REST request"), {"message": {"time_zone": "Asia/Tokyo"}}]
+
+    def request(*_args, **_kwargs):
+        answer = answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(connector, "_request", request)
+    settled = date(2026, 10, 31), datetime(2026, 10, 31, 20, tzinfo=UTC)
+    assert connector._ledger_day(*settled) == "2026-10-31"
+    assert connector._ledger_day(*settled) == "2026-11-01"
+
+
+def test_the_sites_own_today_is_the_latest_booking_day(monkeypatch):
+    connector = FrappeAccountingConnector(_settings())
+    zone = ZoneInfo("Etc/GMT+12")
+    monkeypatch.setattr(connector, "_site_zone", lambda: zone)
+    assert connector._ledger_day(None, datetime(2999, 1, 1, tzinfo=UTC)) == datetime.now(zone).date().isoformat()
+
+
+def test_old_zone_names_resolve_without_the_systems_zone_files():
+    """The container's system files leave out names such as US/Eastern, which ERPNext sites still use."""
+    import zoneinfo
+
+    assert any(line.startswith("tzdata") for line in requires("arc-payables") or [])
+    zoneinfo.reset_tzpath(to=[])
+    try:
+        assert zoneinfo.ZoneInfo.no_cache("US/Eastern").key == "US/Eastern"
+    finally:
+        zoneinfo.reset_tzpath()
 
 
 def test_a_settlement_date_in_the_future_is_never_posted():
-    connector = FrappeAccountingConnector(_settings(), httpx.Client(transport=httpx.MockTransport(lambda _r: None)))
-    connector._zone, connector._zone_known = ZoneInfo("Etc/GMT+12"), True
-    site_today = datetime.now(ZoneInfo("Etc/GMT+12")).date()
-    assert connector._ledger_day(None, datetime(2999, 1, 1, tzinfo=UTC)) == site_today.isoformat()
     assert FrappeAccountingConnector._booking_date(date(2999, 1, 1)) == date.today().isoformat()
     assert FrappeAccountingConnector._booking_date(None) == date.today().isoformat()
 

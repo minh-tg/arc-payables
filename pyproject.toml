@@ -19,6 +19,7 @@ dependencies = [
     "pycryptodome>=3.22",
     "pydantic-settings>=2.7",
     "PyJWT[crypto]>=2.10,<3",
+    "tzdata>=2025.2",
     "uvicorn>=0.34",
 ]
 

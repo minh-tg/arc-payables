@@ -68,6 +68,7 @@ dependencies = [
     { name = "pycryptodome" },
     { name = "pydantic-settings" },
     { name = "pyjwt", extra = ["crypto"] },
+    { name = "tzdata" },
     { name = "uvicorn" },
 ]
 
@@ -94,6 +95,7 @@ requires-dist = [
     { name = "pycryptodome", specifier = ">=3.22" },
     { name = "pydantic-settings", specifier = ">=2.7" },
     { name = "pyjwt", extras = ["crypto"], specifier = ">=2.10,<3" },
+    { name = "tzdata", specifier = ">=2025.2" },
     { name = "uvicorn", specifier = ">=0.34" },
 ]
 

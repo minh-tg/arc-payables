@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 from typing import Any
@@ -51,6 +52,9 @@ def create_accounting_connector(settings, store) -> FrappeAccountingConnector:
     return FrappeAccountingConnector(settings)
 
 
+logger = logging.getLogger(__name__)
+
+
 class FrappeAdapterError(RuntimeError):
     def __init__(self, status_code: int | None, operation: str, *, uncertain: bool | None = None):
         self.status_code = status_code
@@ -76,8 +80,6 @@ class FrappeAccountingConnector:
         self.base_url = (settings.frappe_url or "").rstrip("/")
         self.client = client or httpx.Client(timeout=settings.frappe_timeout_seconds)
         self._verified_api_user = False
-        self._zone: ZoneInfo | None = None
-        self._zone_known = False
 
     @property
     def simulated(self) -> bool:
@@ -562,25 +564,24 @@ class FrappeAccountingConnector:
         return self._booking_date(settled_at.astimezone(zone).date(), datetime.now(zone).date())
 
     def _site_zone(self) -> ZoneInfo | None:
-        """The site's time zone, read once. None when ERPNext does not state one this server knows.
+        """The site's time zone, or None when ERPNext does not state one this server knows.
 
-        An unreachable site raises, as the write that follows would.
+        Asked for every entry, because an answer kept for the life of the process could be a passing error.
+        The money has already moved, so an answer that is no use must not stop the entry: the write that
+        follows decides that. Only an unreachable site raises, as that write would.
         """
-        if self._zone_known:
-            return self._zone
         try:
             message = self._request("GET", "/api/method/frappe.client.get_time_zone").get("message")
         except FrappeAdapterError as exc:
-            if exc.status_code not in {403, 404}:
+            if exc.status_code is None:
                 raise
             message = None
         name = message.get("time_zone") if isinstance(message, dict) else message
         try:
-            self._zone = ZoneInfo(str(name).strip()) if name else None
+            return ZoneInfo(str(name or "").strip())
         except (ValueError, OSError, LookupError):
-            self._zone = None
-        self._zone_known = True
-        return self._zone
+            logger.warning("ERPNext did not state a known time zone; booking on this server's calendar day")
+            return None
 
     @staticmethod
     def _booking_date(settled_on: date | None, today: date | None = None) -> str:
