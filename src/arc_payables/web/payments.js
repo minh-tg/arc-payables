@@ -11,18 +11,18 @@ import { actionButton, api, apiKey, badge, can, concept, explain, h, humanizeCod
 function reconciliationPanel() {
   const feedback = h('div', { role: 'status', 'aria-live': 'polite' });
   const resultHost = h('div', {});
-  const run = actionButton('Reconcile with the chain', async () => {
+  const run = actionButton('Compare now', async () => {
     const report = await api('/reconciliation/run', { method: 'POST' });
     resultHost.replaceChildren(...reconciliationResult(report));
   }, feedback, { class: 'btn-primary' });
   return panel(
-    'Reconcile with the chain',
+    'Compare with the blockchain',
     lede(
-      'Compares every recorded payment with what the contract settled on the chain. It only reads. Run it after automatic payments and before you close a period.',
+      'Checks that every payment listed here exists on the blockchain, and the other way round. Run it before you close a month.',
     ),
     can('operate')
       ? h('div', { class: 'credentials' }, run)
-      : h('p', { class: 'muted' }, 'Operator role required to run reconciliation.'),
+      : h('p', { class: 'muted' }, 'Only operators can run this.'),
     feedback,
     resultHost,
   );
@@ -32,18 +32,18 @@ function reconciliationResult(report) {
   const coverage = report.coverage || {};
   const fromBlock = coverage.complete_from_block;
   const searched = fromBlock === 0
-    ? 'block 0, so an absent settlement is proven absent'
-    : 'a bounded or unstated range, so an absent settlement is not proof of absence';
+    ? 'the whole blockchain history'
+    : 'only part of the blockchain history, so a missing payment may still exist';
   const summary = report.blocking
-    ? badge(`${report.blocking} blocking finding(s)`, 'bad')
-    : badge('no blocking disagreement', 'good');
+    ? badge(`${report.blocking} ${report.blocking === 1 ? 'problem' : 'problems'}`, 'bad')
+    : badge('Everything matches', 'good');
   const facts = h(
     'dl',
     { class: 'facts' },
     h('dt', {}, 'Provider'), h('dd', {}, coverage.provider || '—'),
-    h('dt', {}, 'Guard'), h('dd', { class: 'mono' }, coverage.guard_address || '—'),
-    h('dt', {}, 'Records compared'), h('dd', {}, String(report.records)),
-    h('dt', {}, 'Settlement events seen'), h('dd', {}, String(report.observations)),
+    h('dt', {}, 'Contract'), h('dd', { class: 'mono' }, coverage.guard_address || '—'),
+    h('dt', {}, 'Payments here'), h('dd', {}, String(report.records)),
+    h('dt', {}, 'Payments on the blockchain'), h('dd', {}, String(report.observations)),
     h('dt', {}, 'Searched'), h('dd', {}, searched),
   );
   const findingRows = (report.findings || []).map((item) =>
@@ -51,9 +51,9 @@ function reconciliationResult(report) {
       'tr',
       {},
       h('td', {}, badge(item.severity, item.severity === 'blocking' ? 'bad' : 'warn')),
-      h('td', {}, item.kind),
+      h('td', {}, humanizeCode(item.kind)),
       h('td', {}, item.detail),
-      h('td', {}, item.invoice_id ? h('a', { href: `#/payments/${encodeURIComponent(item.invoice_id)}` }, 'Open report') : '—'),
+      h('td', {}, item.invoice_id ? h('a', { href: `#/payments/${encodeURIComponent(item.invoice_id)}` }, 'Open') : '—'),
       h(
         'td',
         {},
@@ -64,11 +64,11 @@ function reconciliationResult(report) {
     ),
   );
   return [
-    h('p', {}, summary, h('span', { class: 'muted' }, ` ${report.review} for review`)),
+    h('p', {}, summary, h('span', { class: 'muted' }, report.review ? ` ${report.review} to look at` : '')),
     facts,
     findingRows.length
-      ? table(['Severity', 'Kind', 'Detail', 'Payment', 'Transaction'], findingRows)
-      : h('p', { class: 'muted' }, 'Nothing to report: every recorded payment is accounted for.'),
+      ? table(['Severity', 'Problem', 'Details', 'Payment', 'Transaction'], findingRows)
+      : h('p', { class: 'muted' }, 'No differences found.'),
   ];
 }
 
@@ -92,10 +92,10 @@ function outcomeBadge(item) {
 
 function filters(state, onPick) {
   const options = [
-    ['all', 'Everything'],
-    ['settled', 'Settled and recorded'],
-    ['unrecorded', 'Settled, not recorded'],
-    ['unconfirmed', 'Unconfirmed'],
+    ['all', 'All'],
+    ['settled', 'Paid and booked'],
+    ['unrecorded', 'Paid, not booked yet'],
+    ['unconfirmed', 'Unclear'],
     ['failed', 'Failed'],
   ];
   return h(
@@ -128,22 +128,22 @@ function reportPanels(report) {
 
   panels.push(
     panel(
-      'Outcome',
-      h('p', {}, outcomeBadge(report.outcome), ' ', report.outcome.summary),
+      'Result',
+      h('p', {}, outcomeBadge(report.outcome)),
       plainWords('outcomes', report.outcome.code),
       report.outcome.reason ? h('p', { class: 'muted' }, `Reason: ${report.outcome.reason}`) : null,
       h(
         'dl',
         { class: 'facts' },
-        h('dt', {}, 'Matched by'),
-        h('dd', {}, `${report.reference.matched_by} · ${report.reference.value}`),
+        h('dt', {}, 'Found by'),
+        h('dd', {}, `${humanizeCode(report.reference.matched_by)} · ${report.reference.value}`),
         h('dt', {}, 'Invoice'),
         h('dd', {}, h('a', { href: `#/invoice/${report.invoice.id}` }, report.invoice.invoice_number)),
         h('dt', {}, 'Amount'),
         h('dd', {}, money(settlement.amount_usdc)),
-        h('dt', {}, 'Recipient'),
+        h('dt', {}, 'Paid to'),
         h('dd', {}, settlement.recipient || '—'),
-        h('dt', {}, 'Payer'),
+        h('dt', {}, 'Paid from'),
         h('dd', {}, settlement.payer || '—'),
       ),
     ),
@@ -151,20 +151,20 @@ function reportPanels(report) {
 
   panels.push(
     panel(
-      'Settlement',
+      'Payment',
       h(
         'dl',
         { class: 'facts' },
-        h('dt', {}, 'Confirmation'),
+        h('dt', {}, 'Status'),
         h('dd', {},
           settlement.confirmation_status ? badge(settlement.confirmation_status, stateTone(settlement.confirmation_status)) : '—',
           settlement.simulated ? badge('Simulated', 'warn') : null,
           plainWords('confirmations', settlement.confirmation_status),
         ),
-        h('dt', {}, concept('network_fee', 'Fee we booked')),
+        h('dt', {}, concept('network_fee', 'Network fee')),
         h('dd', {}, money(settlement.fee_usdc)),
-        h('dt', {}, 'Settled at'),
-        h('dd', {}, settlement.settled_at || '—'),
+        h('dt', {}, 'Paid at'),
+        h('dd', {}, formatTimestamp(settlement.settled_at)),
         h('dt', {}, 'Transaction'),
         h(
           'dd',
@@ -183,28 +183,28 @@ function reportPanels(report) {
   panels.push(
     panel(
       'Authorization',
-      h('p', { class: 'muted' }, 'The permit fixes the amount and the payee for the evidence that was checked. Its signature is not shown here.'),
+      h('p', { class: 'muted' }, 'The signed permission for this one payment.'),
       plainWords('guard', 'permit'),
       h(
         'dl',
         { class: 'facts' },
         h('dt', {}, 'Permit'),
         h('dd', {}, authorization.permit_id || '—'),
-        h('dt', {}, 'Evidence hash'),
+        h('dt', {}, 'Hash of the checked data'),
         h('dd', {}, authorization.evidence_hash || '—'),
         h('dt', {}, 'Expires at'),
         h('dd', {}, authorization.expires_at === undefined || authorization.expires_at === null ? '—' : String(authorization.expires_at)),
-        h('dt', {}, 'Signature verifies'),
+        h('dt', {}, 'Signature'),
         h(
           'dd',
           {},
           authorization.signature_verified === true
-            ? badge('verified against the configured signer', 'good')
+            ? badge('Valid', 'good')
             : authorization.signature_verified === false
-              ? badge('does not verify', 'bad')
+              ? badge('Not valid', 'bad')
               : '—',
         ),
-        h('dt', {}, 'Signer'),
+        h('dt', {}, 'Signed by'),
         h('dd', {}, authorization.signer_address || '—'),
       ),
       authorization.signature_note ? h('p', { class: 'muted' }, authorization.signature_note) : null,
@@ -213,14 +213,14 @@ function reportPanels(report) {
 
   panels.push(
     panel(
-      'Ledger writeback',
-      h('p', { class: 'muted' }, 'Money can move on the chain before the books accept it. Writing back is idempotent, so a retry cannot pay anyone twice.'),
+      'Booking in accounting',
+      h('p', { class: 'muted' }, 'A payment is booked after it is sent. Trying the booking again never pays twice.'),
       h(
         'dl',
         { class: 'facts' },
         h('dt', {}, 'Status'),
         h('dd', {}, ledger.status ? humanizeCode(ledger.status) : '—'),
-        h('dt', {}, 'Fee status'),
+        h('dt', {}, 'Fee'),
         h('dd', {}, ledger.fee_status ? humanizeCode(ledger.fee_status) : '—'),
         h('dt', {}, 'Payment entry'),
         h('dd', {}, ledger.payment_entry || '—'),
@@ -229,7 +229,7 @@ function reportPanels(report) {
         h('dt', {}, 'Attempts'),
         h('dd', {}, String(ledger.attempts === null || ledger.attempts === undefined ? '—' : ledger.attempts)),
         h('dt', {}, 'Next attempt'),
-        h('dd', {}, ledger.next_attempt_at || '—'),
+        h('dd', {}, formatTimestamp(ledger.next_attempt_at)),
         h('dt', {}, 'Error'),
         h(
           'dd',
@@ -248,7 +248,7 @@ function reportPanels(report) {
     {
       onclick: async (event) => {
         event.target.disabled = true;
-        event.target.textContent = 'Re-checking…';
+        event.target.textContent = 'Checking…';
         try {
           const outcome = await api(`/payments/${encodeURIComponent(report.reference.value)}/verify`, { method: 'POST' });
           if (!outcome.checked) {
@@ -258,15 +258,15 @@ function reportPanels(report) {
               table(
                 ['Question', 'Answer'],
                 [
-                  h('tr', {}, h('td', {}, 'What the provider says now'), h('td', {}, outcome.detail)),
-                  h('tr', {}, h('td', {}, 'Agrees with our record'), h('td', {}, outcome.agrees_with_record ? badge('yes', 'good') : badge('no', 'bad'))),
+                  h('tr', {}, h('td', {}, 'Payment provider says'), h('td', {}, outcome.detail)),
+                  h('tr', {}, h('td', {}, 'Same as here'), h('td', {}, outcome.agrees_with_record ? badge('yes', 'good') : badge('no', 'bad'))),
                   // The two figures are different scopes: everything we absorbed across every
                   // on-chain operation, against the single operation the provider was asked about.
                   // Labelling them is what stops a total and a share from looking like a conflict.
-                  h('tr', {}, h('td', {}, 'Fee we booked (all operations)'), h('td', {}, String(outcome.fee_units_recorded ?? '—'))),
-                  h('tr', {}, h('td', {}, `Fee reported now (${outcome.fee_stage_compared || 'settlement'} operation)`), h('td', {}, String(outcome.fee_units_reported_now ?? '—'))),
-                  h('tr', {}, h('td', {}, `Our record for that operation`), h('td', {}, String(outcome.fee_units_recorded_for_stage ?? '—'))),
-                  h('tr', {}, h('td', {}, 'Fees agree for that operation'), h('td', {}, outcome.fee_agrees === null ? '—' : outcome.fee_agrees ? badge('yes', 'good') : badge('no', 'bad'))),
+                  h('tr', {}, h('td', {}, 'Fee booked in total'), h('td', {}, String(outcome.fee_units_recorded ?? '—'))),
+                  h('tr', {}, h('td', {}, `Fee for this step now (${humanizeCode(outcome.fee_stage_compared) || 'Payment'})`), h('td', {}, String(outcome.fee_units_reported_now ?? '—'))),
+                  h('tr', {}, h('td', {}, 'Fee for this step as saved here'), h('td', {}, String(outcome.fee_units_recorded_for_stage ?? '—'))),
+                  h('tr', {}, h('td', {}, 'Fees match'), h('td', {}, outcome.fee_agrees === null ? '—' : outcome.fee_agrees ? badge('yes', 'good') : badge('no', 'bad'))),
                 ],
               ),
             );
@@ -275,16 +275,16 @@ function reportPanels(report) {
           verifyOut.replaceChildren(h('p', { class: 'error' }, String(error.message)));
         } finally {
           event.target.disabled = false;
-          event.target.textContent = 'Re-check the chain';
+          event.target.textContent = 'Check again';
         }
       },
     },
-    'Re-check the chain',
+    'Check again',
   );
   panels.push(
     panel(
-      'Independent re-check',
-      h('p', { class: 'muted' }, 'The details above come from this database. This asks the payment provider and the chain again. It only reads.'),
+      'Check with the provider',
+      h('p', { class: 'muted' }, 'Asks the payment provider and the blockchain whether this payment still looks the same there.'),
       h('div', { class: 'credentials' }, verifyButton),
       verifyOut,
     ),
@@ -292,16 +292,16 @@ function reportPanels(report) {
 
   panels.push(
     panel(
-      concept('audit_chain', 'Audit chain'),
+      concept('audit_chain', 'History'),
       h(
         'p',
         {},
         report.audit.ok
-          ? badge(`Intact · ${report.audit.entries} entries verified`, 'good')
-          : badge(`Integrity failure: ${explain('audit', report.audit.reason) || humanizeCode(report.audit.reason)}`, 'bad'),
+          ? badge(`No changes found · ${report.audit.entries} entries`, 'good')
+          : badge(`History was changed: ${explain('audit', report.audit.reason) || humanizeCode(report.audit.reason)}`, 'bad'),
       ),
       table(
-        ['When', 'Event', 'State', 'Why', 'Entry hash'],
+        ['When', 'What happened', 'Status', 'Why', 'Hash'],
         (report.timeline || []).map((event) => {
           const rawWhen = event.when;
           const timestamp = typeof rawWhen === 'number' || /^\d{10}$/.test(String(rawWhen))
@@ -330,16 +330,16 @@ async function renderPayments(root, [reference] = []) {
     const headers = { Accept: 'text/csv' };
     if (apiKey()) headers['X-API-Key'] = apiKey();
     const response = await fetch('/payments/export', { headers });
-    if (!response.ok) throw new Error(`Export failed (HTTP ${response.status}). Check API access and try again.`);
+    if (!response.ok) throw new Error(`Export failed (HTTP ${response.status}). Try again.`);
     const url = URL.createObjectURL(await response.blob());
     const link = h('a', { href: url, download: 'arc-payables-settlements.csv' });
     document.body.append(link);
     link.click();
     link.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
-    exportFeedback.replaceChildren(h('p', { class: 'muted' }, 'CSV exported from recorded payments.'));
+    exportFeedback.replaceChildren(h('p', { class: 'muted' }, 'CSV downloaded.'));
   }, exportFeedback);
-  root.append(sectionHeading({ title: 'Settlements', trailing: exportCSV }), exportFeedback);
+  root.append(sectionHeading({ title: 'Payments', trailing: exportCSV }), exportFeedback);
   const totals = log.totals || {};
   let filter = 'all';
   const tableHost = h('div', { class: 'table-host' });
@@ -353,8 +353,8 @@ async function renderPayments(root, [reference] = []) {
         h('td', {}, row.supplier_id),
         h('td', { class: 'num' }, money(row.amount_usdc)),
         h('td', { class: 'mono', title: row.recipient || null }, row.recipient ? shortHash(row.recipient) : '—'),
-        h('td', {}, row.confirmation_status ? badge(row.confirmation_status, stateTone(row.confirmation_status)) : '—', row.simulated ? badge('Simulated', 'warn') : null, plainWords('confirmations', row.confirmation_status)),
-        h('td', {}, row.erp_status ? badge(row.erp_status, stateTone(row.erp_status)) : '—'),
+        h('td', {}, row.confirmation_status ? badge(row.confirmation_status, stateTone(row.confirmation_status)) : '—', row.simulated ? badge('Simulated', 'warn') : null, ),
+        h('td', {}, row.erp_status ? badge(row.erp_status === 'RECORDED' ? 'Booked' : row.erp_status, stateTone(row.erp_status)) : '—'),
         h('td', { class: 'num' }, row.fee_usdc ? money(row.fee_usdc) : '—'),
         h(
           'td',
@@ -365,7 +365,7 @@ async function renderPayments(root, [reference] = []) {
               : h('a', { href: row.explorer_url, target: '_blank', rel: 'noreferrer' }, `${row.transaction_hash.slice(0, 12)}…`)
             : '—',
         ),
-        h('td', {}, outcomeBadge(row.outcome), plainWords('outcomes', row.outcome.code), outcomeWords(row.outcome.code)),
+        h('td', {}, outcomeBadge(row.outcome), outcomeWords(row.outcome.code)),
       ),
     );
     tableHost.replaceChildren(
@@ -374,12 +374,12 @@ async function renderPayments(root, [reference] = []) {
           'Invoice',
           'Supplier',
           'Amount',
-          'Recipient',
+          'Paid to',
           'Confirmation',
-          concept('ledger', 'Ledger'),
+          concept('ledger', 'Booking'),
           concept('network_fee', 'Fee'),
           'Transaction',
-          'Outcome',
+          'Result',
         ],
         rows,
       ),
@@ -388,34 +388,26 @@ async function renderPayments(root, [reference] = []) {
 
   root.append(
     statGrid([
-      { label: 'Value moved', value: String(totals.value_usdc ?? '—'), unit: 'USDC' },
-      { label: 'Fees absorbed', value: String(totals.fees_usdc ?? '—'), unit: 'USDC', concept: 'network_fee' },
-      { label: 'Settled and recorded', value: String(totals.settled ?? 0) },
+      { label: 'Paid', value: String(totals.value_usdc ?? '—'), unit: 'USDC' },
+      { label: 'Network fees', value: String(totals.fees_usdc ?? '—'), unit: 'USDC', concept: 'network_fee' },
+      { label: 'Paid and booked', value: String(totals.settled ?? 0) },
       { label: 'Needs attention', value: String((totals.settled_not_recorded ?? 0) + (totals.unconfirmed ?? 0) + (totals.failed ?? 0)), tone: ((totals.settled_not_recorded ?? 0) + (totals.unconfirmed ?? 0) + (totals.failed ?? 0)) > 0 ? 'bad' : 'good' },
     ]),
-  );
-
-  root.append(
-    lede(
-      'Payments that were sent, and whether the ',
-      concept('ledger', 'ledger'),
-      ' has recorded them. A payment can settle on the chain first and reach the ledger later.',
-    ),
   );
 
   const filterHost = h('div', {});
   root.append(
     panel(
-      'Settlement log',
+      'All payments',
       ...((log.payments || []).length
-        ? [h('p', { class: 'muted' }, 'Failed payments are listed too, with the reason.'), filterHost, tableHost]
-        : [h('p', { class: 'muted' }, 'No payments yet. Once you pay an invoice from the queue, it appears here.')]),
+        ? [h('p', { class: 'muted' }, 'Includes failed payments.'), filterHost, tableHost]
+        : [h('p', { class: 'muted' }, 'No payments yet.')]),
     ),
   );
 
   root.append(reconciliationPanel());
 
-  const lookupInput = h('input', { 'aria-label': 'Payment reference', placeholder: 'Invoice id, invoice number, payment id or transaction hash' });
+  const lookupInput = h('input', { 'aria-label': 'Payment reference', placeholder: 'Invoice number or transaction hash' });
   const reportHost = h('div', {});
   const lookup = h(
     'button',
@@ -434,7 +426,7 @@ async function renderPayments(root, [reference] = []) {
         }
       },
     },
-    'Look up',
+    'Find',
   );
   lookupInput.addEventListener('keydown', (event) => {
     if (event.key === 'Enter') lookup.click();
@@ -442,9 +434,9 @@ async function renderPayments(root, [reference] = []) {
 
   root.append(
     panel(
-      'Look up one payment',
+      'Find a payment',
       lede(
-        'Shows who authorized a payment, how it settled and its ledger entry. A transaction hash from a block explorer works too.',
+        'Shows its status, its booking and its history.',
       ),
       h('div', { class: 'credentials' }, lookupInput, lookup),
       reportHost,

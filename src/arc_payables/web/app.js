@@ -47,17 +47,17 @@ export async function initializeIdentity() {
             catch (error) { root.append(h('p', { role: 'alert' }, error.message)); }
           };
           root.append(logout);
-        } else root.append(h('p', { class: 'muted' }, 'Sign in with your individual identity. MFA and assigned roles are required.'), h('a', { class: 'btn', href: '/auth/login', id: 'identity-login' }, 'Sign in with SSO'));
+        } else root.append(h('p', { class: 'muted' }, 'Sign in with your own account. It needs two-factor sign-in and an assigned role.'), h('a', { class: 'btn', href: '/auth/login', id: 'identity-login' }, 'Sign in with SSO'));
       }
     } else if (root) {
       // In demo mode the header already says so; the sidebar only speaks when there is something to know.
       root.replaceChildren(config.mode === 'demo' ? ''
-        : h('p', { class: 'muted' }, config.mode === 'testnet_tokens' ? 'Shared testnet tokens · not production identity' : 'Individual identity must be configured before external-provider access.'));
+        : h('p', { class: 'muted' }, config.mode === 'testnet_tokens' ? 'Everyone shares one key. For testnet only.' : 'Set up single sign-on before connecting a real payment provider.'));
     }
   } catch (error) {
     staffSession = { mode: 'unavailable', permissions: [], csrf: null, identity: null };
     if (credentials) credentials.hidden = true;
-    if (root) root.replaceChildren(h('p', { role: 'alert' }, 'Authentication unavailable. Reload to retry; access remains blocked.'));
+    if (root) root.replaceChildren(h('p', { role: 'alert' }, 'Sign-in is not available. Reload the page to try again.'));
   }
 }
 
@@ -169,7 +169,7 @@ function send(path, options) {
 }
 
 export async function api(path, { method = 'GET', body = null, approval = false, withHeaders = false } = {}) {
-  if (!['demo', 'testnet_tokens', 'oidc'].includes(staffSession.mode)) throw new ApiError(503, { code: 'identity_required', message: 'Authentication is unavailable or must be configured. No shared-token fallback is allowed.' });
+  if (!['demo', 'testnet_tokens', 'oidc'].includes(staffSession.mode)) throw new ApiError(503, { code: 'identity_required', message: 'Sign-in is not available or not set up yet.' });
   const headers = { Accept: 'application/json' };
   if (!usesOIDC() && apiKey()) headers['X-API-Key'] = apiKey();
   if (usesOIDC() && method !== 'GET') {
@@ -180,7 +180,7 @@ export async function api(path, { method = 'GET', body = null, approval = false,
     if (!approvalToken()) {
       throw new ApiError(0, {
         code: 'approval_token_required',
-        message: 'This action needs a human approval token. Add it under Access keys in the sidebar.',
+        message: 'This needs an approval token. Add it under Access keys in the menu.',
       });
     }
     headers['X-Approval-Token'] = approvalToken();
@@ -454,110 +454,114 @@ const BADGE_TONES = {
 
 const HUMAN_TERMS = {
   // Workflow States
-  ERP_RECORDED: 'Recorded in ledger',
-  ERP_PENDING: 'Pending ledger sync',
-  NEEDS_RECONCILIATION: 'Needs reconciliation',
-  RECEIVED: 'New invoice',
-  ESCALATED: 'Review required',
+  ERP_RECORDED: 'Paid and booked',
+  ERP_PENDING: 'Paid, not booked yet',
+  NEEDS_RECONCILIATION: 'Payment unclear',
+  RECEIVED: 'New',
+  ESCALATED: 'Needs review',
   ELIGIBLE: 'Ready to pay',
   AUTHORIZED: 'Authorized',
-  SUBMITTED: 'Submitted',
-  CONFIRMED: 'Settled',
+  SUBMITTED: 'Sent',
+  CONFIRMED: 'Paid',
   FAILED: 'Failed',
   HELD: 'On hold',
-  WAITING: 'Waiting on due date',
-  EVIDENCE_CHECKING: 'Checking evidence',
+  WAITING: 'Not due yet',
+  EVIDENCE_CHECKING: 'Checking',
 
   // Actions & Decisions
   PAY_NOW: 'Ready to pay',
-  WAIT: 'Hold for due date',
-  HOLD: 'Hold',
-  ESCALATE: 'Review required',
-  RECONCILE: 'Needs reconciliation',
+  WAIT: 'Not due yet',
+  HOLD: 'On hold',
+  ESCALATE: 'Needs review',
+  RECONCILE: 'Payment unclear',
   REJECT: 'Rejected',
 
   // Events
   INVOICE_RECEIVED: 'Invoice received',
-  EVIDENCE_CHECKING_STARTED: 'Verification started',
-  DECISION_RECORDED: 'Policy evaluated',
+  EVIDENCE_CHECKING_STARTED: 'Checks started',
+  DECISION_RECORDED: 'Checks finished',
   PAYMENT_AUTHORIZED: 'Payment authorized',
-  PAYMENT_SUBMITTED: 'Submitted to network',
-  PAYMENT_OPERATION_SUBMITTED: 'Broadcast confirmed',
+  PAYMENT_SUBMITTED: 'Payment sent',
+  PAYMENT_OPERATION_SUBMITTED: 'Transaction sent',
   PAYMENT_CONFIRMED: 'Payment confirmed',
-  ERP_WRITEBACK_CLAIMED: 'Syncing to ledger',
-  ERP_WRITEBACK_RECORDED: 'Recorded in ledger',
-  EVALUATED: 'Evaluated',
+  ERP_WRITEBACK_CLAIMED: 'Booking started',
+  ERP_WRITEBACK_RECORDED: 'Booked',
+  EVALUATED: 'Checked',
 
   // Case history
-  case_opened: 'Case opened',
+  case_opened: 'Problem found',
   alert_sent: 'Alert sent',
   alert_failed: 'Alert not delivered',
   source_changed: 'Accounting record changed',
   screening_match_blocks: 'Sanctions match found, do not pay',
-  recheck_still_failing: 'Rechecked, still failing',
-  recheck_cleared: 'Rechecked, checks now pass',
+  recheck_still_failing: 'Checked again, still failing',
+  recheck_cleared: 'Checked again, all passed',
 
   // Policy Checks
-  supplier_record: 'Supplier master record',
-  wallet_unverified: 'Verified supplier wallet',
-  payee_mismatch: 'Invoice vs supplier destination',
-  invoice_payable: 'Invoice payable status',
-  duplicate_invoice: 'Duplicate invoice check',
-  invoice_line_total: 'Line item total match',
-  accounting_invoice_match: 'Accounting invoice match',
-  purchase_order_match: 'Purchase order match',
-  missing_purchase_order: 'Purchase order required',
-  receipt_match: 'Goods receipt match',
-  missing_receipt: 'Goods receipt required',
-  settlement_currency: 'Settlement currency match',
-  amount_limit: 'Automatic payment threshold',
-  cash_reserve: 'Treasury reserve protection',
-  treasury_fresh: 'Treasury balance freshness',
-  address_screening: 'Sanctions & watchlist screening',
+  supplier_record: 'Supplier',
+  wallet_unverified: 'Supplier wallet',
+  payee_mismatch: 'Wallet on the invoice',
+  invoice_payable: 'Status of the bill',
+  duplicate_invoice: 'Duplicate bill',
+  invoice_line_total: 'Sum of the lines',
+  accounting_invoice_match: 'Bill in accounting',
+  purchase_order_match: 'Purchase order',
+  missing_purchase_order: 'Purchase order',
+  receipt_match: 'Goods receipt',
+  missing_receipt: 'Goods receipt',
+  settlement_currency: 'Currency',
+  amount_limit: 'Automatic limit',
+  cash_reserve: 'Reserve',
+  treasury_fresh: 'Balance',
+  address_screening: 'Sanctions screening',
   early_discount: 'Early payment discount',
-  payment_timing: 'Payment due window',
+  payment_timing: 'Due date',
   duplicate_number_same_supplier: 'Same invoice number, same supplier',
-  supplier_record_changed: 'Supplier record changed recently',
-  supplier_wallet_changed: 'Supplier wallet changed since last payment',
-  amount_outlier: 'Amount above supplier history',
+  supplier_record_changed: 'Changes to the supplier record',
+  supplier_wallet_changed: 'Change of supplier wallet',
+  amount_outlier: 'Usual amount',
   duplicate_number_other_supplier: 'Same invoice number, other supplier',
-  similar_amount_recent: 'Similar recent amount, same supplier',
-  history_insufficient: 'Supplier history too short',
+  similar_amount_recent: 'Similar recent invoice',
+  history_insufficient: 'Usual amount',
 
   // Attention & Issues
-  invoice_escalated: 'Policy check review required',
+  invoice_escalated: 'Needs review',
   invoice_held: 'Invoice on hold',
-  invoice_needs_reconciliation: 'Uncertain settlement',
+  invoice_needs_reconciliation: 'Payment unclear',
   invoice_failed: 'Payment failed',
-  audit_chain_broken: 'Audit chain integrity issue',
-  treasury_unreadable: 'Treasury balance unreadable',
-  guard_paused: 'Payment guard paused',
-  screenings_due: 'Counterparty screening due',
-  worker_failing: 'Background worker issue',
-  reserve_breached: 'Treasury reserve breach',
+  audit_chain_broken: 'History was changed',
+  treasury_unreadable: 'Balance could not be read',
+  guard_paused: 'Payments are paused',
+  screenings_due: 'Supplier screening due',
+  worker_failing: 'Automation is failing',
+  reserve_breached: 'Balance below the reserve',
+  worker_never_ran: 'Automation has not started',
+  settlements_unconfirmed: 'Payments without confirmation',
+  payments_not_in_ledger: 'Paid, not booked yet',
+  exception_case: 'Invoice on hold',
 
   // Settlement outcomes
-  settled_and_recorded: 'Settled & recorded',
-  settled_not_recorded: 'Settled (ledger pending)',
+  settled_and_recorded: 'Paid and booked',
+  settled_not_recorded: 'Paid, not booked yet',
   unconfirmed: 'Unconfirmed',
-  not_attempted: 'Not attempted',
-  in_flight: 'In flight',
+  not_attempted: 'Not paid',
+  in_flight: 'Sent, waiting',
 
   // Worker steps
-  reconcile: 'Reconciliation',
-  writeback: 'Ledger sync',
-  intake: 'Invoice intake',
-  autopay: 'Automated payments',
-  rescreen: 'Counterparty screening',
-  observe: 'Treasury telemetry',
+  reconcile: 'Check open payments',
+  writeback: 'Book payments',
+  intake: 'Import invoices',
+  autopay: 'Pay invoices',
+  rescreen: 'Screen suppliers',
+  observe: 'Read the balance',
 
   // Ordering reasons
   configured_critical_supplier: 'Critical supplier',
   expiring_discount: 'Expiring discount',
-  lateness: 'Overdue obligation',
+  lateness: 'Overdue',
   imminent_due_date: 'Due soon',
-  smaller_obligation: 'Smaller obligation',
-  below_reserve: 'Exceeds reserve floor',
+  smaller_obligation: 'Smaller invoice',
+  below_reserve: 'Would go below the reserve',
 };
 
 export function formatTimestamp(isoString) {
@@ -765,7 +769,7 @@ export function nextStep(kind, code) {
   if (!guided()) return null;
   const action = explainAction(kind, code);
   if (!action) return null;
-  return h('p', { class: 'guide-note' }, h('span', { class: 'guide-note-label' }, 'What to do next: '), action);
+  return h('p', { class: 'guide-note' }, h('span', { class: 'guide-note-label' }, 'What to do: '), action);
 }
 
 export function humanizeCode(code) {
@@ -786,12 +790,12 @@ const views = new Map();
 // which say what the screen is rather than what it is called in the sidebar.
 const TITLES = {
   overview: 'Overview',
-  attention: 'Exceptions',
-  queue: 'Payment queue',
-  payments: 'Settlements',
-  audit: 'Audit chain',
-  worker: 'Worker',
-  treasury: 'Treasury and risk',
+  attention: 'Needs attention',
+  queue: 'Invoices',
+  payments: 'Payments',
+  audit: 'History',
+  worker: 'Automation',
+  treasury: 'Cash and suppliers',
   setup: 'Setup',
   invoice: 'Invoice',
 };
@@ -802,24 +806,24 @@ export function registerView(name, render) {
 
 // A completed pass is evidence of past work, not evidence that a loop is running now.
 export function workerHealth(status, now = Date.now()) {
-  if (!status) return { label: 'Worker status unavailable', tone: 'warn' };
-  if (!status.last) return { label: 'No worker pass recorded', tone: 'warn' };
+  if (!status) return { label: 'Status unavailable', tone: 'warn' };
+  if (!status.last) return { label: 'Has not run yet', tone: 'warn' };
   const last = status.last;
   const finished = Date.parse(last.finished_at);
-  if (!Number.isFinite(finished)) return { label: 'Last pass time unknown', tone: 'warn' };
+  if (!Number.isFinite(finished)) return { label: 'Last run unknown', tone: 'warn' };
   const age = Math.max(0, Math.floor((now - finished) / 60000));
   const failed = status.consecutive_failures > 0 || last.outcome !== 'ok';
-  return { label: `${failed ? 'Pass needs attention' : 'Last pass'} · ${age < 1 ? 'just now' : `${age}m ago`}`, tone: failed ? 'bad' : age >= 5 ? 'warn' : 'ok' };
+  return { label: `${failed ? 'Last run had a problem' : 'Last run'} · ${age < 1 ? 'just now' : `${age}m ago`}`, tone: failed ? 'bad' : age >= 5 ? 'warn' : 'ok' };
 }
 
 export function deploymentLabel(deployment) {
   if (!deployment) return 'Environment unknown';
-  if (deployment.hosted && deployment.mode === 'demo') return 'Hosted demo · simulated payments & ledger';
-  if (deployment.mode === 'demo') return 'Demo · simulated payments & ledger';
-  if (deployment.payment_provider === 'mock' && deployment.accounting_provider === 'frappe') return 'Simulated payments · ERPNext connected';
-  if (deployment.network === 'mainnet' && deployment.payment_provider !== 'mock') return 'Arc mainnet · real USDC payments';
-  if (deployment.mode === 'mixed') return 'Mixed providers · check Setup';
-  if (deployment.mode === 'testnet') return 'Arc Testnet · real testnet payments';
+  if (deployment.hosted && deployment.mode === 'demo') return 'Demo · no real money';
+  if (deployment.mode === 'demo') return 'Demo · no real money';
+  if (deployment.payment_provider === 'mock' && deployment.accounting_provider === 'frappe') return 'ERPNext connected · payments simulated';
+  if (deployment.network === 'mainnet' && deployment.payment_provider !== 'mock') return 'Arc mainnet · real money';
+  if (deployment.mode === 'mixed') return 'Partly simulated · see Setup';
+  if (deployment.mode === 'testnet') return 'Arc Testnet · test money';
   return 'Environment unknown';
 }
 
@@ -829,27 +833,27 @@ export async function deploymentContext() {
   // Any installed accounting connector may be named; only an empty or missing one is unknown.
   if (!deployment || !['mock', 'circle', 'local'].includes(deployment.payment_provider)
       || typeof deployment.accounting_provider !== 'string' || !deployment.accounting_provider.trim()) {
-    throw new ApiError(0, { code: 'environment_unknown', message: 'Cannot confirm payment mode. Check Setup before continuing.' });
+    throw new ApiError(0, { code: 'environment_unknown', message: 'Could not tell whether payments are real or simulated. Check Setup first.' });
   }
   return deployment;
 }
 
 // Which ledger a payment will be written to, named as the operator configured it.
 export function ledgerLabel(deployment) {
-  if (deployment.accounting_provider === 'mock') return 'Simulated ledger';
-  if (deployment.accounting_provider === 'frappe') return 'ERPNext · writes to the configured ledger';
-  return `${deployment.accounting_provider} · writes to the configured ledger`;
+  if (deployment.accounting_provider === 'mock') return 'Simulated';
+  if (deployment.accounting_provider === 'frappe') return 'Booked in ERPNext';
+  return `Booked in ${deployment.accounting_provider}`;
 }
 
 // The payment dialog's words. Mainnet is named in all three, because that payment cannot be undone.
 export function paymentDialogText(deployment) {
   if (deployment.payment_provider === 'mock') {
-    return { title: 'Confirm simulated payment', warning: 'No on-chain funds move. This records a simulated settlement.', button: 'Confirm simulation' };
+    return { title: 'Confirm simulated payment', warning: 'This is a demo. No money moves.', button: 'Pay (simulated)' };
   }
   if (deployment.network === 'mainnet') {
-    return { title: 'Confirm mainnet payment', warning: 'This sends real USDC on Arc mainnet. It cannot be reversed.', button: 'Send mainnet payment' };
+    return { title: 'Confirm mainnet payment', warning: 'This sends real USDC on Arc mainnet and cannot be undone.', button: 'Send mainnet payment' };
   }
-  return { title: 'Confirm testnet payment', warning: 'This submits real USDC on Arc Testnet. It is not a mainnet payment.', button: 'Send testnet payment' };
+  return { title: 'Confirm testnet payment', warning: 'This sends test USDC on Arc Testnet.', button: 'Send testnet payment' };
 }
 
 // Native modal: amount and recipient are read-only, and opening it never submits anything.
@@ -863,11 +867,11 @@ export function confirmPayment(invoice, supplier, deployment) {
       h('p', { class: 'muted' }, text.warning),
       h('dl', { class: 'facts' },
         h('dt', {}, 'Invoice'), h('dd', {}, invoice.invoice_number),
-        h('dt', {}, 'Exact amount'), h('dd', {}, money(invoice.amount)),
-        h('dt', {}, 'Trusted destination'), h('dd', { class: 'mono' }, supplier.wallet),
+        h('dt', {}, 'Amount'), h('dd', {}, money(invoice.amount)),
+        h('dt', {}, 'Supplier wallet'), h('dd', { class: 'mono' }, supplier.wallet),
         h('dt', {}, 'Accounting'), h('dd', {}, ledgerLabel(deployment)),
       ),
-      h('p', { class: 'guide-note' }, 'The server rechecks the evidence and guard limits before authorizing. Approval cannot change this destination.'),
+      h('p', { class: 'guide-note' }, 'All checks run once more before the payment is sent.'),
       h('div', { class: 'action-row' },
         h('button', { type: 'button', autofocus: true, 'data-action': 'cancel-payment', onclick: () => finish(false) }, 'Cancel'),
         h('button', { type: 'button', class: 'btn-primary', 'data-action': 'confirm-payment', onclick: () => finish(true) }, text.button),

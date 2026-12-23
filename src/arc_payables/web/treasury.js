@@ -17,12 +17,12 @@ async function receivablesPanel() {
     syncFlash = null;
   }
   const sync = can('operate')
-    ? actionButton('Sync from accounting', async () => {
+    ? actionButton('Load from accounting', async () => {
         const outcome = await api('/receivables/sync', { method: 'POST' });
-        syncFlash = `${outcome.recorded} open sales invoice(s) recorded as expected inflows.`;
+        syncFlash = `${outcome.recorded} open sales ${outcome.recorded === 1 ? 'invoice' : 'invoices'} loaded.`;
         await refresh();
       }, feedback, { class: 'btn-primary' })
-    : h('p', { class: 'muted' }, 'Operator role required to sync.');
+    : h('p', { class: 'muted' }, 'Only operators can load them.');
   const rows = listing.receivables.map((item) =>
     h(
       'tr',
@@ -33,7 +33,7 @@ async function receivablesPanel() {
       h('td', { class: 'num' }, money(item.amount_usdc)),
       h('td', { class: 'mono' }, item.expected_date),
       h('td', {}, can('operate')
-        ? actionButton('Mark collected', async () => {
+        ? actionButton('Mark as received', async () => {
             await api(`/receivables/${encodeURIComponent(item.external_id)}/collect`, { method: 'POST' });
             await refresh();
           }, feedback)
@@ -41,13 +41,13 @@ async function receivablesPanel() {
     ),
   );
   return panel(
-    'Receivables from accounting',
+    'Sales invoices',
     lede(
-      'Open sales invoices from the accounting system. Mark one collected once the money has arrived, so it stops counting.',
+      'Money your customers still owe you. Mark an invoice as received once the money is there.',
     ),
     h('div', { class: 'credentials' }, sync),
     feedback,
-    table(['Sales invoice', 'Customer', 'Reference', 'Amount', 'Expected', 'Action'], rows),
+    table(['Sales invoice', 'Customer', 'Reference', 'Amount', 'Expected', ''], rows),
   );
 }
 
@@ -60,22 +60,22 @@ function dueIn(days) {
 async function renderTreasury(root) {
   const forecast = await api('/forecast?days=30');
   const suppliers = await api('/suppliers');
-  root.append(sectionHeading({ title: 'Treasury and risk' }));
+  root.append(sectionHeading({ title: 'Cash and suppliers' }));
 
   // A view-level lede, rendered whatever the deployment publishes. Placed inside a panel that only
   // appears when a provider reports caps, it would disappear on any deployment without them.
   root.append(
     lede(
-      'What the balance covers, what is due, and which suppliers carry risk. Invoices on hold count as money owed.',
+      'Invoices on hold count as money you owe.',
     ),
   );
 
   root.append(
     statGrid([
       { label: 'Balance', value: String(forecast.balance_usdc ?? '—'), unit: 'USDC', concept: 'treasury' },
-      { label: 'Reserve floor', value: String(forecast.reserve_floor_usdc ?? '—'), unit: 'USDC', concept: 'reserve_floor' },
+      { label: 'Reserve', value: String(forecast.reserve_floor_usdc ?? '—'), unit: 'USDC', concept: 'reserve_floor' },
       { label: `Due in ${forecast.horizon_days} days`, value: String(forecast.due_within_horizon_usdc ?? '—'), unit: 'USDC' },
-      { label: 'Can be paid', value: String(forecast.coverable_usdc ?? '—'), unit: 'USDC' },
+      { label: 'Covered by the balance', value: String(forecast.coverable_usdc ?? '—'), unit: 'USDC' },
     ]),
   );
 
@@ -95,30 +95,29 @@ async function renderTreasury(root) {
     const epochSpent = Number(caps.epoch_spent ?? 0);
     root.append(
       panel(
-        'Contract limits',
+        'Payment limits',
         lede(
-          'Every payment goes through the ', concept('guard', 'guard'), ' contract. Its limits were set when it was '
-          + 'deployed and cannot be changed. A refund does not free up the budget again.',
+          'Set in the ', concept('guard', 'payment contract'), ' when it was deployed. They cannot be changed.',
         ),
         table(
           ['Budget', 'Cap', 'Used', ''],
           [
-            h('tr', {}, h('td', {}, 'Per payment'), h('td', { class: 'num' }, limit(caps.per_payment)), h('td', { class: 'muted' }, 'applies to each payment'), h('td', {}, bar(0, caps.per_payment))),
-            h('tr', {}, h('td', {}, 'Epoch total'), h('td', { class: 'num' }, limit(caps.epoch)), h('td', { class: 'num' }, money(epochSpent)), h('td', {}, bar(epochSpent, caps.epoch))),
-            h('tr', {}, h('td', {}, 'Per recipient'), h('td', { class: 'num' }, limit(caps.recipient_epoch)), h('td', { class: 'muted' }, 'counted in the contract'), h('td', {}, null)),
+            h('tr', {}, h('td', {}, 'Per payment'), h('td', { class: 'num' }, limit(caps.per_payment)), h('td', { class: 'muted' }, '—'), h('td', {}, bar(0, caps.per_payment))),
+            h('tr', {}, h('td', {}, 'Per period'), h('td', { class: 'num' }, limit(caps.epoch)), h('td', { class: 'num' }, money(epochSpent)), h('td', {}, bar(epochSpent, caps.epoch))),
+            h('tr', {}, h('td', {}, 'Per supplier and period'), h('td', { class: 'num' }, limit(caps.recipient_epoch)), h('td', { class: 'muted' }, '—'), h('td', {}, null)),
           ],
         ),
-        h('p', { class: 'muted' }, caps.paused ? 'The guard is paused: no payment can settle.' : `The budget starts again every ${formatPeriod(caps.epoch_seconds)}.`),
+        h('p', { class: 'muted' }, caps.paused ? 'Payments are paused.' : `A new period starts every ${formatPeriod(caps.epoch_seconds)}.`),
       ),
     );
   }
 
   root.append(
     panel(
-      `Forward coverage · next ${forecast.horizon_days} days`,
+      `Next ${forecast.horizon_days} days`,
       forecast.shortfall
-        ? h('p', { class: 'error' }, `From ${formatDate(forecast.shortfall_date)}, ${forecast.uncovered_invoice_ids.length} ${forecast.uncovered_invoice_ids.length === 1 ? 'obligation' : 'obligations'} worth ${money(forecast.shortfall_usdc)} cannot be paid without going below the reserve.`)
-        : h('p', {}, badge('everything due is covered without touching the reserve', 'good')),
+        ? h('p', { class: 'error' }, `From ${formatDate(forecast.shortfall_date)}, ${forecast.uncovered_invoice_ids.length} ${forecast.uncovered_invoice_ids.length === 1 ? 'invoice' : 'invoices'} worth ${money(forecast.shortfall_usdc)} cannot be paid without going below the reserve.`)
+        : h('p', {}, badge('Enough for everything due', 'good')),
       h('p', { class: 'muted' }, forecast.rationale),
       forecast.notes.length ? h('ul', { class: 'tight' }, forecast.notes.map((note) => h('li', {}, note))) : null,
     ),
@@ -132,17 +131,17 @@ async function renderTreasury(root) {
       h('td', { class: 'ref-short' }, item.supplier_id),
       h('td', { class: 'num' }, money(item.amount_usdc)),
       h('td', { class: 'date', title: item.due_date || null }, formatDate(item.due_date), h('span', { class: 'muted', style: 'display: block; font-size: var(--text-sm);' }, dueIn(item.days_until_due))),
-      h('td', {}, item.coverable ? badge('covered', 'good') : badge('uncovered', 'bad')),
-      h('td', {}, item.payable_by_agent ? badge('payable', 'good') : badge('not payable', 'warn')),
+      h('td', {}, item.coverable ? badge('Yes', 'good') : badge('No', 'bad')),
+      h('td', {}, item.payable_by_agent ? badge('Yes', 'good') : badge('No', 'warn')),
       h('td', {}, item.discount_value_usdc ? `${money(item.discount_value_usdc)} by ${formatDate(item.discount_deadline)}` : '—'),
       h('td', {}, humanizeCode(item.not_payable_reason) || (item.reasons || []).map(humanizeCode).join(', ')),
     ),
   );
   root.append(
     panel(
-      'Obligations, in due-date order',
-      h('p', { class: 'muted' }, 'Everything owed, including invoices the agent may not pay yet.'),
-      table(['Invoice', 'Supplier', 'Amount', 'Due', 'Coverage', 'Agent', 'Discount', 'Why not payable'], obligationRows),
+      'What you owe',
+      h('p', { class: 'muted' }, 'Sorted by due date. Includes invoices that cannot be paid yet.'),
+      table(['Invoice', 'Supplier', 'Amount', 'Due', 'Enough money', 'Can be paid', 'Discount', 'Why not'], obligationRows),
     ),
   );
 
@@ -160,8 +159,8 @@ async function renderTreasury(root) {
   );
   root.append(
     panel(
-      'Expected inflows, in expected-date order',
-      h('p', { class: 'muted' }, 'Money customers owe you, counted from the date it is expected.'),
+      'What customers owe you',
+      h('p', { class: 'muted' }, 'Sorted by the date you expect the money.'),
       table(['Sales invoice', 'Customer', 'Reference', 'Amount', 'Expected', 'Days'], inflowRows),
     ),
   );
@@ -182,7 +181,7 @@ async function renderTreasury(root) {
         }
       },
     },
-    'Re-screen all counterparties',
+    'Screen all suppliers again',
   );
   const riskRows = suppliers.map((item) =>
     h(
@@ -200,7 +199,7 @@ async function renderTreasury(root) {
       h(
         'td',
         {},
-        item.latest_screening ? `${humanizeCode(item.latest_screening.status)} · ${formatTimestamp(item.latest_screening.checked_at)}` : 'never screened',
+        item.latest_screening ? `${humanizeCode(item.latest_screening.status)} · ${formatTimestamp(item.latest_screening.checked_at)}` : 'Never',
         plainWords('screening', item.latest_screening && item.latest_screening.status),
       ),
       h('td', { class: 'num' }, item.automatic_limit_usdc ? money(item.automatic_limit_usdc) : '—'),
@@ -210,19 +209,19 @@ async function renderTreasury(root) {
   );
   root.append(
     panel(
-      'Counterparty risk',
-      h('p', { class: 'muted' }, 'The tier sets how much can be paid without a review. An unclear screening result lowers that amount.'),
+      'Supplier screening',
+      h('p', { class: 'muted' }, 'Suppliers are checked against sanctions lists. The result decides how much can be paid without a review.'),
       h('div', { class: 'credentials' }, rescreen),
       table(
         [
           'Supplier',
           'Name',
           concept('wallet', 'Wallet'),
-          concept('tier', 'Tier'),
-          concept('screening', 'Latest screening'),
+          concept('tier', 'Risk'),
+          concept('screening', 'Last screening'),
           'Automatic limit',
-          'Open',
-          'Exposure',
+          'Open invoices',
+          'Amount',
         ],
         riskRows,
       ),

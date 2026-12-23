@@ -137,7 +137,7 @@ const app = await import('./app.js');
 const { invoiceActions } = await import('./invoice.js');
 const { journeyProgress } = await import('./journey.js');
 assert.equal(app.workerHealth(null).tone, 'warn');
-assert.match(app.workerHealth({}).label, /No worker pass/);
+assert.match(app.workerHealth({}).label, /Has not run/);
 const now = Date.parse('2026-10-03T10:00:00Z');
 assert.equal(app.workerHealth({last: {outcome: 'ok', finished_at: '2026-10-03T09:55:01Z'}}, now).tone, 'ok');
 assert.equal(app.workerHealth({last: {outcome: 'ok', finished_at: '2026-10-03T09:55:00Z'}}, now).tone, 'warn');

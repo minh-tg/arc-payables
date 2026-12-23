@@ -26,16 +26,16 @@ SHOTS = Path(
 CHROMIUM_PATH = os.environ.get("CHROMIUM_PATH")
 ROUTES = {
     "overview": "Overview",
-    "attention": "Exceptions",
-    "queue": "Payment queue",
-    "payments": "Settlements",
-    "audit": "Audit chain",
-    "worker": "Worker",
-    "treasury": "Treasury and risk",
+    "attention": "Needs attention",
+    "queue": "Invoices",
+    "payments": "Payments",
+    "audit": "History",
+    "worker": "Automation",
+    "treasury": "Cash and suppliers",
     "setup": "Setup",
     "invoice/demo-invoice-suspicious": "Invoice",
     "invoice/demo-invoice-legitimate": "Invoice",
-    "payments/demo-invoice-legitimate": "Settlements",
+    "payments/demo-invoice-legitimate": "Payments",
 }
 
 
@@ -220,11 +220,11 @@ def assert_view(page: Page, route: str, title: str, width: int) -> None:
 def assert_case_and_badges(page: Page) -> None:
     page.set_viewport_size({"width": 390, "height": 900})
     page.goto(f"{BASE_URL}/console/#/invoice/demo-invoice-suspicious", wait_until="domcontentloaded")
-    page.locator("#view h2").filter(has_text="Draft message to the record owner").wait_for(timeout=10000)
+    page.locator("#view h2").filter(has_text="Message you can send").wait_for(timeout=10000)
     result = page.evaluate(
         """() => {
           const draft = [...document.querySelectorAll('#view .card')]
-            .find((card) => card.querySelector('h2')?.textContent === 'Draft message to the record owner');
+            .find((card) => card.querySelector('h2')?.textContent === 'Message you can send');
           const head = draft?.querySelector('.finding-head');
           const badge = head?.querySelector('.badge');
           const meta = head?.querySelector('.finding-code');
@@ -277,11 +277,11 @@ def assert_payment_report(page: Page) -> None:
     add_payment_report_fixture(page)
     page.set_viewport_size({"width": 1280, "height": 900})
     page.goto(f"{BASE_URL}/console/#/payments/demo-invoice-legitimate", wait_until="domcontentloaded")
-    page.locator("#view .card h2").filter(has_text="Audit chain").wait_for(timeout=10000)
+    page.locator("#view .card h2").filter(has_text="History").wait_for(timeout=10000)
     result = page.evaluate(
         """() => {
           const audit = [...document.querySelectorAll('#view .card')]
-            .find((card) => card.querySelector('h2')?.textContent.trim() === 'Audit chain');
+            .find((card) => card.querySelector('h2')?.textContent.trim() === 'History');
           const row = audit?.querySelector('tbody tr');
           return {
             event: row?.children[1]?.textContent.trim(),
@@ -292,7 +292,7 @@ def assert_payment_report(page: Page) -> None:
         }"""
     )
     assert result["event"] == "Invoice received", result
-    assert result["state"] == "Pending ledger sync", result
+    assert result["state"] == "Paid, not booked yet", result
     assert result["time"] != "1792057080" and "2026" in result["time"], result
     assert result["badgeFonts"] and all("Public Sans" in family for family in result["badgeFonts"]), result
 
@@ -317,8 +317,8 @@ def assert_reconcile_finding(page: Page) -> None:
     page.route("**/reconciliation/run", fulfill_reconcile)
     page.set_viewport_size({"width": 1280, "height": 900})
     page.goto(f"{BASE_URL}/console/#/payments", wait_until="domcontentloaded")
-    page.locator("#view button").filter(has_text="Reconcile with the chain").wait_for(timeout=10000)
-    page.get_by_role("button", name="Reconcile with the chain").click()
+    page.locator("#view button").filter(has_text="Compare now").wait_for(timeout=10000)
+    page.get_by_role("button", name="Compare now").click()
     page.locator(f".mono:text-is('{transaction_hash}')").wait_for(timeout=10000)
     cell = page.locator(".mono").filter(has_text=transaction_hash).locator("..").last
     assert transaction_hash in cell.inner_text(), cell.inner_text()
@@ -353,17 +353,17 @@ def assert_contract_limits(page: Page) -> None:
         (
             "local",
             {"per_payment": 0, "epoch": 0, "recipient_epoch": 100, **week},
-            "100.00 USDC per recipient every 7 days",
+            "100.00 USDC per supplier every 7 days",
         ),
-        ("local", {"per_payment": 0, "epoch": 0, "recipient_epoch": 0, **week}, "None are switched on"),
+        ("local", {"per_payment": 0, "epoch": 0, "recipient_epoch": 0, **week}, "None set."),
         ("local", {"per_payment": 50, "epoch": 0, "recipient_epoch": 0, **week, "paused": True}, "Payments paused"),
         (
             "local",
             {"per_payment": 0, "epoch": 200, "recipient_epoch": 0, **week, "epoch_seconds": 300},
             "200.00 USDC every 5 minutes",
         ),
-        ("local", None, "could not be read"),
-        ("circle", None, "Not shown here for Circle yet"),
+        ("local", None, "Could not be read"),
+        ("circle", None, "Run the live checks in"),
     ]
     for answers["provider"], answers["caps"], expected in cases:
         page.goto(f"{BASE_URL}/console/#/overview", wait_until="domcontentloaded")
@@ -374,11 +374,11 @@ def assert_contract_limits(page: Page) -> None:
 
 
 def assert_queue_actions(page: Page) -> None:
-    """A row offers the next step for its state, and Evaluate where no decision exists yet."""
+    """A row offers the next step for its state, and Run checks where no decision exists yet."""
     expected = {
-        "RECEIVED": "Evaluate",
-        "NEEDS_RECONCILIATION": "Evaluate",
-        "ELIGIBLE": "Review payment",
+        "RECEIVED": "Run checks",
+        "NEEDS_RECONCILIATION": "Run checks",
+        "ELIGIBLE": "Pay",
         "ESCALATED": "Review",
         "HELD": "Open",
         "WAITING": "Open",
@@ -423,11 +423,11 @@ def assert_layout_rules(browser) -> None:
 
     page.goto(f"{BASE_URL}/console/#/queue", wait_until="domcontentloaded")
     # Adding a payable starts closed; open it before reading its controls.
-    page.locator("summary", has_text="Add a payable").click()
-    page.get_by_role("button", name="Import payable").wait_for(timeout=10000)
+    page.locator("summary", has_text="Add an invoice").click()
+    page.get_by_role("button", name="Import", exact=True).wait_for(timeout=10000)
     boxes = page.evaluate(
         """() => {
-          const button = [...document.querySelectorAll('#view button')].find((el) => el.textContent.trim() === 'Import payable');
+          const button = [...document.querySelectorAll('#view button')].find((el) => el.textContent.trim() === 'Import');
           const input = button.parentElement.querySelector('input');
           const a = input.getBoundingClientRect();
           const b = button.getBoundingClientRect();
@@ -455,8 +455,8 @@ def assert_layout_rules(browser) -> None:
     # Money and dates read the way a ledger prints them, and a figure column has a right-aligned heading.
     page.goto(f"{BASE_URL}/console/#/queue", wait_until="domcontentloaded")
     # Adding a payable starts closed; open it before reading its controls.
-    page.locator("summary", has_text="Add a payable").click()
-    page.get_by_role("button", name="Import payable").wait_for(timeout=10000)
+    page.locator("summary", has_text="Add an invoice").click()
+    page.get_by_role("button", name="Import", exact=True).wait_for(timeout=10000)
     formats = page.evaluate(
         """async () => {
           const app = await import('/console/app.js');
@@ -498,7 +498,7 @@ def save_screenshots(browser) -> None:
             page = context.new_page()
             add_draft_fixture(page)
             page.goto(f"{BASE_URL}/console/#/invoice/demo-invoice-suspicious", wait_until="domcontentloaded")
-            page.locator("#view h2").filter(has_text="Draft message to the record owner").wait_for(timeout=10000)
+            page.locator("#view h2").filter(has_text="Message you can send").wait_for(timeout=10000)
             page.screenshot(path=str(SHOTS / f"after-invoice-{theme}-{width}.png"), full_page=True)
             context.close()
 

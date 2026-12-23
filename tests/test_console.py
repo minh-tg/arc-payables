@@ -41,9 +41,8 @@ def test_the_console_shell_is_served_without_an_api_key(tmp_path):
     body = response.text
     # The shell names the views it offers and states where a payment can go. It no longer claims
     # testnet only: mainnet is an opt-in deployment, and the header names the active network.
-    assert "operator console" in body
+    assert "Arc Payables" in body
     assert "#/queue" in body and "#/treasury" in body
-    assert "supplier wallet in the accounting system" in body
     assert "Arc Testnet only" not in body
 
 
@@ -129,7 +128,7 @@ def test_the_shell_offers_the_guided_view_switch():
     """The beginner view has to be switchable off, and the switch has to be wired to the preference."""
     html = (WEB_DIR / "index.html").read_text()
     assert 'id="guide-toggle"' in html
-    assert "Explaining:" in html
+    assert "Help:" in html
     assert "setGuided(" in html and "guided()" in html
     app = (WEB_DIR / "app.js").read_text()
     for name in ("concept", "conceptText", "conceptAction", "guided", "lede", "nextStep", "setGuided"):

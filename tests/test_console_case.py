@@ -96,7 +96,6 @@ assert.equal(card.attrs.class, 'card finding warning');
 assert.ok(texts.includes('{HOSTILE}'), 'case detail stays a text child');
 assert.ok(tags.includes('details') && tags.includes('summary'), 'the history is a native disclosure');
 assert.ok(!tags.includes('button') && !tags.includes('a') && !tags.includes('input'), 'nothing on the card is an action');
-assert.ok(texts.some((text) => String(text).includes('never approves or waives')), 'the card states its limit');
 """),
     )
 
@@ -110,16 +109,16 @@ const flagged = (fix) => collect(caseCard({
   invoice_id: 'inv-1', status: 'open', last_checked_at: null, events: [],
   items: [{check_code: 'screening_flagged', detail: 'Listed', fix, source_type: 'Screening result', source_id: null, owner_role: 'Compliance'}],
 }, fix !== 'human_review')).texts.join(' ');
-assert.ok(flagged('source_record').includes('Do not pay this supplier'));
-assert.ok(!/correct the records/i.test(flagged('source_record')));
+assert.ok(flagged('source_record').includes('Do not pay.'));
+assert.ok(!/fix these/i.test(flagged('source_record')));
 assert.ok(!flagged('source_record').includes('Create or link one'));
-assert.ok(!flagged('human_review').includes('No approval can clear'), 'a deployment may let a reviewer decide');
+assert.ok(!flagged('human_review').includes('Do not pay.'), 'a deployment may let a reviewer decide');
 const both = collect(caseCard({
   invoice_id: 'inv-1', status: 'open', last_checked_at: null, events: [],
   items: [{check_code: 'receipt_match', detail: 'Short', fix: 'source_record', source_type: 'Purchase Receipt', source_id: 'PR-1', owner_role: 'Receiving'},
           {check_code: 'screening_flagged', detail: 'Listed', fix: 'source_record', source_type: 'Screening result', source_id: null, owner_role: 'Compliance'}],
 }, true)).texts.join(' ');
-assert.ok(both.includes('Nothing to do while the screening match stands'));
+assert.ok(both.includes('Wait for the sanctions match'));
 assert.ok(!both.includes('record the missing receipt') && !both.includes('PR-1'), 'no other row asks for action');
 """),
     )
@@ -134,8 +133,8 @@ const words = (rejected) => collect(caseCard({
   invoice_id: 'inv-1', status: 'open', rejected, last_checked_at: null, events: [],
   items: [{check_code: 'receipt_match', detail: 'Short', fix: 'source_record', source_type: 'Purchase Receipt', source_id: 'PR-1', owner_role: 'Receiving'}],
 }, true)).texts.join(' ');
-assert.ok(words(false).includes('The worker rechecks on its next pass'));
-assert.ok(!words(true).includes('rechecks on its next pass') && !words(true).includes('by the worker yet'));
+assert.ok(words(false).includes('checked again on the next automatic run'));
+assert.ok(!words(true).includes('next automatic run') && !words(true).includes('Not checked again yet'));
 assert.ok(words(true).includes('a reviewer has to reopen it'));
 """),
     )
@@ -151,9 +150,9 @@ def test_a_rejected_invoice_offers_approval_only_where_the_form_is_shown(tmp_pat
         + """
 const text = (approve, approval) => nextActionText(
   { state: 'HELD', rejected: true, payment: null, decision: { reason: 'x' } }, { blocking: approve ? [] : [{ code: 'receipt_match' }], approve }, false, approval);
-assert.ok(text(true, 'token').endsWith('until a reviewer reopens it or approves it.'));
-assert.ok(text(false, 'token').endsWith('until a reviewer reopens it.'));
-assert.ok(text(true, 'off').endsWith('until a reviewer reopens it.'));
+assert.ok(text(true, 'token').endsWith('has to reopen it first or approve it.'));
+assert.ok(text(false, 'token').endsWith('has to reopen it first.'));
+assert.ok(text(true, 'off').endsWith('has to reopen it first.'));
 """,
     )
 
@@ -166,9 +165,9 @@ def test_a_cleared_case_is_neutral_and_says_it_is_not_an_approval(tmp_path):
 const card = caseCard({invoice_id: 'inv-1', status: 'cleared', last_checked_at: '2026-10-15T09:30:00+00:00', items: [], events: []});
 const { texts } = collect(card);
 assert.equal(card.attrs.class, 'card finding');
-assert.ok(texts.includes('Checks now pass'));
-assert.ok(texts.some((text) => String(text).includes('This is not an approval')));
-assert.ok(texts.some((text) => String(text).startsWith('Rechecked ')));
+assert.ok(texts.includes('Solved'));
+assert.ok(texts.some((text) => String(text).includes('not approved or paid yet')));
+assert.ok(texts.some((text) => String(text).startsWith('Checked again ')));
 """),
     )
 
@@ -182,7 +181,7 @@ const card = caseCard({invoice_id: 'inv-1', status: 'reopened', last_checked_at:
 const { texts } = collect(card);
 assert.ok(texts.includes('Reopened'));
 assert.equal(card.attrs.class, 'card finding');
-assert.ok(!texts.some((text) => String(text).includes('not an approval')), 'an unknown status adds no claim');
+assert.ok(!texts.some((text) => String(text).includes('not approved')), 'an unknown status adds no claim');
 """),
     )
 
@@ -195,15 +194,15 @@ def test_the_to_fix_cell_counts_records_and_reviews(tmp_path):
         PRELUDE
         + _function(source, "caseCell")
         + """
-assert.equal(caseCell({case: {status: 'open', source_fixes: 2, reviews: 1}}).children[0], '2 records, 1 review');
-assert.equal(caseCell({case: {status: 'open', source_fixes: 1, reviews: 0}}).children[0], '1 record');
-assert.equal(caseCell({case: {status: 'open', source_fixes: 0, reviews: 1}}).children[0], '1 review');
+assert.equal(caseCell({case: {status: 'open', source_fixes: 2, reviews: 1}}).children[0], '2 to fix, 1 for a reviewer');
+assert.equal(caseCell({case: {status: 'open', source_fixes: 1, reviews: 0}}).children[0], '1 to fix');
+assert.equal(caseCell({case: {status: 'open', source_fixes: 0, reviews: 1}}).children[0], '1 for a reviewer');
 assert.equal(caseCell({}), '—');
-assert.equal(caseCell({case: {status: 'open', source_fixes: 0, reviews: 1, screening_matches: 1}}).children[0], 'Do not pay: screening match');
+assert.equal(caseCell({case: {status: 'open', source_fixes: 0, reviews: 1, screening_matches: 1}}).children[0], 'Do not pay: sanctions match');
 const cleared = caseCell({case: {status: 'cleared', source_fixes: 0, reviews: 0}});
 assert.equal(cleared.children[0], '—');
 assert.equal(cleared.children[1], ' ');
-assert.equal(cleared.children[2].children[0], 'Checks now pass');
+assert.equal(cleared.children[2].children[0], 'Solved');
 """,
     )
 
@@ -217,9 +216,9 @@ const card = draftCard({{text: '{HOSTILE}', source: 'model', check_code: 'receip
 const {{ tags, texts }} = collect(card);
 assert.equal(card.tag, 'section');
 assert.ok(texts.includes('{HOSTILE}'), 'draft text stays a text child');
-assert.ok(texts.includes('Draft, not sent'), 'the badge states the draft is unsent');
-assert.ok(texts.some((text) => String(text).includes('planner model')), 'a model draft says so');
-assert.ok(texts.some((text) => String(text).includes('It changes no check, approval or payment')), 'the notice states its limit');
+assert.ok(texts.includes('Not sent'), 'the badge states the draft is unsent');
+assert.ok(texts.some((text) => String(text).includes('language model')), 'a model draft says so');
+assert.ok(texts.some((text) => String(text).includes('not sent from here')), 'the notice says nothing is sent');
 assert.ok(!tags.includes('button') && !tags.includes('a') && !tags.includes('input'), 'nothing on the card is an action');
 """),
     )
@@ -232,8 +231,8 @@ def test_the_draft_card_never_names_a_model_for_the_template(tmp_path):
         _case_card_harness("""
 const card = draftCard({text: 'To Receiving: a check on Purchase Receipt PR-9 is failing.', source: 'template', check_code: 'receipt_match', owner_role: 'Receiving', created_at: '2026-10-15T09:00:00+00:00'});
 const { texts } = collect(card);
-assert.ok(texts.some((text) => String(text).includes('no model used')), 'the template says no model was used');
-assert.ok(!texts.some((text) => String(text).includes('planner model')), 'the template never names a model');
+assert.ok(texts.some((text) => String(text).startsWith('Standard text')), 'the template says it is standard text');
+assert.ok(!texts.some((text) => String(text).includes('model')), 'the template never names a model');
 """),
     )
 
@@ -293,18 +292,18 @@ const text = (detail, checks, approval = 'token') => {
 };
 const flagged = [failed('screening_flagged')];
 const settled = { state: 'CONFIRMED', confirmation_status: 'CONFIRMED' };
-assert.match(text({ state: 'ERP_PENDING', payment: settled }, flagged), /Retry only the ledger writeback/);
-assert.match(text({ state: 'NEEDS_RECONCILIATION', payment: { state: 'SUBMITTED' } }, flagged), /Reconcile the existing attempt/);
-assert.match(text({ state: 'SUBMITTED', payment: { state: 'SUBMITTED' } }, flagged), /already under way/);
+assert.match(text({ state: 'ERP_PENDING', payment: settled }, flagged), /does not send money/);
+assert.match(text({ state: 'NEEDS_RECONCILIATION', payment: { state: 'SUBMITTED' } }, flagged), /Check its status first/);
+assert.match(text({ state: 'SUBMITTED', payment: { state: 'SUBMITTED' } }, flagged), /on its way/);
 const withheld = { state: 'NEEDS_RECONCILIATION', withheld_reason: 'WITHHELD_SCREENING' };
 assert.equal(text({ state: 'NEEDS_RECONCILIATION', payment: withheld, next_actions: [{ reason: 'Not sent.' }] }, []), 'Not sent.');
 assert.match(text({ state: 'ESCALATED', payment: { state: 'FAILED' } }, flagged), /^Do not pay/);
 assert.match(text({ state: 'ESCALATED', payment: null }, flagged), /^Do not pay/);
 const unlinked = [failed('invoice_payable'), failed('erp_link_required')];
-assert.match(text({ state: 'HELD', payment: null }, unlinked), /^Link this invoice to its payable/);
+assert.match(text({ state: 'HELD', payment: null }, unlinked), /^Link this invoice to its bill/);
 assert.match(text({ state: 'HELD', payment: null }, [...unlinked, ...flagged]), /^Do not pay/);
-assert.match(text({ state: 'ESCALATED', payment: null }, [failed('accounting_invoice_match')]), /^Correct the conflicting/);
-assert.match(text({ state: 'ESCALATED', payment: null }, [failed('amount_limit', true)]), /must acknowledge/);
-assert.match(text({ state: 'ESCALATED', payment: null }, [failed('amount_limit', true)], 'off'), /approval is off/);
+assert.match(text({ state: 'ESCALATED', payment: null }, [failed('accounting_invoice_match')]), /^Fix the problems/);
+assert.match(text({ state: 'ESCALATED', payment: null }, [failed('amount_limit', true)]), /reviewer has to accept/);
+assert.match(text({ state: 'ESCALATED', payment: null }, [failed('amount_limit', true)], 'off'), /approvals are turned off/);
 """,
     )

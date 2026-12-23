@@ -41,8 +41,8 @@ assert_no_payment
 browser open "http://127.0.0.1:$PORT/console/#/invoice/demo-invoice-suspicious"
 ready
 browser click 'button[data-action=evaluate]'
-browser wait --text 'Correct the conflicting or missing evidence'
-check "if(document.querySelector('[data-action=review-payment]') || [...document.querySelectorAll('button')].some(b=>b.textContent.includes('Record approval'))) throw Error('Blocking evidence offered approval/payment');"
+browser wait --text 'Fix the problems below'
+check "if(document.querySelector('[data-action=review-payment]') || [...document.querySelectorAll('button')].some(b=>b.textContent.includes('Accept and run checks again'))) throw Error('Blocking evidence offered approval/payment');"
 check "const detail=await(await fetch('/invoices/demo-invoice-suspicious')).json(); const block=detail.decision.policy_checks.find(c=>c.code==='accounting_invoice_match'); if(detail.state!=='ESCALATED'||!block||block.passed||block.overridable) throw Error('Hard accounting block missing'); if(document.querySelector('.destination.trusted p.mono').textContent!=='0x1111111111111111111111111111111111111111'||document.querySelector('.destination input, .destination select, .destination [contenteditable]')) throw Error('Trusted destination editable or wrong');"
 assert_no_payment
 browser open "http://127.0.0.1:$PORT/console/#/invoice/demo-invoice-legitimate"
@@ -77,39 +77,39 @@ assert_no_payment
 browser press Enter
 browser wait 'dialog[open]'
 browser click 'button[data-action=confirm-payment]'
-browser wait --text 'Recorded in ledger'
+browser wait --text 'Paid and booked'
 check "const summary=document.querySelector('.invoice-summary')?.textContent.toLowerCase(); if(!summary?.includes('mock mode')||!summary.includes('simulated')||summary.includes('paid on chain')) throw Error('Mock result copy implies a real on-chain payment');"
 curl -fsS "http://127.0.0.1:$PORT/payments" | python3 -c 'import json,sys; assert json.load(sys.stdin)["count"] == 1'
 check "const detail=await(await fetch('/invoices/demo-invoice-legitimate')).json(); if(detail.state!=='ERP_RECORDED') throw Error('Ledger state not recorded');"
-check "if(document.querySelector('[data-action=review-payment]')) throw Error('Duplicate payment control'); if(!document.querySelector('main').textContent.includes('Settlement & accounting entries')) throw Error('Ledger entries missing');"
+check "if(document.querySelector('[data-action=review-payment]')) throw Error('Duplicate payment control'); if(!document.querySelector('main').textContent.includes('Payment Entry in ERPNext')) throw Error('Ledger entries missing');"
 # M09/M15: reload and browser history cannot offer or create a second payment.
 browser reload
 ready
 check "const payments=await(await fetch('/payments')).json(); if(payments.count!==1 || document.querySelector('[data-action=review-payment]')) throw Error('Reload offered or created duplicate payment');"
 browser click 'button[data-action=verify-audit]'
-browser wait --text 'Intact ·'
+browser wait --text 'No changes found'
 browser click 'a[href="#/payments/demo-invoice-legitimate"]'
-browser wait --text 'Ledger writeback'
+browser wait --text 'Booking in accounting'
 browser back
 browser wait --fn "location.hash==='#/invoice/demo-invoice-legitimate' && document.querySelector('#view')?.getAttribute('aria-busy')==='false'"
 check "if(document.querySelector('[data-action=review-payment]')) throw Error('History offered duplicate payment');"
 browser forward
 browser wait --fn "location.hash==='#/payments/demo-invoice-legitimate' && document.querySelector('#view')?.getAttribute('aria-busy')==='false'"
 browser reload
-browser wait --text 'Ledger writeback'
+browser wait --text 'Booking in accounting'
 check "const payments=await(await fetch('/payments')).json(); if(payments.count!==1) throw Error('History/reload created duplicate payment');"
 # M10: the Audit page only claims integrity after its own verification action.
 browser open "http://127.0.0.1:$PORT/console/#/audit"
 ready
-check "if([...document.querySelectorAll('#view .badge')].some(b=>b.textContent.startsWith('Intact'))) throw Error('Audit claimed success before verification');"
+check "if([...document.querySelectorAll('#view .badge')].some(b=>b.textContent.startsWith('No changes found'))) throw Error('Audit claimed success before verification');"
 browser click '#view .credentials button'
-browser wait --text 'Intact ·'
+browser wait --text 'No changes found'
 check "const audit=await(await fetch('/audit/verify')).json(); if(!audit.ok || audit.signed<=0 || audit.signature_anchor!=='configured_signer') throw Error('Unanchored demo audit');"
 # A delayed old route must not replace a newer one.
 check "window.originalFetch=window.fetch; window.fetch=async(path,options)=>{if(String(path).startsWith('/forecast')) await new Promise(r=>setTimeout(r,500)); return window.originalFetch(path,options);}; location.hash='#/overview'; setTimeout(()=>location.hash='#/queue',20);"
 browser wait --text 'Pay order ('
 browser wait 700
-check "if(document.querySelector('#view').textContent.includes('Payables at a glance')) throw Error('Stale route overwrote queue'); window.fetch=window.originalFetch;"
+check "if(document.querySelector('#view').textContent.includes('What you owe')) throw Error('Stale route overwrote queue'); window.fetch=window.originalFetch;"
 # Populate real durable worker advice, still using only local mock providers. Opening history
 # must not start payments, and expanded long evidence identifiers must fit a phone viewport.
 mock_command arc-payables-worker --once --autopay --intake >/dev/null
@@ -120,7 +120,7 @@ for view in overview attention queue payments audit worker treasury setup invoic
   browser open "http://127.0.0.1:$PORT/console/#/$view"
   ready
   if [ "$view" = queue ]; then
-    check "if(!document.querySelector('#view').textContent.toLowerCase().includes('payment attempted')) throw Error('Recorded plan history missing'); document.querySelectorAll('#view details').forEach(d=>d.open=true);"
+    check "if(!document.querySelector('#view').textContent.toLowerCase().includes('tried to pay')) throw Error('Recorded plan history missing'); document.querySelectorAll('#view details').forEach(d=>d.open=true);"
   fi
   for width in 1440 390 320; do
     browser set viewport "$width" 900

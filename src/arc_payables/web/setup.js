@@ -2,13 +2,13 @@
 // a setting, because credentials belong in the environment and secret files rather than in a page
 // reachable with one shared API key.
 
-import { api, badge, can, collapsible, concept, errorPanel, h, lede, panel, plainWords, refresh, registerView, sectionHeading, table } from './app.js';
+import { api, badge, can, collapsible, concept, errorPanel, h, lede, nextStep, panel, refresh, registerView, sectionHeading, table } from './app.js';
 
 function stateBadge(state) {
-  if (state === 'set') return badge('set', 'good');
-  if (state === 'demo_default') return badge('demo example', 'warn');
-  if (state === 'not_needed') return badge('not needed here', '');
-  if (state === 'off') return badge('off', 'warn');
+  if (state === 'set') return badge('Set', 'good');
+  if (state === 'demo_default') return badge('Example value', 'warn');
+  if (state === 'not_needed') return badge('Not needed', '');
+  if (state === 'off') return badge('Off', 'warn');
   return badge('missing', 'bad');
 }
 
@@ -17,28 +17,28 @@ async function renderSetup(root) {
   root.append(sectionHeading({ title: 'Setup' }));
 
   const stages = [
-    ['Connect the accounting system', 'Check that invoices, supplier wallets and accounts arrive correctly. Demo records do not test this.'],
-    ['Verify the supplier destination', 'Someone has to verify each supplier wallet in ERPNext. The address on an invoice does not count.'],
-    ['Check policy & deployment limits', 'Look at the reserve, the screening and the contract limits. Then run the live checks below.'],
-    ['Preview, then explicitly confirm', 'Evaluate one invoice in the queue and fix what blocks it. Check the amount and the payee, pay it, and look up the ledger entry.'],
+    ['Connect ERPNext', 'Check that invoices, supplier wallets and accounts arrive correctly.'],
+    ['Verify the supplier wallets', 'Ask each supplier for their wallet, then tick it as verified in ERPNext.'],
+    ['Check the limits', 'Look at the reserve and the payment limits. Then run the live checks below.'],
+    ['Pay one small invoice', 'Run its checks, pay it, and look for the booking in ERPNext.'],
   ];
-  root.append(panel('First-payment checklist',
-    h('p', { class: 'muted' }, 'Do these in order before the first real payment.'),
+  root.append(panel('Before your first payment',
+    h('p', { class: 'muted' }, 'Do these in order.'),
     h('ol', { class: 'setup-stages' }, stages.map(([title, description], index) => h('li', {}, h('span', { class: 'step-number' }, index + 1), h('div', {}, h('h3', {}, title), h('p', {}, description))))),
-    h('a', { class: 'btn', href: '#/queue' }, 'Preview invoice decisions'),
+    h('a', { class: 'btn', href: '#/queue' }, 'Open invoices'),
   ));
 
   root.append(
     panel(
       'Configuration',
       lede(
-        'Each missing setting turns off part of the system. The tables below say which part.',
+        'The tables below show what each setting is for.',
       ),
       h(
         'p',
         {},
         data.ready
-          ? badge('every setting this deployment needs is present', 'good')
+          ? badge('Nothing is missing', 'good')
           : badge(`${data.missing.length} setting(s) missing`, 'bad'),
       ),
       h(
@@ -46,13 +46,13 @@ async function renderSetup(root) {
         { class: 'facts' },
         h('dt', {}, 'Missing'),
         h('dd', {}, data.missing.join(', ') || 'none'),
-        h('dt', {}, 'Still a demo example'),
+        h('dt', {}, 'Still an example value'),
         h('dd', {}, data.demo_defaults.join(', ') || 'none'),
       ),
       h(
         'p',
         { class: 'muted' },
-        'Secrets only show as set or missing. URLs show only the host, because the rest can contain a token.',
+        'Passwords and keys are never shown here.',
       ),
     ),
   );
@@ -63,7 +63,7 @@ async function renderSetup(root) {
         'tr',
         {},
         h('td', { class: 'mono' }, item.env),
-        h('td', {}, stateBadge(item.state), plainWords('setup', item.state)),
+        h('td', {}, stateBadge(item.state), ['demo_default', 'off'].includes(item.state) ? nextStep('setup', item.state) : null),
         h('td', {}, item.value === null || item.value === undefined ? '—' : String(item.value)),
         h('td', { class: 'muted' }, item.breaks),
       ),
@@ -78,7 +78,7 @@ async function renderSetup(root) {
       (settled ? collapsible : panel)(
         h('span', {}, `${group.name} `, group.complete ? badge('complete', 'good') : badge('incomplete', 'warn')),
         h('p', { class: 'muted' }, group.summary),
-        table(['Setting', 'State', 'Value', 'What breaks without it'], rows),
+        table(['Setting', 'State', 'Value', 'Without it'], rows),
       ),
     );
   }
@@ -108,7 +108,7 @@ async function renderSetup(root) {
                 h(
                   'details',
                   {},
-                  h('summary', {}, `Full chain and guard report (${check.findings.length} lines)`),
+                  h('summary', {}, `All results (${check.findings.length})`),
                   h('ul', { class: 'tight' }, check.findings.map((line) => h('li', {}, line))),
                 ),
               );
@@ -129,16 +129,16 @@ async function renderSetup(root) {
     panel(
       'Live checks',
       lede(
-        'Connects to the accounting system and the chain and compares them with your settings. The ', concept('guard', 'guard'), ' is the contract that limits payments.',
+        'Connects to ERPNext and the ', concept('guard', 'payment contract'), ' and compares them with your settings.',
       ),
       h(
         'p',
         { class: 'muted' },
-        'It only reads. The chain check covers the guard address, its signer, its token, every limit and the wallet balance.',
+        'Nothing is changed or paid.',
       ),
       can('operate')
         ? h('div', { class: 'credentials' }, run)
-        : h('p', { class: 'muted' }, 'Running live checks needs the operator role. The inventory above is read-only and always available.'),
+        : h('p', { class: 'muted' }, 'Only operators can run them.'),
       results,
     ),
   );
@@ -157,13 +157,13 @@ function emergencyControlsPanel(data) {
       feedback.replaceChildren();
       const endpoint = isPaused ? '/guard/unpause' : '/guard/pause';
       const promptText = isPaused
-        ? 'Resume on-chain payment settlements?'
-        : 'Emergency halt: Pause the payment guard to reject all settlements immediately?';
+        ? 'Allow payments again?'
+        : 'Stop all payments now?';
       if (!confirm(promptText)) return;
       try {
         actionBtn.disabled = true;
         await api(endpoint, { method: 'POST' });
-        feedback.replaceChildren(h('p', { class: 'good' }, isPaused ? 'Guard resumed successfully.' : 'Guard paused successfully. Payments halted.'));
+        feedback.replaceChildren(h('p', { class: 'good' }, isPaused ? 'Payments are allowed again.' : 'All payments are stopped.'));
         setTimeout(() => refresh(), 1000);
       } catch (err) {
         feedback.replaceChildren(errorPanel(err));
@@ -171,17 +171,17 @@ function emergencyControlsPanel(data) {
         actionBtn.disabled = false;
       }
     },
-  }, isPaused ? 'Resume payments (unpause guard)' : 'Emergency stop (pause guard)');
+  }, isPaused ? 'Allow payments again' : 'Stop all payments');
 
   return panel(
-    'Emergency controls',
+    'Emergency stop',
     lede(
-      'Pausing the contract stops all payments through it, manual and automatic. The limits stay as they are.',
+      'Stops all manual and automatic payments until you allow them again.',
     ),
-    h('p', {}, isPaused ? badge('Guard is currently paused; payments halted', 'bad') : badge('Guard is active', 'good')),
+    h('p', {}, isPaused ? badge('Payments are stopped', 'bad') : badge('Payments are allowed', 'good')),
     can('operate')
       ? h('div', { class: 'credentials' }, actionBtn)
-      : h('p', { class: 'muted' }, 'Pausing or unpausing the guard requires the operator role.'),
+      : h('p', { class: 'muted' }, 'Only operators can do this.'),
     feedback,
   );
 }
@@ -190,13 +190,13 @@ function emergencyControlsPanel(data) {
 // the preview is read-only, and applying is a deliberate command-line step on a disposable sandbox.
 function provisioningPanel() {
   return panel(
-    'ERPNext provisioning',
+    'Set up an ERPNext test company',
     lede(
-      'Creates the sandbox company, roles and demo documents in ERPNext. This runs on the command line because it writes to your accounting system.',
+      'This command adds example documents to an ERPNext test company. Do not run it on your real books.',
     ),
-    h('p', { class: 'muted' }, 'Preview first. Without --apply the command only reads and prints what it would create:'),
+    h('p', { class: 'muted' }, 'Without --apply it only prints what it would create:'),
     h('pre', {}, "uv run arc-payables-erpnext-bootstrap --company 'Arc Demo Inc' --wallet <supplier wallet> --quantity 1 --rate 0.01 --invoice-reference <reference>"),
-    h('p', { class: 'muted' }, 'Add --apply only when the preview shows exactly what you intend. Credentials come from the environment, never from the command line.'),
+    h('p', { class: 'muted' }, 'Add --apply once the list looks right.'),
   );
 }
 

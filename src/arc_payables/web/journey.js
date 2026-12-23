@@ -17,35 +17,34 @@ export function demoJourney(invoices, deployment, invoiceCount = invoices.length
   const progress = journeyProgress(invoices);
   const feedback = h('div', { role: 'status', 'aria-live': 'polite' });
   const invoiceLink = (row, text) => row ? h('a', { class: 'btn', href: `#/invoice/${encodeURIComponent(row.invoice.id)}` }, text) : null;
-  const initialize = actionButton('Load demo invoices', async () => {
+  const initialize = actionButton('Load example invoices', async () => {
     await api('/demo/start', { method: 'POST' });
     await refresh();
   }, feedback, { class: 'btn-primary', 'data-action': 'start-demo' });
   // No reset control: existing evidence, payments and fixtures are never overwritten by onboarding.
   const start = progress.captured
-    ? badge('Examples loaded', 'good')
+    ? badge('Loaded', 'good')
     : invoiceCount
-      ? h('a', { class: 'btn', href: '#/queue' }, 'Explore existing invoices')
+      ? h('a', { class: 'btn', href: '#/queue' }, 'Open invoices')
       : initialize;
   const isHistoryVerified = sessionStorage.getItem('demo_audit_verified') === 'true';
   const steps = [
-    ['Explore the evidence', progress.captured, 'Two example invoices: one matches the ledger; one claims a different amount and destination.', start],
-    ['Understand the decision', progress.evaluated, 'Evaluate both. One passes every check. The other is held, and approving it would not help.', h('div', { class: 'action-row' }, invoiceLink(progress.eligible, 'Check clean invoice'), invoiceLink(progress.blocked, 'Inspect blocked invoice'))],
-    ['Simulate and reconcile', progress.recorded, 'Confirm the amount and the payee. The payment and its ledger entry are simulated.', invoiceLink(progress.eligible, progress.recorded ? 'View recorded payment' : 'Open payment review')],
-    ['Verify the history', isHistoryVerified, 'Check that nobody changed an entry in the signed history.', isHistoryVerified
-      ? badge('Integrity verified', 'good')
-      : actionButton('Verify demo history', async () => {
+    ['Load two invoices', progress.captured, 'One is fine. The other has a wrong amount and a different wallet address.', start],
+    ['Run the checks', progress.evaluated, 'Open each invoice and run its checks. The first passes. The second is put on hold.', h('div', { class: 'action-row' }, invoiceLink(progress.eligible, 'Open the good invoice'), invoiceLink(progress.blocked, 'Open the bad invoice'))],
+    ['Pay the good one', progress.recorded, 'Check the amount and the supplier, then pay. The payment is simulated.', invoiceLink(progress.eligible, progress.recorded ? 'See the payment' : 'Go to payment')],
+    ['Check the history', isHistoryVerified, 'Every step is logged and signed. This checks that no entry was changed.', isHistoryVerified
+      ? badge('No changes found', 'good')
+      : actionButton('Check history', async () => {
           const result = await api('/audit/verify');
           if (result.ok) {
             sessionStorage.setItem('demo_audit_verified', 'true');
             await refresh();
           } else {
-            feedback.replaceChildren(badge(`Integrity failure · Entry #${result.first_broken_id}: ${explain('audit', result.reason) || humanizeCode(result.reason)}`, 'bad'));
+            feedback.replaceChildren(badge(`Entry #${result.first_broken_id} was changed: ${explain('audit', result.reason) || humanizeCode(result.reason)}`, 'bad'));
           }
         }, feedback)],
   ];
-  return panel('Your first payment, without moving funds',
-    h('p', { class: 'muted' }, 'Two example invoices go through the same checks as real ones. Nothing is paid until you confirm it.'),
+  return panel('Try a payment',
     h('ol', { class: 'journey' }, steps.map(([title, done, description, action], index) =>
       h('li', { class: done ? 'journey-step done' : 'journey-step' },
         h('span', { class: 'step-number', 'aria-label': done ? `Step ${index + 1} complete` : `Step ${index + 1}` }, done ? '✓' : index + 1),

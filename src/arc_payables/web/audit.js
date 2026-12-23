@@ -17,14 +17,14 @@ async function renderAudit(root) {
 
   root.append(
     sectionHeading({
-      title: 'Audit chain',
+      title: 'History',
     }),
   );
 
   root.append(
     lede(
-      'Every event is linked to the one before it and signed. Verifying reads the whole history and finds ',
-      'entries that were edited or removed. It cannot tell whether the newest entries were deleted.',
+      'Every step is logged and signed. The check below finds entries that were edited or removed. ',
+      'It cannot tell whether the newest entries were deleted.',
     ),
   );
 
@@ -35,7 +35,7 @@ async function renderAudit(root) {
       class: 'btn btn-primary',
       onclick: async (event) => {
         event.target.disabled = true;
-        event.target.textContent = 'Verifying…';
+        event.target.textContent = 'Checking…';
         try {
           const result = await api('/audit/verify');
           verdict.replaceChildren(
@@ -43,8 +43,8 @@ async function renderAudit(root) {
               ? h(
                   'div',
                   {},
-                  badge(`intact · ${result.checked} entries · ${result.signed} signed`, 'good'),
-                  h('p', { class: 'muted', style: 'margin-top:8px' }, 'The chain recomputed to the same hash it was written with.'),
+                  badge(`No changes found · ${result.checked} entries, ${result.signed} signed`, 'good'),
+                  h('p', { class: 'muted', style: 'margin-top:8px' }, 'All entries are complete and signed.'),
                 )
               : h(
                   'div',
@@ -52,13 +52,13 @@ async function renderAudit(root) {
                   h(
                     'div',
                     { class: 'finding-head' },
-                    badge(`Integrity failure · Entry #${result.first_broken_id}`, 'bad'),
+                    badge(`Problem with entry #${result.first_broken_id}`, 'bad'),
                     result.reason ? h('span', { class: 'finding-code' }, result.reason) : null,
                   ),
                   h(
                     'p',
                     { class: 'text-danger', style: 'margin-top:6px; font-weight:600;' },
-                    explain('audit', result.reason) || humanizeCode(result.reason) || 'The audit chain did not verify.',
+                    explain('audit', result.reason) || humanizeCode(result.reason) || 'This entry does not pass the check.',
                   ),
                   plainWords('audit', result.reason),
                   nextStep('audit', result.reason),
@@ -68,17 +68,17 @@ async function renderAudit(root) {
           verdict.replaceChildren(h('p', { class: 'error' }, String(error.message)));
         } finally {
           event.target.disabled = false;
-          event.target.textContent = 'Run verification';
+          event.target.textContent = 'Check history';
         }
       },
     },
-    'Run verification',
+    'Check history',
   );
 
   root.append(
     panel(
-      'Chain verification',
-      h('p', { class: 'muted' }, 'This is the whole database, not one payment. Anything that no longer reconciles is named by entry.'),
+      'Was anything changed?',
+      h('p', { class: 'muted' }, 'Checks the history of all invoices and payments.'),
       h('div', { class: 'credentials' }, verify),
       verdict,
     ),
@@ -88,14 +88,14 @@ async function renderAudit(root) {
   const broken = payments.filter((row) => row.outcome && row.outcome.code === 'unconfirmed').length;
   root.append(
     statGrid([
-      { label: 'Settlements recorded', value: String(totals.settled ?? 0), icon: 'fileText', note: 'Payments the chain accepted and the books took' },
-      { label: 'Payment chains shown', value: String(payments.length), icon: 'shield', note: 'Open an invoice for events; verification reports actual signed-entry counts' },
+      { label: 'Paid and booked', value: String(totals.settled ?? 0), icon: 'fileText' },
+      { label: 'Payments listed', value: String(payments.length), icon: 'shield' },
       {
-        label: 'Unreconciled settlements',
+        label: 'Still open',
         value: String(broken),
         icon: 'alert',
         tone: broken ? 'bad' : 'good',
-        note: broken ? 'Requires ledger reconciliation' : 'All payment outcomes reconciled',
+        note: broken ? 'Not booked or not confirmed' : 'Nothing open',
       },
     ]),
   );
@@ -116,23 +116,22 @@ async function renderAudit(root) {
       h(
         'td',
         { style: 'text-align:right' },
-        h('a', { href: `#/invoice/${row.invoice_id}` }, 'Open chain'),
+        h('a', { href: `#/invoice/${row.invoice_id}` }, 'Open'),
       ),
     ),
   );
 
   root.append(
     panel(
-      concept('audit_chain', 'Per-payment chains'),
+      concept('audit_chain', 'By payment'),
       h(
         'p',
         { class: 'muted' },
-        'Open a payment to read its events in order, with each entry\'s hash and signature.',
+        'Open one to see every step.',
       ),
       payments.length
-        ? table(['Invoice', 'Supplier', 'Settled', 'Confirmation', 'Transaction', ''], rows)
-        : h('p', { class: 'muted' }, 'No payment has been authorized yet, so there is no chain to read.'),
-      h('p', { class: 'muted' }, 'Every attempt, refusal and reconciliation is in the same chain as the payment itself.'),
+        ? table(['Invoice', 'Supplier', 'Paid at', 'Confirmation', 'Transaction', ''], rows)
+        : h('p', { class: 'muted' }, 'No payments yet.'),
     ),
   );
 }

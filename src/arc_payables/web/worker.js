@@ -1,7 +1,7 @@
 // The worker's face: recent passes, whether they finished cleanly, and what they asked
 // a human to look at. Read-only. Alerts are recorded on the pass, not recomputed here.
 
-import { actionButton, api, badge, can, concept, formatTimestamp, h, humanizeCode, lede, nextStep, panel, plainWords, refresh, registerView, sectionHeading, table } from './app.js';
+import { actionButton, api, badge, can, formatTimestamp, h, humanizeCode, lede, nextStep, panel, plainWords, refresh, registerView, sectionHeading, table } from './app.js';
 
 // Backups are local copies of the live database, verified before they are published. A restore drill
 // proves a copy is usable by restoring it into a scratch file. Nothing here ships data off the host.
@@ -21,7 +21,7 @@ async function backupsPanel() {
       'tr',
       {},
       h('td', { class: 'mono' }, item.name),
-      h('td', {}, item.complete ? badge('complete', 'good') : badge('no manifest', 'bad')),
+      h('td', {}, item.complete ? badge('complete', 'good') : badge('incomplete', 'bad')),
       h('td', {}, item.created_at || '—'),
       h('td', {}, item.data_reaches || '—'),
       h('td', { class: 'num' }, item.size_bytes != null ? `${item.size_bytes} bytes` : '—'),
@@ -29,35 +29,35 @@ async function backupsPanel() {
         'td',
         {},
         !item.complete
-          ? h('span', { class: 'muted' }, 'Not restorable')
+          ? h('span', { class: 'muted' }, 'Cannot be restored')
           : can('operate')
-            ? actionButton('Restore drill', async () => {
+            ? actionButton('Test restore', async () => {
                 const drill = await api('/backups/restore-drill', { method: 'POST', body: { backup: item.name } });
                 feedback.replaceChildren(h(
                   'p',
                   { role: 'status' },
-                  `Restore drill passed for ${item.name} in ${drill.restore_seconds} s. The restored copy verifies and its row counts match the manifest.`,
+                  `${item.name} can be restored. The test took ${drill.restore_seconds} s.`,
                 ));
               }, feedback)
-            : h('span', { class: 'muted' }, 'Operator role required'),
+            : h('span', { class: 'muted' }, 'Operators only'),
       ),
     ),
   );
   const backUp = can('operate')
     ? actionButton('Back up now', async () => {
         const made = await api('/backups', { method: 'POST' });
-        backupFlash = `Backup ${made.name} written and verified. Data reaches ${made.data_reaches || 'the start of the database'}.`;
+        backupFlash = `Backup ${made.name} saved and checked.`;
         await refresh();
       }, feedback, { class: 'btn-primary' })
-    : h('p', { class: 'muted' }, 'Operator role required to back up.');
+    : h('p', { class: 'muted' }, 'Only operators can make backups.');
   return panel(
-    'Backups on this host',
+    'Backups',
     lede(
-      'A copy of the database, checked before it is kept. A restore drill opens one in a scratch file and checks it again. Backups stay on this host. Copying one elsewhere is a command-line step.',
+      'Backups are stored on this server only. Copy them somewhere else as well.',
     ),
     h('div', { class: 'credentials' }, backUp),
     feedback,
-    table(['File', 'Manifest', 'Recorded', 'Data reaches', 'Size', 'Restore'], rows),
+    table(['File', 'State', 'Made at', 'Data up to', 'Size', ''], rows),
   );
 }
 
@@ -68,14 +68,14 @@ function alertTestPanel() {
     ? actionButton('Send test alert', async () => {
         const outcome = await api('/alerts/test', { method: 'POST' });
         feedback.replaceChildren(outcome.delivered
-          ? h('p', { role: 'status' }, `Delivered to ${outcome.destination}. A worker pass would deliver real alerts the same way.`)
-          : h('p', { class: 'error', role: 'alert' }, `Not delivered to ${outcome.destination}: ${outcome.error}`));
+          ? h('p', { role: 'status' }, `Sent to ${outcome.destination}.`)
+          : h('p', { class: 'error', role: 'alert' }, `Could not send to ${outcome.destination}: ${outcome.error}`));
       }, feedback, { class: 'btn-primary' })
-    : h('p', { class: 'muted' }, 'Operator role required to send a test alert.');
+    : h('p', { class: 'muted' }, 'Only operators can send a test alert.');
   return panel(
-    'Alert delivery test',
+    'Test the alerts',
     lede(
-      'Alerts are recorded on every pass. This sends a labelled test alert to verify notification delivery.',
+      'Sends a test message to the address where alerts go.',
     ),
     h('div', { class: 'credentials' }, send),
     feedback,
@@ -102,6 +102,9 @@ function stepSummary(step) {
   return acted;
 }
 
+// A run's own result. "Failed" here is the run, not a payment.
+const passWord = (outcome) => ({ ok: 'Finished', degraded: 'Finished with problems', failed: 'Stopped early' })[outcome] || humanizeCode(outcome);
+
 // Why a step did not act on something. A pass that declines a payable has to say why, or the
 // operator cannot tell a missing FX rate from an outage.
 const MAX_NOTES = 3;
@@ -117,23 +120,23 @@ function stepNotes(step) {
   }
   const declinedTotal = Object.values(detail.declined_codes || {}).reduce((sum, n) => sum + n, 0);
   if (declinedTotal > declined.length) {
-    notes.push(`and ${declinedTotal - declined.length} more declined`);
+    notes.push(`and ${declinedTotal - declined.length} more not imported`);
   }
 
   for (const [code, count] of Object.entries(detail.refusals || {})) {
-    notes.push(`refused ${count}× ${code}`);
+    notes.push(`${count} not paid: ${humanizeCode(code)}`);
   }
   for (const item of (detail.errors || []).slice(0, MAX_NOTES)) {
     notes.push(`${item.invoice_id || item.external_id}: ${item.error}`);
   }
-  if (detail.deferred) notes.push(`${detail.deferred} deferred to the next pass`);
-  if (detail.waiting) notes.push(`${detail.waiting} waiting out a writeback backoff`);
+  if (detail.deferred) notes.push(`${detail.deferred} left for the next run`);
+  if (detail.waiting) notes.push(`${detail.waiting} waiting to be booked again`);
   if (detail.stopped_reason) notes.push(`Stopped: ${detail.stopped_reason}`);
-  if (detail.reevaluated?.length) notes.push(`${detail.reevaluated.length} changed decisions re-evaluated`);
+  if (detail.reevaluated?.length) notes.push(`${detail.reevaluated.length} checked again`);
   for (const item of (detail.plans || []).slice(0, MAX_NOTES)) {
-    notes.push(`Plan ${item.id}: ${item.status || 'outcome not recorded'} · ${item.ordered_by}${item.reason ? ` · ${item.reason}` : ''}`);
+    notes.push(`Pay plan: ${humanizeCode(item.status) || 'result unknown'} · ${item.ordered_by}${item.reason ? ` · ${item.reason}` : ''}`);
   }
-  if ((detail.plans || []).length > MAX_NOTES) notes.push('More plan choices and outcomes in Payment queue.');
+  if ((detail.plans || []).length > MAX_NOTES) notes.push('See Invoices for more.');
   return notes;
 }
 
@@ -141,7 +144,7 @@ async function renderWorker(root) {
   const status = await api('/worker/status');
   root.append(
     sectionHeading({
-      title: 'Worker',
+      title: 'Automation',
     }),
   );
 
@@ -149,23 +152,22 @@ async function renderWorker(root) {
   const facts = h(
     'dl',
     { class: 'facts' },
-    h('dt', {}, 'Last pass'),
-    h('dd', {}, last ? `${last.finished_at} · ${last.outcome}` : 'no pass recorded yet'),
-    h('dt', {}, 'Consecutive failures'),
+    h('dt', {}, 'Last run'),
+    h('dd', {}, last ? `${formatTimestamp(last.finished_at)} · ${passWord(last.outcome)}` : '—'),
+    h('dt', {}, 'Failed runs in a row'),
     h('dd', {}, String(status.consecutive_failures)),
-    h('dt', {}, 'Passes observed'),
+    h('dt', {}, 'Runs in total'),
     h('dd', {}, String(status.observed)),
   );
 
   root.append(
     panel(
-      'Worker health',
+      'Automatic runs',
       lede(
-        'On each pass the worker imports what the ', concept('ledger', 'ledger'),
-        ' still owes, pays what is already allowed, finishes ledger entries and checks unconfirmed payments. It never approves anything.',
+        'Each run imports open bills, checks them, pays what passed if automatic payments are on, and books the payments.',
       ),
-      status.last ? facts : h('p', { class: 'muted' }, 'No pass has been recorded yet. The loop writes here once it runs.'),
-      h('a', { href: '#/queue' }, 'Inspect recorded payment plans'),
+      status.last ? facts : h('p', { class: 'muted' }, 'It has not run yet.'),
+      h('a', { href: '#/queue' }, 'See past pay plans'),
       last && last.detail && last.detail.stopped_reason
         ? h('p', { class: 'error' }, `Stopped: ${last.detail.stopped_reason}`)
         : null,
@@ -177,7 +179,7 @@ async function renderWorker(root) {
     h(
       'tr',
       {},
-      h('td', {}, badge(item.code, levelTone(item.severity)), plainWords('alerts', item.code)),
+      h('td', {}, badge(humanizeCode(item.code), levelTone(item.severity)), plainWords('alerts', item.code)),
       h('td', {}, item.severity),
       h('td', {}, item.summary, nextStep('alerts', item.code)),
     ),
@@ -185,12 +187,12 @@ async function renderWorker(root) {
   const delivery = status.alert_delivery || [];
   root.append(
     panel(
-      'Latest alerts',
+      'Alerts from the last run',
       alerts.length
-        ? table(['Alert', 'Severity', 'Summary'], alertRows)
-        : h('p', { class: 'muted' }, 'No alerts on the latest pass.'),
+        ? table(['Alert', 'Severity', 'Details'], alertRows)
+        : h('p', { class: 'muted' }, 'None.'),
       delivery.length
-        ? h('p', { class: 'muted' }, `Delivery problems: ${delivery.map((item) => `${item.code}: ${item.error}`).join('; ')}`)
+        ? h('p', { class: 'muted' }, `Could not send: ${delivery.map((item) => `${humanizeCode(item.code)}: ${item.error}`).join('; ')}`)
         : null,
     ),
   );
@@ -204,7 +206,7 @@ async function renderWorker(root) {
       h('td', {}, humanizeCode(step.name), plainWords('steps', step.name)),
       h('td', {}, stepSummary(step)),
       h('td', { class: 'num' }, String(step.skipped)),
-      h('td', {}, step.failed || step.error ? badge('needs attention', 'bad') : badge('Healthy', 'good')),
+      h('td', {}, step.failed || step.error ? badge('Problem', 'bad') : badge('OK', 'good')),
       h(
         'td',
         { class: 'muted' },
@@ -217,10 +219,10 @@ async function renderWorker(root) {
   if (last) {
     root.append(
       panel(
-        `Latest pass · ${formatTimestamp(last.started_at)}`,
-        h('p', { class: 'muted' }, `Outcome: ${humanizeCode(last.outcome)}`),
+        `Last run · ${formatTimestamp(last.started_at)}`,
+        h('p', { class: 'muted' }, `Result: ${passWord(last.outcome)}`),
         plainWords('passes', last.outcome),
-        table(['Step', 'Acted / examined', 'Skipped', 'State', 'Why'], stepRows),
+        table(['Step', 'Done / looked at', 'Skipped', 'Status', 'Notes'], stepRows),
       ),
     );
   }
@@ -235,15 +237,15 @@ async function renderWorker(root) {
     h(
       'tr',
       {},
-      h('td', {}, badge(outcome, outcomeTone(outcome)), plainWords('passes', outcome)),
+      h('td', {}, badge(passWord(outcome), outcomeTone(outcome))),
       h('td', { class: 'num' }, String(count)),
       withNext ? h('td', {}, nextSteps[index]) : null,
     ),
   );
   root.append(
     panel(
-      'Passes by outcome',
-      table(withNext ? ['Outcome', 'Count', 'What to do next'] : ['Outcome', 'Count'], outcomeRows),
+      'All runs',
+      table(withNext ? ['Result', 'Runs', 'What to do'] : ['Result', 'Runs'], outcomeRows),
     ),
   );
 
