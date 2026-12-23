@@ -122,6 +122,33 @@ jobs:
           export TAMEION_REQUIRE_PKCS11=1
           uv run pytest -q -rs tests/test_pkcs11_config.py tests/test_pkcs11_signer.py tests/test_signer_rotation.py
 
+  console:
+    name: Console in a browser
+    # Playwright 1.58 has no browser build for Ubuntu 26.04, which ubuntu-latest now is.
+    runs-on: ubuntu-24.04
+    env:
+      PLAYWRIGHT: playwright==1.58.0
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+      - name: Install dependencies
+        run: uv sync --frozen
+      - name: Install the browser
+        run: uv run --frozen --with "$PLAYWRIGHT" playwright install --with-deps --only-shell chromium
+      - name: Start the demo with simulated payments
+        run: |
+          PORT=8097 bash script/manual-readiness-demo.sh > demo.log 2>&1 &
+          for _ in $(seq 60); do curl -sf http://127.0.0.1:8097/health && exit 0; sleep 1; done
+          cat demo.log
+          exit 1
+      # The script skips with success when Playwright is missing. Here a skip has to fail.
+      - name: Open every page and check it
+        run: |
+          uv run --frozen --with "$PLAYWRIGHT" python script/console-design-smoke.py | tee smoke.log
+          grep -q '^PASS' smoke.log
+
   contracts:
     name: Solidity suite
     runs-on: ubuntu-latest
