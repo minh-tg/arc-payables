@@ -853,7 +853,7 @@ def test_entries_are_booked_on_the_sites_calendar_whatever_this_server_uses(answ
     assert fee_entries["JV-1"]["posting_date"] == booked
 
 
-@pytest.mark.parametrize("status", [429, 502, 503, 504])
+@pytest.mark.parametrize("status", [408, 429, 502, 503, 504, 520, 524])
 def test_a_busy_site_delays_the_entry_instead_of_dating_it_wrong(status):
     entries: dict[str, dict] = {}
     counters = {"create": 0, "submit": 0, "fee_create": 0}
@@ -887,6 +887,26 @@ def test_a_failed_zone_lookup_is_not_remembered(monkeypatch):
     settled = date(2026, 10, 31), datetime(2026, 10, 31, 20, tzinfo=UTC)
     assert connector._ledger_day(*settled) == "2026-10-31"
     assert connector._ledger_day(*settled) == "2026-11-01"
+
+
+@pytest.mark.parametrize("known", [True, False])
+def test_one_server_error_does_not_decide_the_day(monkeypatch, known):
+    """The zone stated last stands in, and without one the site is asked again at once."""
+    connector = FrappeAccountingConnector(_settings())
+    tokyo = {"message": {"time_zone": "Asia/Tokyo"}}
+    failed = FrappeAdapterError(500, "REST request")
+    answers = [tokyo, failed] if known else [failed, tokyo]
+
+    def request(*_args, **_kwargs):
+        answer = answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(connector, "_request", request)
+    for _ in range(2 if known else 1):
+        assert connector._ledger_day(date(2026, 10, 31), datetime(2026, 10, 31, 20, tzinfo=UTC)) == "2026-11-01"
+    assert answers == []
 
 
 def test_the_sites_own_today_is_the_latest_booking_day(monkeypatch):
