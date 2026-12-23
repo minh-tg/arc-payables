@@ -577,8 +577,13 @@ def test_concurrent_payment_requests_create_one_settlement_and_erp_entry(runtime
     runtime["workflow"].evaluate(runtime["legitimate_id"])
     with ThreadPoolExecutor(max_workers=2) as pool:
         results = list(pool.map(lambda _: runtime["workflow"].submit_payment(runtime["legitimate_id"]), range(2)))
-    hashes = {result["payment"]["transaction_hash"] for result in results}
-    assert len(hashes) == 1
+    stored = runtime["store"].get_payment(runtime["legitimate_id"])
+    assert stored["state"] == WorkflowState.ERP_RECORDED.value and stored["transaction_hash"]
+    for result in results:
+        # The slower request can answer while the first is still sending. It then says so, without a hash.
+        in_progress = result["state"] == WorkflowState.SUBMITTED.value and not result["payment"]["transaction_hash"]
+        assert in_progress or result["payment"]["transaction_hash"] == stored["transaction_hash"]
+    assert any(result["payment"]["transaction_hash"] for result in results)
     assert runtime["payment"]._balance_units == (5_000 - 250) * USDC_SCALE
     assert len(runtime["accounting"].entries) == 1
     assert runtime["store"].get_payment(runtime["legitimate_id"])["permit"]["recipient"] == APPROVED_WALLET
