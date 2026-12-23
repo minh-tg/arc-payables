@@ -701,12 +701,21 @@ class SQLiteEvidenceStore:
         reviews = json.loads(invoice["approval_json"]) if invoice and invoice["approval_json"] else []
         if not reviews or reviews[-1].get("approved"):
             return False
-        last = connection.execute(
+        return SQLiteEvidenceStore._last_verdict(connection, invoice_id) == "HUMAN_REJECTED"
+
+    @staticmethod
+    def _last_verdict(connection: sqlite3.Connection, invoice_id: str) -> str | None:
+        row = connection.execute(
             "SELECT event_type FROM audit_events WHERE invoice_id=? "
             "AND event_type IN ('HUMAN_REJECTED','HUMAN_REOPENED','DECISION_RECORDED') ORDER BY id DESC LIMIT 1",
             (invoice_id,),
         ).fetchone()
-        return bool(last) and last["event_type"] == "HUMAN_REJECTED"
+        return row["event_type"] if row else None
+
+    def reopened_without_decision(self, invoice_id: str) -> bool:
+        """Whether a reviewer reopened this invoice and the evaluation that belongs to it is still missing."""
+        with self._connect() as connection:
+            return self._last_verdict(connection, invoice_id) == "HUMAN_REOPENED"
 
     def record_reopening(self, invoice_id: str, review: dict) -> bool:
         """Record that a reviewer took a rejection back. False when no rejection stands, and nothing is written."""

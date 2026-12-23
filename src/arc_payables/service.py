@@ -311,7 +311,8 @@ class APWorkflow:
         """Take a rejection back on a reviewer's word, and evaluate the invoice again.
 
         It approves nothing: every check runs on fresh evidence, and one a reviewer has to accept still
-        asks for that. The caller has checked that the request comes from a reviewer.
+        asks for that. The caller has checked that the request comes from a reviewer. When the evidence cannot
+        be read, the reopening stands, and the same request again finishes it.
         """
         self._invoice_or_404(invoice_id)
         try:
@@ -320,9 +321,19 @@ class APWorkflow:
             raise WorkflowError(
                 403, "reviewer_revoked", "Reviewer access changed before the reopening was recorded."
             ) from exc
-        if not reopened:
+        if not reopened and not self.store.reopened_without_decision(invoice_id):
             raise WorkflowError(409, "not_rejected", "Only an invoice a reviewer rejected can be reopened.")
-        return self.evaluate(invoice_id)
+        try:
+            return self.evaluate(invoice_id)
+        except WorkflowError as exc:
+            if exc.code != "evidence_unavailable":
+                raise
+            raise WorkflowError(
+                503,
+                "evidence_unavailable",
+                "The invoice is reopened, but its evidence could not be read. Try again to run the checks; "
+                "until then it cannot be paid.",
+            ) from exc
 
     def _rejected_since(self, invoice_id: str, reviews: str | None) -> bool:
         """Whether a rejection arrived after `reviews` was read. If so, the invoice is held again."""
