@@ -324,7 +324,7 @@ async function renderInvoice(root, [invoiceId]) {
       const reviewFeedback = h('div', { role: 'status', 'aria-live': 'polite' });
       placeReview(panel('Acknowledge reviewable exceptions',
         h('p', { class: 'muted' }, usesOIDC() ? 'Your verified approver identity will be recorded. Acknowledge every listed exception; amount and destination cannot change.' : 'A separate approval token is required. Acknowledge every listed exception and explain your judgement. Amount and destination cannot change.'),
-        !usesOIDC() && !approvalToken() ? h('p', { class: 'warn-text' }, 'Add your approval token in the navigation credentials section. Do not paste it into a decision note.') : null,
+        !usesOIDC() && !approvalToken() ? h('p', { class: 'warn-text' }, 'Add your approval token under Access keys in the sidebar. Do not paste it into a decision note.') : null,
         h('div', { class: 'checks' }, boxes), h('div', { class: 'review-fields' }, reviewer?.node, note.node),
         actionButton('Record approval & re-evaluate', async () => {
           if ((reviewer && !reviewer.input.reportValidity()) || !note.input.reportValidity()) return;
@@ -340,7 +340,7 @@ async function renderInvoice(root, [invoiceId]) {
       const reopenFeedback = h('div', { role: 'status', 'aria-live': 'polite' });
       placeReview(panel('Reopen this invoice',
         h('p', { class: 'muted' }, 'This takes the rejection back and runs every check again. It accepts no exception, but if every check passes the invoice can be paid, also by automatic payments.'),
-        !usesOIDC() && !approvalToken() ? h('p', { class: 'warn-text' }, 'Add your approval token in the navigation credentials section first.') : null,
+        !usesOIDC() && !approvalToken() ? h('p', { class: 'warn-text' }, 'Add your approval token under Access keys in the sidebar first.') : null,
         h('div', { class: 'review-fields' }, reviewer?.node, note.node),
         actionButton('Reopen & re-evaluate', async () => {
           if ((reviewer && !reviewer.input.reportValidity()) || !note.input.reportValidity()) return;
