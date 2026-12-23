@@ -167,7 +167,7 @@ Recheck the three exact document IDs and their GL entries in the existing sandbo
 
 ### Existing application: operator-authorized, read-only
 
-On the deployment that retains this run, open **Settlements** and look up the full transaction hash. The [API](../src/arc_payables/api.py) accepts a transaction hash as a payment reference:
+On the deployment that retains this run, open **Payments** and find the full transaction hash. The [API](../src/arc_payables/api.py) accepts a transaction hash as a payment reference:
 
 - `GET /payments/{transaction_hash}`: recorded decision, authorization, settlement and ledger linkage.
 - `POST /payments/{transaction_hash}/verify`: read-only provider/chain recheck; it sends no funds.

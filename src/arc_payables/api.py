@@ -325,13 +325,13 @@ def create_app(
         if settings.auth_mode == "testnet_tokens" and not settings.api_key:
             raise HTTPException(
                 status_code=503,
-                detail={"code": "api_auth_not_configured", "message": "Testnet API authentication must be configured."},
+                detail={"code": "api_auth_not_configured", "message": "API_KEY is not set, so nobody can sign in."},
             )
         if settings.api_key and (
             not presented or not hmac.compare_digest(presented.encode(), settings.api_key.encode())
         ):
             raise HTTPException(
-                status_code=401, detail={"code": "unauthorized", "message": "Valid API credentials are required."}
+                status_code=401, detail={"code": "unauthorized", "message": "The API key is missing or wrong."}
             )
 
     def require_metrics_access(
@@ -361,13 +361,13 @@ def create_app(
                 status_code=503,
                 detail={
                     "code": "human_approval_not_configured",
-                    "message": "Human approval is disabled until an approval credential is configured.",
+                    "message": "Approvals are off. Set APPROVAL_TOKEN to turn them on.",
                 },
             )
         if not x_approval_token or not hmac.compare_digest(x_approval_token.encode(), settings.approval_token.encode()):
             raise HTTPException(
                 status_code=401,
-                detail={"code": "unauthorized", "message": "Valid human-review credentials are required."},
+                detail={"code": "unauthorized", "message": "The approval token is missing or wrong."},
             )
 
     def reviewer(request: Request, supplied: str | None) -> str:
@@ -377,14 +377,14 @@ def create_app(
                     status_code=422,
                     detail={
                         "code": "reviewer_managed",
-                        "message": "Reviewer identity is derived from your verified session, not request data.",
+                        "message": "The reviewer is the person who is signed in. Leave the reviewer name out.",
                     },
                 )
             return request.state.identity.id
         if not supplied:
             raise HTTPException(
                 status_code=422,
-                detail={"code": "reviewer_required", "message": "Development review requires a reviewer name."},
+                detail={"code": "reviewer_required", "message": "Enter the name of the reviewer."},
             )
         return supplied
 
@@ -576,7 +576,7 @@ def create_app(
                 status_code=409,
                 detail={
                     "code": "demo_unavailable",
-                    "message": "The guided demo requires mock payment and accounting providers, fixture screening and no external planner. No configuration was changed.",
+                    "message": "The example invoices only work with simulated payments, accounting and screening, and without a language model. Nothing was changed.",
                 },
             )
         if store.list_invoices():
@@ -586,7 +586,7 @@ def create_app(
                 status_code=409,
                 detail={
                     "code": "demo_records_exist",
-                    "message": "Local accounting fixtures already exist. Use a fresh demo database; nothing was overwritten.",
+                    "message": "This database already has example records. Start with a new one. Nothing was overwritten.",
                 },
             )
         legitimate, suspicious = seed_demo(
@@ -1134,7 +1134,7 @@ def create_app(
                 status_code=501,
                 detail={
                     "code": "guard_pause_unsupported",
-                    "message": "The active payment provider does not support remote guard pause",
+                    "message": "Payments cannot be stopped or allowed from here with this payment provider.",
                 },
             )
         try:
@@ -1152,7 +1152,7 @@ def create_app(
                 status_code=501,
                 detail={
                     "code": "guard_pause_unsupported",
-                    "message": "The active payment provider does not support remote guard pause",
+                    "message": "Payments cannot be stopped or allowed from here with this payment provider.",
                 },
             )
         try:
@@ -1249,7 +1249,7 @@ def create_app(
                 status_code=502,
                 detail={
                     "code": "accounting_unreadable",
-                    "message": "The accounting system could not be read. Nothing was recorded.",
+                    "message": "The accounting system could not be read. Nothing was saved.",
                 },
             ) from exc
         for receivable in receivables:
@@ -1272,7 +1272,10 @@ def create_app(
         if not store.mark_receivable_collected(external_id):
             raise HTTPException(
                 status_code=404,
-                detail={"code": "receivable_not_found", "message": "No open receivable has that id. Nothing changed."},
+                detail={
+                    "code": "receivable_not_found",
+                    "message": "There is no open sales invoice with this id. Nothing was changed.",
+                },
             )
         return {"collected": external_id}
 
@@ -1292,17 +1295,17 @@ def create_app(
                 status_code=409,
                 detail={
                     "code": "alert_destination_missing",
-                    "message": "No alert destination is configured (ALERT_WEBHOOK_URL). Alerts are still recorded on each pass, but no person is told.",
+                    "message": "ALERT_WEBHOOK_URL is not set. Alerts are saved on each run, but nobody gets a message.",
                 },
             )
         host = urlsplit(url).hostname or "configured destination"
         alert = Alert(
             code="delivery_test",
             severity=WARNING,
-            summary="test alert: alert delivery is working",
+            summary="Test alert: alerts arrive here",
             detail={
                 "source": "operator console",
-                "note": "Sent on request to verify that alerts reach this destination.",
+                "note": "Someone pressed the test button in the console.",
             },
         )
         failures = WebhookSink(url, min_interval_seconds=0, timeout=10.0).send([alert])

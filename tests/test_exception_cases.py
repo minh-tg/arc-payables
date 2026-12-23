@@ -76,7 +76,7 @@ def test_opening_a_case_twice_creates_it_once(runtime):
     items = [
         {
             "check_code": "missing_receipt",
-            "detail": "No Purchase Receipt evidence was found.",
+            "detail": "No goods receipt was found.",
             "fix": "source_record",
             "source_type": "Purchase Receipt",
             "source_id": None,
@@ -164,7 +164,7 @@ def test_the_payload_is_the_documented_shape(runtime):
             {
                 "code": "missing_receipt",
                 "passed": False,
-                "detail": "No Purchase Receipt evidence was found.",
+                "detail": "No goods receipt was found.",
                 "evidence_refs": (),
                 "requires_human": True,
                 "overridable": True,
@@ -341,7 +341,7 @@ def test_a_missing_receipt_opens_a_case_naming_the_record_to_create(runtime):
     assert runtime["store"].case_items(invoice.id) == [
         {
             "check_code": "missing_receipt",
-            "detail": "No Purchase Receipt evidence was found.",
+            "detail": "No goods receipt was found.",
             "fix": cases.HUMAN_REVIEW,
             "source_type": "Purchase Receipt",
             "source_id": None,
@@ -362,7 +362,7 @@ def test_a_payee_mismatch_opens_a_case_naming_the_supplier_record(runtime):
     assert runtime["store"].case_items(runtime["legitimate_id"]) == [
         {
             "check_code": "payee_mismatch",
-            "detail": "Invoice payee differs from the trusted Supplier wallet; invoice address cannot be a payment destination.",
+            "detail": "The invoice shows a different wallet than the supplier record.",
             "fix": cases.HUMAN_REVIEW,
             "source_type": "Supplier",
             "source_id": SUPPLIER_ID,
@@ -429,8 +429,8 @@ def test_the_case_alert_names_the_records_and_carries_ids_only(runtime):
 
     assert (alert.code, alert.severity) == ("exception_case", "warning")
     assert alert.summary == (
-        "Invoice ACME-INV-2026-001 is held: 2 records to correct "
-        "(Purchase Receipt MAT-PRE-0007, Purchase Order PO-0012) and 1 review to acknowledge"
+        "Invoice ACME-INV-2026-001 is on hold: 2 records to fix "
+        "(Purchase Receipt MAT-PRE-0007, Purchase Order PO-0012) and 1 problem for a reviewer"
     )
     body = alert.to_dict()
     assert set(body["detail"]) == {"invoice_id", "invoice_number", "items"}
@@ -454,7 +454,7 @@ def test_a_single_review_is_worded_in_the_singular(runtime):
 
     alert = cases.case_alert({"invoice_id": "inv-1"}, items, "ACME-INV-2026-001")
 
-    assert alert.summary == "Invoice ACME-INV-2026-001 is held: 1 review to acknowledge"
+    assert alert.summary == "Invoice ACME-INV-2026-001 is on hold: 1 problem for a reviewer"
 
 
 def _step(report, name):
@@ -653,7 +653,7 @@ def test_an_invoice_that_is_not_due_yet_is_not_a_record_to_correct(runtime):
             {
                 "code": "payment_timing",
                 "passed": False,
-                "detail": "Invoice is not due soon; preserve cash and wait.",
+                "detail": "Not due yet.",
                 "evidence_refs": [],
                 "requires_human": False,
                 "overridable": False,
@@ -675,8 +675,8 @@ def test_an_invoice_that_is_not_due_yet_is_not_a_record_to_correct(runtime):
 @pytest.mark.parametrize(
     ("fix", "counts", "summary"),
     [
-        (cases.SOURCE_RECORD, (0, 0, 1), "do not pay, investigate the screening match"),
-        (cases.HUMAN_REVIEW, (0, 1, 0), "1 review to acknowledge"),
+        (cases.SOURCE_RECORD, (0, 0, 1), "do not pay, the supplier matches a sanctions or risk list"),
+        (cases.HUMAN_REVIEW, (0, 1, 0), "1 problem for a reviewer"),
     ],
 )
 def test_a_screening_match_is_never_counted_as_a_record_to_correct(fix, counts, summary):
@@ -686,9 +686,9 @@ def test_a_screening_match_is_never_counted_as_a_record_to_correct(fix, counts, 
     counted = cases.case_summary(row, [item])
 
     assert (counted["source_fixes"], counted["reviews"], counted["screening_matches"]) == counts
-    assert cases.case_alert(row, [item], "INV-1").summary == f"Invoice INV-1 is held: {summary}"
+    assert cases.case_alert(row, [item], "INV-1").summary == f"Invoice INV-1 is on hold: {summary}"
 
     if fix == cases.SOURCE_RECORD:
         record = {**item, "check_code": "accounting_invoice_match", "source_type": "Purchase Invoice"}
         review = {**item, "check_code": "amount_limit", "fix": cases.HUMAN_REVIEW}
-        assert cases.case_alert(row, [record, item, review], "INV-1").summary == f"Invoice INV-1 is held: {summary}"
+        assert cases.case_alert(row, [record, item, review], "INV-1").summary == f"Invoice INV-1 is on hold: {summary}"

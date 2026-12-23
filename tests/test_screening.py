@@ -109,7 +109,7 @@ def test_screening_flags_a_risk_topic_match_regardless_of_the_target_flag():
     flagged = _screener(_results(_row(target=False, score=0.91))).screen(SUPPLIER, APPROVED_WALLET)
     assert flagged.status == ScreeningStatus.FLAGGED
     assert flagged.strongest and flagged.strongest.topics == ("sanction",)
-    assert "Sanctions/risk screening matched" in flagged.reason
+    assert "on a sanctions or risk list" in flagged.reason
 
     target_flagged = _screener(_results(_row(target=True))).screen(SUPPLIER, APPROVED_WALLET)
     assert target_flagged.status == ScreeningStatus.FLAGGED
@@ -120,13 +120,13 @@ def test_screening_treats_a_matched_non_risk_entity_as_ambiguous():
         SUPPLIER, APPROVED_WALLET
     )
     assert result.status == ScreeningStatus.INCONCLUSIVE
-    assert "Ambiguous screening match" in result.reason
+    assert "Possible match with" in result.reason
 
 
 def test_screening_treats_a_high_scoring_non_match_as_ambiguous():
     result = _screener(_results(_row(match=False, score=0.72, properties={}))).screen(SUPPLIER, APPROVED_WALLET)
     assert result.status == ScreeningStatus.INCONCLUSIVE
-    assert "at or above the review threshold" in result.reason
+    assert "a review is needed from" in result.reason
 
 
 def test_screening_ignores_results_below_the_review_threshold():
@@ -150,7 +150,7 @@ def test_screening_threshold_is_configurable():
 def test_screening_fails_closed_without_an_api_key():
     result = OpenSanctionsScreener(_settings(opensanctions_api_key=None)).screen(SUPPLIER, APPROVED_WALLET)
     assert result.status == ScreeningStatus.UNAVAILABLE
-    assert "OPENSANCTIONS_API_KEY is not configured" in result.reason
+    assert "OPENSANCTIONS_API_KEY is not set" in result.reason
 
 
 @pytest.mark.parametrize(
@@ -575,8 +575,10 @@ def test_an_unsent_payment_is_withheld_when_its_supplier_no_longer_screens_clear
         assert payment.submission_calls == sent
         assert store.get_payment(invoice_id)["failure_code"] == code
         reason = workflow.get_invoice(invoice_id)["next_actions"][0]["reason"]
-        assert "one sent earlier can still settle" in reason, "a send that timed out may have gone through"
-        assert ("no longer passes screening" in reason) is (code == "WITHHELD_SCREENING"), "an outage is not a match"
+        assert "one sent earlier can still arrive" in reason, "a send that timed out may have gone through"
+        assert ("no longer passes the screening" in reason) is (code == "WITHHELD_SCREENING"), (
+            "an outage is not a match"
+        )
 
         workflow.screener = _StubScreener(_result(ScreeningStatus.CLEAR))
         workflow.submit_payment(invoice_id)
@@ -678,7 +680,7 @@ def test_a_case_open_for_something_else_alerts_when_a_match_starts_to_block(open
             settings.min_reserve_usdc = Decimal("1000000")
             workflow.evaluate(invoice_id)
         (first,) = alerts()
-        assert "to acknowledge" in first
+        assert "for a reviewer" in first
 
         settings.screening_positive_match_policy = "block"
         workflow.screener = _StubScreener(_result(ScreeningStatus.FLAGGED))
@@ -863,7 +865,7 @@ def test_an_unsent_payment_is_withheld_when_the_accounting_record_no_longer_allo
 
         assert payment.submission_calls == sent
         assert held["payment"]["withheld_reason"] == "WITHHELD_CHECKS_FAILED"
-        assert "do not pay it another way" in held["next_actions"][0]["reason"]
+        assert "Do not pay it another way" in held["next_actions"][0]["reason"]
 
 
 def test_an_unsent_payment_still_goes_out_when_only_the_reserve_or_the_timing_changed():
@@ -1195,7 +1197,7 @@ def test_a_rejected_invoice_with_a_live_payment_can_still_be_reconciled():
 
         assert served["rejected"] is True
         assert served["state"] == "NEEDS_RECONCILIATION"
-        assert "do not pay it another way" in served["next_actions"][0]["reason"]
+        assert "Do not pay it another way" in served["next_actions"][0]["reason"]
 
 
 def test_a_rejection_does_not_erase_a_match_recorded_while_it_was_made(monkeypatch):
@@ -1402,7 +1404,9 @@ def test_the_do_not_pay_alert_is_not_dropped_as_a_repeat_of_an_earlier_one():
         posted: list[str] = []
         sink = WebhookSink(
             "https://alerts.example.test",
-            poster=lambda _url, body: posted.extend(a["summary"] for a in body["alerts"] if "is held" in a["summary"]),
+            poster=lambda _url, body: posted.extend(
+                a["summary"] for a in body["alerts"] if "is on hold" in a["summary"]
+            ),
         )
         workflow.evaluate(invoice_id)
         worker.run_pass(workflow, rescreen=False, alerts_sink=sink)
@@ -1491,7 +1495,7 @@ def test_a_case_open_for_another_check_lists_the_match_as_soon_as_it_counts_agai
         assert {item["check_code"] for item in case["items"]} == {"screening_flagged", "cash_reserve"}
         assert case["draft"] is None
         alert = case_alert(store.case_row(invoice_id), workflow.case_items(invoice_id), "INV-1")
-        assert alert.summary.endswith("do not pay, investigate the screening match")
+        assert alert.summary.endswith("do not pay, the supplier matches a sanctions or risk list")
 
 
 def test_accepting_one_match_does_not_release_an_unsent_payment_to_another():

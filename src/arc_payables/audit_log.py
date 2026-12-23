@@ -39,7 +39,7 @@ def _outcome(payment: dict | None, state: str | None) -> dict[str, Any]:
         return {
             "code": NOT_ATTEMPTED,
             "success": False,
-            "summary": "No payment has been authorized for this invoice.",
+            "summary": "Not paid yet.",
             "reason": None,
         }
     confirmation = str(payment.get("confirmation_status") or "NONE")
@@ -50,41 +50,41 @@ def _outcome(payment: dict | None, state: str | None) -> dict[str, Any]:
         return {
             "code": SETTLED,
             "success": True,
-            "summary": "Settled on chain and recorded in the ledger.",
+            "summary": "Paid and in the accounting system.",
             "reason": None,
         }
     if confirmation == "CONFIRMED":
         return {
             "code": SETTLED_NOT_RECORDED,
             "success": False,
-            "summary": f"The money moved. The ledger has not taken it (status {erp}).",
+            "summary": f"Paid, but not in the accounting system yet (status {erp}).",
             "reason": failure,
         }
     if confirmation.startswith(("APPROVE", "GUARD", "SUBMIT")) or confirmation in {"PENDING", "NOT_SUBMITTED"}:
         return {
             "code": IN_FLIGHT,
             "success": False,
-            "summary": f"Submitted and waiting. Last known status {confirmation}.",
+            "summary": f"Sent. Waiting for confirmation (status {confirmation}).",
             "reason": failure,
         }
     if confirmation in {"UNCERTAIN", "UNAVAILABLE"}:
         return {
             "code": UNCONFIRMED,
             "success": False,
-            "summary": "The result is unknown. Reconcile this against the chain, never resend it.",
+            "summary": "It is not clear whether the money was sent. Check the status, do not send it again.",
             "reason": failure,
         }
     if confirmation == "EXPIRED_NO_RETRY":
         return {
             "code": REJECTED,
             "success": False,
-            "summary": "The permit expired before it settled. A person has to decide what happens next.",
+            "summary": "The payment was not sent in time and expired.",
             "reason": failure,
         }
     return {
         "code": FAILED,
         "success": False,
-        "summary": f"The payment did not succeed (status {confirmation}).",
+        "summary": f"The payment failed (status {confirmation}).",
         "reason": failure,
     }
 
@@ -233,11 +233,10 @@ def payment_report(workflow: Any, reference: str) -> dict[str, Any]:
             "guard_address": permit.get("guard_address"),
             "signature_verified": signature_ok,
             "signature_note": (
-                "verified against the signer this deployment is configured with"
+                "Signed with your key."
                 if signature_ok
-                else "the permit does not verify against the configured signer: either that key is not "
-                "the one that signed it, or the record was altered. A database read without the policy "
-                "key also reports false here."
+                else "Not signed with the current key. Either the key was changed, the record was changed, "
+                "or the key is not set here."
             ),
             "signer_address": getattr(workflow.signer, "address", None),
         }
@@ -318,7 +317,7 @@ def verify_payment(workflow: Any, reference: str) -> dict[str, Any]:
         return {
             "reference": {"matched_by": matched_by, "value": reference},
             "checked": False,
-            "detail": "no payment has been authorized for this invoice, so there is nothing to check",
+            "detail": "this invoice has not been paid yet",
         }
     try:
         submission = workflow.payment_provider.inspect_payment(payment)
@@ -373,8 +372,8 @@ def verify_payment(workflow: Any, reference: str) -> dict[str, Any]:
         "recorded_confirmation_status": payment.get("confirmation_status"),
         "agrees_with_record": submission.status.value.lower() == str(payment.get("confirmation_status") or "").lower(),
         "detail": (
-            "the provider still reports this settlement as confirmed"
+            "The payment is confirmed."
             if submission.status.value == "CONFIRMED"
-            else f"the provider reports {submission.status.value}"
+            else f"Status: {submission.status.value}"
         ),
     }

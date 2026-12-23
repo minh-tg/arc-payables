@@ -53,7 +53,7 @@ class EvidenceDecisionAgent:
         if blockers:
             return AgentRecommendation(
                 DecisionAction.ESCALATE.value,
-                "Human review is needed because one or more material checks are unresolved.",
+                "A reviewer has to look at the failed checks.",
                 tuple(item["claim"] for item in blockers),
                 decided_by=self.name,
                 rationale="; ".join(item["detail"] for item in blockers),
@@ -66,9 +66,9 @@ class EvidenceDecisionAgent:
             action = DecisionAction.WAIT.value if set(codes) == {"not_due_yet"} else DecisionAction.ESCALATE.value
             return AgentRecommendation(
                 action,
-                "The amount, treasury reserve or payment timing needs a human decision."
+                "A reviewer has to decide on the amount, the reserve or the date."
                 if action == DecisionAction.ESCALATE.value
-                else "The invoice is not due within the payment window and no eligible early-payment discount is expiring.",
+                else "Not due yet, and paying early saves nothing.",
                 tuple(item["claim"] for item in judgements),
                 decided_by=self.name,
                 rationale="; ".join(item["detail"] for item in judgements),
@@ -79,7 +79,7 @@ class EvidenceDecisionAgent:
             )
         return AgentRecommendation(
             DecisionAction.PAY_NOW.value,
-            "Supplier, invoice, order, receipt, payee, screening, due-date and treasury evidence support payment now.",
+            "All checks passed.",
             (
                 "trusted supplier record",
                 "invoice total",
@@ -89,7 +89,7 @@ class EvidenceDecisionAgent:
                 "payment terms",
             ),
             decided_by=self.name,
-            rationale="Every recorded evidence check passed and the invoice is due within the policy window.",
+            rationale="All checks passed and the invoice is due.",
             confidence="high",
             evidence_used=tuple(item["claim"] for item in observations),
             fast_path_action=DecisionAction.PAY_NOW.value,

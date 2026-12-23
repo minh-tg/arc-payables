@@ -151,7 +151,7 @@ const deployment = await deploymentContext();
 assert.equal(deployment.accounting_provider, 'xero');
 assert.match(ledgerLabel(deployment), /xero/);
 assert.match(ledgerLabel({accounting_provider: 'frappe'}), /ERPNext/);
-assert.equal(ledgerLabel({accounting_provider: 'mock'}), 'Simulated ledger');
+assert.equal(ledgerLabel({accounting_provider: 'mock'}), 'Simulated');
 setup = {deployment: {payment_provider: 'circle', accounting_provider: ''}};
 await assert.rejects(deploymentContext());
 """

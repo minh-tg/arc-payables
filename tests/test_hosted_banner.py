@@ -39,10 +39,10 @@ globalThis.sessionStorage = { getItem() { return ''; } };
 globalThis.fetch = async () => ({ok: true, json: async () => ({})});
 
 const app = await import('./app.js');
-assert.equal(app.deploymentLabel({hosted: true, mode: 'demo'}), 'Hosted demo · simulated payments & ledger');
-assert.equal(app.deploymentLabel({mode: 'demo'}), 'Demo · simulated payments & ledger');
-assert.equal(app.deploymentLabel({hosted: true, mode: 'testnet'}), 'Arc Testnet · real testnet payments');
-assert.equal(app.deploymentLabel({hosted: false, mode: 'demo'}), 'Demo · simulated payments & ledger');
+assert.equal(app.deploymentLabel({hosted: true, mode: 'demo'}), 'Demo · no real money');
+assert.equal(app.deploymentLabel({mode: 'demo'}), 'Demo · no real money');
+assert.equal(app.deploymentLabel({hosted: true, mode: 'testnet'}), 'Arc Testnet · test money');
+assert.equal(app.deploymentLabel({hosted: false, mode: 'demo'}), 'Demo · no real money');
 
 const { hostedBanner } = await import('./overview.js');
 assert.equal(hostedBanner(null), null);
@@ -54,9 +54,9 @@ assert.equal(banner.attributes['aria-labelledby'], 'hosted-demo-title');
 assert.equal(banner.children.length, 3);
 assert.equal(banner.children[0].tag, 'h2');
 assert.equal(banner.children[0].attributes.id, 'hosted-demo-title');
-assert.equal(banner.children[0].children[0].text, 'Hosted demo with simulated payments');
-assert.match(banner.children[1].children[0].text, /no funds move/);
-assert.equal(banner.children[2].children[0].text, 'The data is disposable and may reset when the host restarts. ');
+assert.equal(banner.children[0].children[0].text, 'This is a demo');
+assert.match(banner.children[1].children[0].text, /No money moves/);
+assert.equal(banner.children[2].children[0].text, 'Everyone uses the same data, and it may reset at any time. ');
 assert.equal(banner.children[2].children[1].tag, 'a');
 assert.equal(banner.children[2].children[1].attributes.href, '#/setup');
 """)

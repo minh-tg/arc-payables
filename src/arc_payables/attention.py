@@ -25,11 +25,15 @@ MAX_ITEMS = 25
 
 #: States that are waiting on a person rather than on the machine.
 HUMAN_STATES: dict[str, tuple[str, str]] = {
-    WorkflowState.ESCALATED.value: (WARNING, "a policy check needs a human decision"),
-    WorkflowState.HELD.value: (WARNING, "held until a person resolves what blocks it"),
-    WorkflowState.NEEDS_RECONCILIATION.value: (CRITICAL, "an uncertain settlement needs a person to resolve it"),
-    WorkflowState.FAILED.value: (WARNING, "a payment attempt failed"),
+    WorkflowState.ESCALATED.value: (WARNING, "to review"),
+    WorkflowState.HELD.value: (WARNING, "on hold"),
+    WorkflowState.NEEDS_RECONCILIATION.value: (CRITICAL, "with an unclear result"),
+    WorkflowState.FAILED.value: (WARNING, "with a failed payment"),
 }
+
+
+def _count(number: int, noun: str) -> str:
+    return f"{number} {noun}" if number == 1 else f"{number} {noun}s"
 
 
 def _item(code: str, severity: str, summary: str, count: int, **detail: Any) -> dict[str, Any]:
@@ -79,7 +83,7 @@ def build_attention(workflow: Any) -> dict[str, Any]:
             _item(
                 f"invoice_{state.lower()}",
                 severity,
-                f"{count} {noun}: {why}",
+                f"{count} {noun} {why}",
                 count,
                 invoices=waiting[:MAX_ITEMS],
                 total_usdc=units_to_usdc(waiting_units[state]),
@@ -115,7 +119,7 @@ def build_attention(workflow: Any) -> dict[str, Any]:
             _item(
                 "settlements_unconfirmed",
                 CRITICAL,
-                f"{len(uncertain)} settlement(s) are not confirmed. Reconcile them, never resend.",
+                f"{_count(len(uncertain), 'payment')} without a confirmation. Do not send again.",
                 len(uncertain),
                 payments=uncertain[:MAX_ITEMS],
             )
@@ -125,7 +129,7 @@ def build_attention(workflow: Any) -> dict[str, Any]:
             _item(
                 "payments_not_in_ledger",
                 CRITICAL,
-                f"{len(unrecorded)} confirmed payment(s) are not in the ledger.",
+                f"{_count(len(unrecorded), 'payment')} not in the accounting system yet.",
                 len(unrecorded),
                 payments=unrecorded[:MAX_ITEMS],
             )
@@ -135,7 +139,7 @@ def build_attention(workflow: Any) -> dict[str, Any]:
             _item(
                 "audit_chain_broken",
                 CRITICAL,
-                "the audit chain no longer verifies, so the record of what happened cannot be trusted.",
+                "The history did not pass its check.",
                 1,
                 entries=snapshot["audit_entries"],
             )
@@ -146,24 +150,22 @@ def build_attention(workflow: Any) -> dict[str, Any]:
             _item(
                 "reserve_breached",
                 CRITICAL,
-                f"the treasury is {abs(headroom):.6f} USDC below the configured reserve floor.",
+                f"The balance is {abs(headroom):.6f} USDC below the reserve.",
                 1,
                 headroom_usdc=headroom,
                 reserve_usdc=snapshot["reserve_usdc"],
             )
         )
     if not snapshot["treasury_available"]:
-        items.append(
-            _item("treasury_unreadable", WARNING, "The treasury balance could not be read, so coverage is unknown.", 1)
-        )
+        items.append(_item("treasury_unreadable", WARNING, "The wallet balance could not be read.", 1))
     if snapshot["guard_paused"]:
-        items.append(_item("guard_paused", WARNING, "The guard is paused, so no payment can settle.", 1))
+        items.append(_item("guard_paused", WARNING, "All payments are stopped.", 1))
         count = snapshot["screenings_due"]
         items.append(
             _item(
                 "screenings_due",
                 WARNING,
-                f"{count} {'counterparty' if count == 1 else 'counterparties'} with open invoices past screening cadence.",
+                f"{_count(count, 'supplier')} with open invoices need a new sanctions check.",
                 count,
             )
         )
@@ -172,7 +174,7 @@ def build_attention(workflow: Any) -> dict[str, Any]:
             _item(
                 "worker_failing",
                 WARNING if snapshot["worker_consecutive_failures"] < 3 else CRITICAL,
-                f"The worker has not finished {snapshot['worker_consecutive_failures']} pass(es) in a row.",
+                f"{_count(snapshot['worker_consecutive_failures'], 'automatic run')} in a row had problems.",
                 snapshot["worker_consecutive_failures"],
                 last_outcome=snapshot["worker_last_outcome"],
             )
@@ -182,7 +184,7 @@ def build_attention(workflow: Any) -> dict[str, Any]:
             _item(
                 "worker_never_ran",
                 INFO,
-                "No worker pass has been recorded, so nothing is being finished automatically.",
+                "The automatic run has never started.",
                 1,
             )
         )

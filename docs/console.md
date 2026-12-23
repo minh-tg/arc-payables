@@ -5,8 +5,8 @@
 step, and it contains no data of its own. Every call it makes is an authenticated API call, so the
 same work is available with curl.
 
-The sidebar leads with Overview, Payment queue, Exceptions and Settlements, with Treasury & risk,
-Audit chain, Worker and Setup below. On a phone a Menu control expands the navigation. The header
+The menu starts with Overview, Invoices, Needs attention and Payments. Cash and suppliers,
+History, Automation and Setup are below. On a phone a Menu control expands the navigation. The header
 states whether payments and accounting are simulated, mixed or real Arc Testnet operations.
 Worker status reports the last recorded pass and its age, never assumes the loop is online, and
 refreshes without discarding an unfinished review. Overview puts planned payments, due obligations,
@@ -22,20 +22,19 @@ for the journey, rather than rewriting historical signatures or suppressing veri
 | View | What it shows |
 | --- | --- |
 | **Overview** | Due within the horizon, the guard's limit, and how many things are waiting on a person, then the exceptions preview and the agent activity log: each step of the last pass with what it acted on, skipped and failed, the alerts it raised, and which decision layer decided |
-| **Attention** | Everything waiting on a person in one place: escalations, held invoices, uncertain settlements, confirmed payments the ledger has not taken, a breached reserve, a broken audit chain, a paused guard, screenings past cadence, a failing worker. Ranked with the worst first, with the invoice behind each item, and the alerts the last pass raised. It reads the same snapshot the metrics are rendered from, so the screen and a scraper cannot disagree. |
-| **Queue** | The plan's ordering with the reason for each position and the balance after each payment, the invoices that are not payable with their policy outcome, and every invoice's state with a re-evaluate action |
+| **Needs attention** | Everything waiting on a person in one place: escalations, held invoices, uncertain settlements, confirmed payments the ledger has not taken, a breached reserve, a broken audit chain, a paused guard, screenings past cadence, a failing worker. Ranked with the worst first, with the invoice behind each item, and the alerts the last pass raised. It reads the same snapshot the metrics are rendered from, so the screen and a scraper cannot disagree. |
+| **Invoices** | The plan's ordering with the reason for each position and the balance after each payment, the invoices that are not payable with their policy outcome, and every invoice's state with a button to run its checks |
 | **Payments** | The settlement log: every payment the agent authorized with its outcome, totals, and filters, plus a lookup for one payment by invoice id, invoice number, payment id or transaction hash. The lookup returns the whole story, and an explicit re-check asks the provider and the chain again and compares the fee it reports with the fee we booked. |
-| **Audit chain** | Whether the whole hash chain still verifies, recomputed on demand rather than trusted, and one row per settlement linking to the per-invoice chain where every event is listed in order with its entry hash and signature |
+| **History** | Whether the whole hash chain still verifies, recomputed on demand rather than trusted, and one row per settlement linking to the per-invoice chain where every event is listed in order with its entry hash and signature |
 | **Invoice** | Evidence checks with their result and whether a human may override them, which layer decided with its rationale and confidence, the model/prompt/response hashes when a deliberating layer was used, missing evidence and conflicts, the audit chain with a verification button, and the actions: link, approve, pay |
-| **Worker** | The last pass, step by step, with the reason each step declined or deferred something, and the alerts it raised |
-| **Treasury & risk** | Forward coverage with the shortfall date, obligations in due-date order, expected inflows, and each counterparty's tier, latest screening, resulting automatic limit and open exposure, with a re-screen action |
+| **Automation** | The last pass, step by step, with the reason each step declined or deferred something, and the alerts it raised |
+| **Cash and suppliers** | Forward coverage with the shortfall date, obligations in due-date order, expected inflows, and each counterparty's tier, latest screening, resulting automatic limit and open exposure, with a re-screen action |
 | **Setup** | What this deployment still needs: every setting that matters, whether it is set, and what stops working without it, plus two read-only probes of the ledger and the chain |
 
 The chain above lives in the database, so a rewrite that recomputes every hash verifies. The head can be published on Arc and re-checked against the local log; [docs/audit-anchor.md](audit-anchor.md) is the owner runbook.
 
-Two things the console is deliberate about. It shows the **trusted destination** from the supplier
-record beside the invoice's own payee field, marked untrusted, so the distinction the system rests
-on is visible rather than implied. And it states the exact amount and destination in the payment
+Two things the console is deliberate about. It shows the wallet from the supplier record beside
+the one on the invoice and says when they differ. And it states the exact amount and destination in the payment
 confirmation, because that is the moment a human is accountable for. It also never writes a setting:
 credentials belong in the environment and in mode-600 files, not in a page reachable with one shared
 API key. The Setup view reports a secret as set or missing and never in full, and shows a URL as its

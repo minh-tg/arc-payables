@@ -42,11 +42,11 @@ browser wait --fn "document.querySelector('.journey-step')?.classList.contains('
 browser open "http://127.0.0.1:$PORT/console/#/invoice/demo-invoice-suspicious"
 ready
 browser click 'button[data-action=evaluate]'
-browser wait --text 'Correct the conflicting or missing evidence'
+browser wait --text 'Fix the problems below'
 browser open "http://127.0.0.1:$PORT/console/#/invoice/demo-invoice-legitimate"
 ready
 browser click 'button[data-action=evaluate]'
-browser wait --text 'A human must acknowledge'
+browser wait --text 'A reviewer has to accept the problems below'
 check "if(document.querySelector('#approval-note')||document.querySelector('[data-action=review-payment]')) throw Error('Operator offered checker/payer controls');"
 logout
 login approver
@@ -56,7 +56,7 @@ browser wait '#approval-note'
 check "if(document.querySelector('#approval-reviewer')) throw Error('Client can invent reviewer');document.querySelectorAll('.checks input').forEach(e=>e.checked=true);"
 browser fill '#approval-note' 'Reviewed independent evidence in the local identity fixture.'
 browser click '[data-action=record-approval]'
-browser wait --text 'Checks passed'
+browser wait --text 'Ready to pay'
 check "if(document.querySelector('[data-action=review-payment]')) throw Error('Approver offered payment'); const detail=await(await fetch('/invoices/demo-invoice-legitimate')).json();if(detail.approvals.at(-1).reviewer_identity.subject!=='approver')throw Error('Lost reviewer attribution');"
 logout
 login payer
@@ -67,10 +67,10 @@ check "if(document.querySelector('[data-action=evaluate]')||document.querySelect
 browser click '[data-action=review-payment]'
 browser wait 'dialog[open]'
 browser click '[data-action=confirm-payment]'
-browser wait --text 'Recorded in ledger'
+browser wait --text 'Paid and booked'
 check "const detail=await(await fetch('/invoices/demo-invoice-legitimate')).json(); const payments=await(await fetch('/payments')).json(); if(detail.state!=='ERP_RECORDED'||payments.count!==1) throw Error('Expected exactly one recorded mock payment');"
 browser click '[data-action=verify-audit]'
-browser wait --text 'Intact ·'
+browser wait --text 'No changes found'
 for width in 1440 390 320; do
   browser set viewport "$width" 900
   check "if(document.documentElement.scrollWidth>innerWidth+1) throw Error('OIDC console overflow at $width');"

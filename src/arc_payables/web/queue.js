@@ -1,4 +1,4 @@
-import { actionButton, api, apiPage, badge, can, collapsible, concept, h, humanizeCode, lede, nextStep, panel, refresh, registerView, sectionHeading, stateTone, table, formatDate, money } from './app.js';
+import { actionButton, api, apiPage, badge, can, collapsible, concept, h, humanizeCode, nextStep, panel, refresh, registerView, sectionHeading, stateLabel, stateTone, table, formatDate, formatTimestamp, money } from './app.js';
 import { csvImportForm } from './csvimport.js';
 
 // Two ways in. Importing adopts the accounting record, which is the normal route. Recording a document
@@ -7,9 +7,9 @@ function addPayablePanel() {
   const feedback = h('div', { role: 'status', 'aria-live': 'polite' });
 
   const importId = h('input', { type: 'text', maxlength: '140', autocomplete: 'off', placeholder: 'ACC-PINV-2026-00007' });
-  const importButton = actionButton('Import payable', async () => {
+  const importButton = actionButton('Import', async () => {
     const external = importId.value.trim();
-    if (!external) throw new Error('Enter the ERPNext purchase invoice number to import.');
+    if (!external) throw new Error('Enter a purchase invoice number from ERPNext.');
     const created = await api('/invoices/import', { method: 'POST', body: { external_invoice_id: external } });
     window.location.hash = `#/invoice/${encodeURIComponent(created.invoice.id)}`;
   }, feedback, { class: 'btn-primary' });
@@ -25,7 +25,7 @@ function addPayablePanel() {
     supplier_id: 'Supplier ID', invoice_number: 'Invoice number', invoice_date: 'Invoice date',
     due_date: 'Due date', amount: 'Amount (USDC)',
   };
-  const recordButton = actionButton('Record invoice', async () => {
+  const recordButton = actionButton('Add invoice', async () => {
     const body = { currency: 'USDC' };
     for (const key of Object.keys(fields)) body[key] = fields[key].value.trim();
     const missing = Object.keys(fields).filter((key) => !body[key]).map((key) => labels[key]);
@@ -35,13 +35,13 @@ function addPayablePanel() {
   }, feedback);
 
   return collapsible(
-    'Add a payable',
+    'Add an invoice',
     csvImportForm(),
     h('h3', {}, 'Import from ERPNext'),
-    h('p', { class: 'muted' }, 'Takes the amount, currency and lines from the accounting system. Most invoices should arrive this way.'),
-    h('div', { class: 'credentials form-row' }, h('label', { class: 'field' }, h('span', {}, 'ERPNext purchase invoice'), importId), importButton),
-    h('h3', {}, 'Record an invoice document'),
-    h('p', { class: 'muted' }, 'For a document that is not in ERPNext yet. It is held until someone links it to a payable there, which sets the amount and the payee.'),
+    h('p', { class: 'muted' }, 'Copies the amount and lines from ERPNext.'),
+    h('div', { class: 'credentials form-row' }, h('label', { class: 'field' }, h('span', {}, 'Purchase invoice number'), importId), importButton),
+    h('h3', {}, 'Type in an invoice'),
+    h('p', { class: 'muted' }, 'For an invoice that is not in ERPNext yet. It cannot be paid until you link it to a bill there.'),
     h('div', { class: 'form-grid' }, Object.keys(fields).map((key) => h('label', { class: 'field' }, h('span', {}, labels[key]), fields[key]))),
     h('div', { class: 'credentials' }, recordButton),
     feedback,
@@ -93,14 +93,14 @@ async function renderQueue(root) {
     const pending = supplierCells.splice(0);
     namesRequest.then((names) => {
       for (const [cell, id] of pending) {
-        if (names.get(id) && cell.isConnected) cell.replaceChildren(names.get(id), h('span', { class: 'muted mono', style: 'display: block; font-size: var(--text-xs); margin-top: 2px;' }, id));
+        if (names.get(id) && cell.isConnected) cell.replaceChildren(names.get(id));
       }
     });
   };
   // The plan runs a live, read-only decision for every invoice. One nobody has evaluated yet is a
   // preview, and its row says so; /plan lists those ids, whichever page they would sit on.
   const unevaluated = new Set(plan.unevaluated || []);
-  root.append(sectionHeading({ title: 'Payment queue' }));
+  root.append(sectionHeading({ title: 'Invoices' }));
 
   const feedback = h('div', { role: 'status', 'aria-live': 'polite' });
   const evaluate = async (invoiceId) => {
@@ -118,7 +118,7 @@ async function renderQueue(root) {
   // Once an invoice is evaluated, its row leads to what comes next. Evaluating again is on the invoice.
   const nextLink = (id, state) => {
     const href = `#/invoice/${encodeURIComponent(id)}`;
-    if (state === 'ELIGIBLE' && can('pay')) return h('a', { class: 'btn btn-primary', href }, 'Review payment');
+    if (state === 'ELIGIBLE' && can('pay')) return h('a', { class: 'btn btn-primary', href }, 'Pay');
     return h('a', { class: 'btn', href }, state === 'ESCALATED' ? 'Review' : 'Open');
   };
 
@@ -130,29 +130,28 @@ async function renderQueue(root) {
         'td',
         {},
         h('a', { href: `#/invoice/${encodeURIComponent(invoice.id)}`, style: 'font-weight: 500;' }, invoice.invoice_number || invoice.id),
-        invoice.invoice_number ? h('span', { class: 'muted mono', style: 'display: block; font-size: var(--text-xs); margin-top: 2px;' }, invoice.id) : null,
       ),
       supplierCell(invoice.supplier_id),
       h('td', { class: 'num' }, money(invoice.amount)),
       h('td', { class: 'date', title: invoice.due_date || null }, formatDate(invoice.due_date)),
-      h('td', {}, badge(state, stateTone(state))),
+      h('td', {}, badge(stateLabel(state, payment), stateTone(state))),
       h(
         'td',
         {},
         payment
-          ? h('a', { class: 'btn', href: `#/invoice/${encodeURIComponent(invoice.id)}` }, 'View payment')
+          ? h('a', { class: 'btn', href: `#/invoice/${encodeURIComponent(invoice.id)}` }, 'See payment')
           : rejected
-          ? h('a', { class: 'btn', href: `#/invoice/${encodeURIComponent(invoice.id)}` }, 'Open rejected')
+          ? h('a', { class: 'btn', href: `#/invoice/${encodeURIComponent(invoice.id)}` }, 'Open')
           // Without a payment, NEEDS_RECONCILIATION means the evaluation itself failed and can be tried again.
           : ['RECEIVED', 'EVIDENCE_CHECKING', 'NEEDS_RECONCILIATION'].includes(state)
           ? can('operate')
-            ? actionButton('Evaluate', () => evaluate(invoice.id), feedback)
-            : h('span', { class: 'muted' }, 'Operator role required')
+            ? actionButton('Run checks', () => evaluate(invoice.id), feedback)
+            : h('span', { class: 'muted' }, 'Only operators can run checks')
           : nextLink(invoice.id, state),
       ),
     );
 
-  const headers = ['Invoice', 'Supplier', 'Amount', 'Due', 'State', 'Action'];
+  const headers = ['Invoice', 'Supplier', 'Amount', 'Due', 'Status', ''];
   const invoiceTable = table(headers, invoices.map(invoiceRow));
   const more = h('div', { class: 'action-row' });
   // Its own live region: sharing the Evaluate one would let a finished page erase a failed evaluation.
@@ -205,16 +204,15 @@ async function renderQueue(root) {
     const demo = Boolean(setup?.deployment?.demo_available) && can('operate');
     root.append(panel('No invoices yet',
       h('p', {}, can('operate')
-        ? 'Invoices come from your accounting system. Import one under Add a payable, or start the worker, which brings in every payable the ledger still owes.'
-        : 'Invoices come from your accounting system. An operator imports them, or the worker brings in every payable the ledger still owes.'),
-      setup?.deployment?.csv_import_available && can('operate') ? h('p', {}, 'To try your own invoices without an accounting system, upload a CSV file under Add a payable.') : null,
-      demo ? h('p', { class: 'muted' }, 'Just looking around? The demo on the Overview loads two example invoices.') : null,
+        ? 'Import one under Add an invoice, or turn on automatic runs to bring in all open bills from ERPNext.'
+        : 'An operator can import them from ERPNext.'),
+      setup?.deployment?.csv_import_available && can('operate') ? h('p', {}, 'No ERPNext? Upload a CSV file under Add an invoice.') : null,
+      demo ? h('p', { class: 'muted' }, 'To try it out, load the two example invoices on the Overview.') : null,
       demo ? h('a', { class: 'btn', href: '#/overview' }, 'Open overview') : null,
     ));
   } else root.append(
     panel(
-      'Invoices in queue',
-      lede(`${total} ${total === 1 ? 'invoice' : 'invoices'}, newest first. Open one to see its checks and what it still needs.`),
+      `${total} ${total === 1 ? 'invoice' : 'invoices'}`,
       invoiceTable,
       more,
       pageStatus,
@@ -232,7 +230,7 @@ async function renderQueue(root) {
       h('td', { class: 'num' }, money(entry.amount_usdc)),
       h('td', {}, (entry.reasons || []).map(humanizeCode).join(', ') || '—'),
       h('td', { class: 'num' }, money(entry.projected_balance_usdc)),
-      h('td', {}, entry.reason, unevaluated.has(entry.invoice_id) ? h('p', { class: 'muted' }, 'Not evaluated yet. This is a preview of its checks; evaluate it before paying.') : null),
+      h('td', {}, entry.reason, unevaluated.has(entry.invoice_id) ? h('p', { class: 'muted' }, 'Preview. Run its checks before paying.') : null),
     ),
   );
 
@@ -247,33 +245,33 @@ async function renderQueue(root) {
     ),
   );
   // Closed at first: it lists the invoices above a second time, by pay order and by what holds them.
-  if (total) root.append(collapsible(`Pay order (${orderedRows.length}) and invoices on hold (${excludedRows.length})`,
+  if (total) root.append(collapsible(`Pay order (${orderedRows.length}) and not payable now (${excludedRows.length})`,
     h('h3', {}, 'Pay in this order'),
-    table(['#', 'Invoice', 'Supplier', 'Amount', 'Why', 'Balance after', 'Detail'], orderedRows),
+    table(['#', 'Invoice', 'Supplier', 'Amount', 'Why first', 'Balance after', 'Details'], orderedRows),
     h('h3', {}, 'Not payable now'),
-    table(['Invoice', 'Amount', 'Policy', 'Reason'], excludedRows),
+    table(['Invoice', 'Amount', 'Status', 'Reason'], excludedRows),
   ));
   if (can('operate')) root.append(addPayablePanel());
 
   const capacity = h(
     'div',
     {},
-    h('h3', {}, 'Treasury capacity'),
+    h('h3', {}, 'Available money'),
     h(
       'p',
       { class: 'muted' },
-      'What is left to spend after the reserve. The worker plans only invoices that passed their checks, and reads the balance again before each payment.',
+      'The balance minus the reserve. Only invoices that passed their checks are planned.',
     ),
       h(
         'dl',
         { class: 'facts' },
         h('dt', {}, 'Balance'),
         h('dd', {}, money(plan.balance_usdc)),
-        h('dt', {}, concept('reserve_floor', 'Reserve floor')),
+        h('dt', {}, concept('reserve_floor', 'Reserve')),
         h('dd', {}, money(plan.reserve_floor_usdc)),
-        h('dt', {}, 'Spendable'),
+        h('dt', {}, 'Available'),
         h('dd', {}, money(plan.spendable_usdc)),
-        h('dt', {}, 'Planned spend'),
+        h('dt', {}, 'Planned payments'),
         h('dd', {}, money(plan.planned_spend_usdc)),
         h('dt', {}, 'Ordered by'),
         h('dd', {}, plan.ordered_by),
@@ -283,7 +281,7 @@ async function renderQueue(root) {
         ? h(
             'details',
             {},
-            h('summary', {}, `Deliberation (${plan.deliberations.length})`),
+            h('summary', {}, `Language model log (${plan.deliberations.length})`),
             h(
               'ul',
               { class: 'tight' },
@@ -302,9 +300,9 @@ async function renderQueue(root) {
   );
 
   const labels = {
-    recorded: ['Outcome not recorded', 'warn'], executed: ['Payment attempted', ''],
-    invalidated: ['Replanned', 'warn'], deferred: ['Deferred', 'warn'],
-    failed: ['Stopped with error', 'bad'], empty: ['Nothing payable', ''],
+    recorded: ['Result unknown', 'warn'], executed: ['Tried to pay', ''],
+    invalidated: ['Planned again', 'warn'], deferred: ['Postponed', 'warn'],
+    failed: ['Stopped by an error', 'bad'], empty: ['Nothing to pay', ''],
   };
   const historyRows = history.plans.map((record) => {
     const saved = record.plan;
@@ -312,33 +310,33 @@ async function renderQueue(root) {
     const [label, tone] = labels[record.status] || [record.status, ''];
     const chosen = saved.ordered.find((entry) => entry.invoice_id === outcome.invoice_id);
     return h('tr', {},
-      h('td', {}, record.created_at),
-      h('td', {}, badge(label, tone), h('p', { class: 'muted' }, outcome.reason || 'No result was recorded. This plan will not be run again.')),
+      h('td', {}, formatTimestamp(record.created_at)),
+      h('td', {}, badge(label, tone), h('p', { class: 'muted' }, outcome.reason || 'No result was saved.')),
       h('td', {}, saved.ordered_by),
       h('td', {}, outcome.invoice_id
         ? h('a', { href: `#/invoice/${encodeURIComponent(outcome.invoice_id)}` }, chosen?.invoice_number || outcome.invoice_id)
         : '—'),
-      h('td', {}, outcome.confirmation_status || '—', outcome.erp_status ? h('p', { class: 'muted' }, `Ledger: ${outcome.erp_status}`) : null),
+      h('td', {}, humanizeCode(outcome.confirmation_status) || '—', outcome.erp_status ? h('p', { class: 'muted' }, `Booking: ${humanizeCode(outcome.erp_status)}`) : null),
       h('td', {}, h('details', {},
         h('summary', {}, 'Plan details'),
         h('p', {}, saved.rationale),
-        h('p', {}, `Balance: ${money(saved.balance_usdc)} · Reserve: ${money(saved.reserve_floor_usdc)} · Projected spend: ${money(saved.planned_spend_usdc)}`),
+        h('p', {}, `Balance: ${money(saved.balance_usdc)} · Reserve: ${money(saved.reserve_floor_usdc)} · Planned: ${money(saved.planned_spend_usdc)}`),
         h('ol', { class: 'tight' }, saved.ordered.map((entry) => h('li', {},
           h('a', { href: `#/invoice/${encodeURIComponent(entry.invoice_id)}` }, entry.invoice_number),
           ` · ${money(entry.amount_usdc)} · ${entry.reason}`))),
-        saved.excluded.length ? h('p', {}, 'Excluded: ', saved.excluded.map((entry) => `${entry.invoice_number}: ${entry.reason}`).join('; ')) : null,
-        h('p', { class: 'muted' }, `Record ${record.id} · digest ${record.digest}`),
+        saved.excluded.length ? h('p', {}, 'Left out: ', saved.excluded.map((entry) => `${entry.invoice_number}: ${entry.reason}`).join('; ')) : null,
+        h('p', { class: 'muted' }, `ID ${record.id} · hash ${record.digest}`),
         saved.deliberations.length ? h('p', { class: 'muted' }, saved.deliberations.map((item) =>
           `${item.outcome}${item.model ? ` · ${item.model}` : ''}${item.latency_ms !== undefined ? ` · ${item.latency_ms} ms` : ''}`).join('; ')) : null,
       )),
     );
   });
-  root.append(collapsible('How the order was planned',
+  root.append(collapsible('How the pay order is chosen',
     capacity,
-    h('h3', {}, 'Recorded worker plans'),
-    h('p', { class: 'muted' }, 'The worker saves its plan before it pays. It tries the first invoice, then plans again. An attempt can still fail, so check the confirmation and the ledger result.'),
-    historyRows.length ? table(['Recorded at', 'Outcome', 'Ordered by', 'Selected invoice', 'Settlement', 'Evidence'], historyRows)
-      : h('p', { class: 'muted' }, 'No worker plans recorded yet. Manual payments do not create worker plans.'),
+    h('h3', {}, 'Past pay plans'),
+    h('p', { class: 'muted' }, 'With automatic payments on, each plan pays the first invoice and is then made again.'),
+    historyRows.length ? table(['When', 'Result', 'Ordered by', 'Invoice', 'Payment', 'Details'], historyRows)
+      : h('p', { class: 'muted' }, 'No pay plans saved yet.'),
   ));
   fillSupplierNames();
 }

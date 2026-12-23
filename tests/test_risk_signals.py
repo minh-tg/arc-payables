@@ -273,7 +273,7 @@ def test_four_settled_payments_are_not_enough_and_five_are(runtime):
     four = _evaluate(runtime, InvoiceHistory(settled_payments=_settled(runtime, ["50", "50", "50", "50"])))
     check = _check(four, "history_insufficient")
     assert check is not None and check.passed is True
-    assert "Only 4 settled payments" in check.detail
+    assert "Only 4 payments" in check.detail
     assert _check(four, "amount_outlier") is None
     assert four.action == DecisionAction.PAY_NOW
 
@@ -295,7 +295,7 @@ def test_amount_outlier_requires_strictly_more_than_the_multiple(runtime):
 def test_history_insufficient_when_history_is_missing_or_unconvertible(runtime):
     empty = _check(_evaluate(runtime, InvoiceHistory()), "history_insufficient")
     assert empty is not None and empty.passed is True
-    assert "Only 0 settled payments" in empty.detail
+    assert "Only 0 payments" in empty.detail
 
     euro = replace(runtime["invoice"], currency="EUR")
     unconvertible = _check(
@@ -303,7 +303,7 @@ def test_history_insufficient_when_history_is_missing_or_unconvertible(runtime):
         "history_insufficient",
     )
     assert unconvertible is not None and unconvertible.passed is True
-    assert "no configured USDC settlement rate" in unconvertible.detail
+    assert "No exchange rate is set" in unconvertible.detail
 
 
 class _ZeroConverter(USDCOnlyConverter):
@@ -316,7 +316,7 @@ class _ZeroConverter(USDCOnlyConverter):
 def test_amounts_of_zero_are_reported_as_not_comparable(runtime):
     zero_history = InvoiceHistory(settled_payments=_settled(runtime, ["0"] * 5))
     check = _check(_evaluate(runtime, zero_history), "history_insufficient")
-    assert check is not None and "settled median is zero" in check.detail
+    assert check is not None and "add up to zero" in check.detail
 
     nothing = replace(runtime["invoice"], amount_units=0)
     history = InvoiceHistory(settled_payments=_settled(runtime, ["50"] * 5))

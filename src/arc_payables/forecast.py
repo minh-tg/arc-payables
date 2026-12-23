@@ -262,19 +262,15 @@ def build_forecast(workflow, *, days: int = DEFAULT_HORIZON_DAYS, today: date | 
     shortfall_units = sum(item.amount_units for item in resolved if not item.coverable)
     notes: list[str] = []
     if any(not item.payable_by_agent for item in resolved):
-        notes.append(
-            "Some obligations are not payable by the agent yet; they are still counted as money "
-            "owed, with the reason recorded per obligation."
-        )
+        notes.append("Some invoices cannot be paid yet. They still count as money you owe.")
     if beyond_horizon:
-        notes.append(f"{units_to_usdc(beyond_horizon)} USDC is due beyond the {days} day horizon and is excluded.")
-    if inflow_total:
         notes.append(
-            f"{units_to_usdc(inflow_total)} USDC of expected inflows fall inside the horizon and are added "
-            "to the running balance on their expected dates."
+            f"{units_to_usdc(beyond_horizon)} USDC is due later than {days} days from now and is not included."
         )
+    if inflow_total:
+        notes.append(f"{units_to_usdc(inflow_total)} USDC from customers is counted on the days it is expected.")
     if not any(item.discount_value_units for item in resolved):
-        notes.append("No early-payment discounts fall inside the horizon.")
+        notes.append("No discounts for paying early in this period.")
 
     return Forecast(
         as_of=today,
@@ -290,9 +286,6 @@ def build_forecast(workflow, *, days: int = DEFAULT_HORIZON_DAYS, today: date | 
         shortfall_date=shortfall_date,
         shortfall_units=shortfall_units,
         uncovered=tuple(uncovered),
-        rationale=(
-            "Invoices are taken in due-date order and paid from the balance until one would go below the "
-            "reserve. That invoice sets the shortfall date."
-        ),
+        rationale=("Invoices are counted in order of due date until the reserve would be touched."),
         notes=tuple(notes),
     )

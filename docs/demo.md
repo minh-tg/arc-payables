@@ -23,7 +23,7 @@ The console is the fastest way in. With the default mock providers, one command 
 
 ```bash
 uv run uvicorn arc_payables.api:app      # API and console on 127.0.0.1:8000
-# open http://127.0.0.1:8000/console/ and choose Load demo invoices
+# open http://127.0.0.1:8000/console/ and choose Load example invoices
 ```
 
 Overview guides you through loading examples, evaluating the clean and blocked invoices, explicitly

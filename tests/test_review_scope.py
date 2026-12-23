@@ -27,8 +27,8 @@ def escalated(runtime):
     [
         (True, ["payee_mismatch"], "incomplete_review", "amount_limit"),
         (True, [], "incomplete_review", "amount_limit, payee_mismatch"),
-        (True, ["payee_mismatch", "amount_limit", "made_up"], "invalid_review_scope", "unknown policy check"),
-        (False, ["payee_mismatch"], "invalid_rejection_scope", "cannot acknowledge"),
+        (True, ["payee_mismatch", "amount_limit", "made_up"], "invalid_review_scope", "check that does not exist"),
+        (False, ["payee_mismatch"], "invalid_rejection_scope", "cannot accept problems"),
     ],
     ids=["one of two", "none of two", "a check that does not exist", "a rejection that also accepts"],
 )

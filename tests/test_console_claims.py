@@ -1,0 +1,109 @@
+"""Short texts on the console must not claim more than the server knows."""
+
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+WEB = Path(__file__).resolve().parents[1] / "src" / "arc_payables" / "web"
+NODE = shutil.which("node")
+STUB = r"""
+import assert from 'node:assert/strict';
+class El {
+  constructor(tag) { this.tag = tag; this.children = []; this.attributes = {}; this.className = ''; this.style = {}; }
+  setAttribute(key, value) { this.attributes[key] = value; }
+  addEventListener() {}
+  append(...children) { this.children.push(...children); }
+}
+globalThis.Node = El;
+globalThis.document = {
+  addEventListener() {},
+  createElement: (tag) => new El(tag),
+  createTextNode: (text) => { const node = new El('#text'); node.text = text; return node; },
+};
+globalThis.window = { addEventListener() {} };
+globalThis.sessionStorage = { getItem() { return ''; } };
+globalThis.fetch = async () => ({ok: true, json: async () => ({})});
+const text = (node) => [].concat(node).map((item) => item?.text ?? (item?.children ? text(item.children) : '')).join(' ');
+"""
+
+
+def _run(tmp_path, script: str) -> None:
+    for module in WEB.glob("*.js"):
+        shutil.copy(module, tmp_path / module.name)
+    (tmp_path / "package.json").write_text(json.dumps({"type": "module"}))
+    runner = tmp_path / "check.mjs"
+    runner.write_text(STUB + script)
+    result = subprocess.run([NODE, str(runner)], capture_output=True, text=True, timeout=30)
+    assert result.returncode == 0, result.stderr
+
+
+pytestmark = pytest.mark.skipif(NODE is None, reason="node is required to run the console modules")
+
+
+def test_checks_that_could_not_run_are_not_called_an_unclear_payment(tmp_path):
+    _run(
+        tmp_path,
+        """
+const { stateLabel } = await import('./app.js');
+const { nextActionText } = await import('./invoice.js');
+assert.equal(stateLabel('NEEDS_RECONCILIATION', null), 'Checks did not run');
+assert.equal(stateLabel('NEEDS_RECONCILIATION', {state: 'FAILED'}), 'Checks did not run');
+assert.equal(stateLabel('NEEDS_RECONCILIATION', {state: 'NEEDS_RECONCILIATION'}), 'Payment unclear');
+assert.equal(stateLabel('HELD', null), 'HELD');
+const next = nextActionText({state: 'NEEDS_RECONCILIATION', next_actions: []}, {blocking: []}, false, 'on');
+assert.match(next, /checks could not run/);
+""",
+    )
+
+
+def test_the_button_that_can_send_a_payment_says_so(tmp_path):
+    _run(
+        tmp_path,
+        """
+const { nextActionText } = await import('./invoice.js');
+const detail = {state: 'NEEDS_RECONCILIATION', payment: {state: 'NEEDS_RECONCILIATION'}};
+assert.match(nextActionText(detail, {reconcile: true, blocking: []}, false, 'on'), /can still go out now/);
+""",
+    )
+    assert "'Check or finish payment'" in (WEB / "invoice.js").read_text()
+
+
+def test_the_month_end_comparison_matches_only_without_open_findings(tmp_path):
+    _run(
+        tmp_path,
+        """
+const { reconciliationResult } = await import('./payments.js');
+const said = (blocking, review) => text(reconciliationResult({blocking, review, findings: [], records: 1, observations: 1}));
+assert.match(said(0, 0), /Everything matches/);
+assert.doesNotMatch(said(0, 3), /Everything matches/);
+assert.match(said(0, 3), /3 to look at/);
+assert.match(said(1, 3), /1 problem .*3 more to look at/);
+""",
+    )
+
+
+def test_the_history_check_claims_signatures_only_when_it_compared_them(tmp_path):
+    _run(
+        tmp_path,
+        """
+const { signatureNote } = await import('./audit.js');
+assert.match(signatureNote({signature_anchor: 'configured_signer'}), /signed with your key/);
+assert.match(signatureNote({signature_anchor: 'not_configured'}), /were not checked/);
+""",
+    )
+
+
+def test_a_file_that_only_verifies_a_wallet_is_not_called_a_new_wallet(tmp_path):
+    _run(
+        tmp_path,
+        """
+const { previewNotes } = await import('./csvimport.js');
+const notes = previewNotes({changed_suppliers: ['Acme'], ignored_columns: []});
+assert.match(notes[0], /or whether it is verified, for: Acme/);
+""",
+    )

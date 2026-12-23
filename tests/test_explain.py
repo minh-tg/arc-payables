@@ -57,7 +57,7 @@ def test_every_table_says_something_and_never_grants_authority():
 
 
 def test_the_explanations_point_at_the_real_behaviour():
-    assert "trusted supplier" in e.CHECKS["payee_mismatch"]["plain"]
+    assert "only go to the wallet in the supplier record" in e.CHECKS["payee_mismatch"]["plain"]
     assert "verified" in e.CHECKS["wallet_unverified"]["plain"].lower()
     assert "human" in e.STATES["ESCALATED"]["plain"].lower() or "person" in e.STATES["ESCALATED"]["plain"].lower()
     assert "quarter" in e.TIERS["medium"]["plain"]
@@ -74,8 +74,8 @@ def test_the_writeback_words_match_which_disables_are_permanent():
     assert set(e.WRITEBACK) == {"NETWORK_FEE_UNAVAILABLE", "ACCOUNTING_MAPPING_INCOMPLETE"}
     assert "ACCOUNTING_MAPPING_INCOMPLETE" in worker.PERMANENT_WRITEBACK_DISABLES
     assert "NETWORK_FEE_UNAVAILABLE" not in worker.PERMANENT_WRITEBACK_DISABLES
-    assert "asks the provider again" in e.WRITEBACK["NETWORK_FEE_UNAVAILABLE"]["action"]
-    assert "refuse again" in e.WRITEBACK["ACCOUNTING_MAPPING_INCOMPLETE"]["action"]
+    assert "automatic run tries again" in e.WRITEBACK["NETWORK_FEE_UNAVAILABLE"]["action"]
+    assert e.WRITEBACK["ACCOUNTING_MAPPING_INCOMPLETE"]["action"].startswith("Complete them")
 
 
 def test_a_pass_outcome_is_never_worded_as_a_payment_outcome():
@@ -87,7 +87,7 @@ def test_a_pass_outcome_is_never_worded_as_a_payment_outcome():
     """
     assert set(e.PASSES) == {"ok", "degraded", "failed"}
     assert e.PASSES["failed"]["plain"] != e.OUTCOMES["failed"]["plain"]
-    assert "pass stopped" in e.PASSES["failed"]["plain"]
+    assert "run stopped" in e.PASSES["failed"]["plain"]
     assert "payment did not go through" in e.OUTCOMES["failed"]["plain"]
     # A clean pass is not a payment outcome at all, so looking one up must not invent anything.
     assert "ok" not in e.OUTCOMES
@@ -171,24 +171,24 @@ def test_the_concepts_agree_with_the_behaviour_they_describe():
         return f"{row['plain']} {row.get('action') or ''}"
 
     # Three caps, named the same way the guard table names them.
-    assert "per recipient" in whole("guard")
-    assert "per recipient" in e.GUARD["caps"]["plain"]
+    assert "per supplier" in whole("guard")
+    assert "per supplier" in e.GUARD["caps"]["plain"]
     # An unclear screening earns a quarter of the limit, exactly as the tier table says.
     assert "quarter" in whole("tier")
     assert "quarter" in e.TIERS["medium"]["plain"]
     # A flagged counterparty earns nothing, in both places.
     assert "nothing" in whole("tier")
-    assert "nothing" in e.TIERS["high"]["plain"]
+    assert "Nothing is paid" in e.TIERS["high"]["plain"]
     # Screening that never ran is not a clearance, which is the whole reason invoices escalate here.
-    assert "never ran" in whole("screening")
-    assert "never ran" in e.SCREENING["UNAVAILABLE"]["plain"]
+    assert "did not run, the result counts as unclear" in whole("screening")
+    assert "did not run, so the result counts as unclear" in e.SCREENING["UNAVAILABLE"]["plain"]
 
 
 def test_a_failing_check_keeps_its_reason_beside_the_plain_words():
-    check = {"code": "cash_reserve", "passed": False, "detail": "Post-payment balance preserves the 0 reserve."}
+    check = {"code": "cash_reserve", "passed": False, "detail": "The reserve of preserves the 0 reserve."}
     explained = e.check_explanation(check)
     assert explained["explanation"]["plain"].startswith(e.CHECKS["cash_reserve"]["plain"].split(".")[0])
-    assert "Post-payment balance" in explained["explanation"]["plain"]
+    assert "The reserve of" in explained["explanation"]["plain"]
     assert explained["code"] == "cash_reserve"
 
 
@@ -215,9 +215,9 @@ def test_inflight_words_describe_provider_confirmation_not_assumed_chain_activit
 
 
 def test_testnet_words_distinguish_live_testnet_runs_from_offchain_mock_mode():
-    text = e.CONCEPTS["testnet"]["action"].lower()
-    assert "live-provider" in text and "arc testnet" in text
-    assert "mock mode" in text and "no on-chain transfers" in text
+    text = e.CONCEPTS["testnet"]["plain"].lower()
+    assert "worth nothing" in text
+    assert "in mock mode nothing is sent at all" in text
 
 
 def _two_way_codes() -> set[str]:
@@ -245,7 +245,9 @@ def test_a_check_that_can_fail_is_never_explained_as_passing():
         "wallet_unverified",
         "amount_outlier",
     }
-    wrong = sorted(code for code in two_way - failure_worded if not e.CHECKS[code]["plain"].startswith("Checks "))
+    # A rule, or what the check does. Both read true whatever the result.
+    neutral = re.compile(r"\bmust\b|\bneed a reviewer\b|\bis checked\b|^Looks for")
+    wrong = sorted(code for code in two_way - failure_worded if not neutral.search(e.CHECKS[code]["plain"]))
     assert not wrong, f"these read as a pass beside a failed check: {wrong}"
 
 
@@ -259,8 +261,8 @@ def test_what_to_do_about_an_escalation_never_promises_that_approving_works():
         (explain.ATTENTION, "invoice_escalated"),
     ):
         action = table[code]["action"]
-        assert "follow" in action.lower() and "next action" in action
-        assert "only when nothing else blocks it" in action
+        assert "shows the next step" in action
+        assert not re.search("approve|accept|acknowledge", action)
 
 
 def test_what_to_do_about_a_hold_leaves_the_step_to_the_invoice():
@@ -269,8 +271,8 @@ def test_what_to_do_about_a_hold_leaves_the_step_to_the_invoice():
 
     for table, code in ((explain.STATES, "HELD"), (explain.DECISIONS, "HOLD"), (explain.ATTENTION, "invoice_held")):
         action = table[code]["action"].lower()
-        assert "follow its next action" in action
-        assert "correct" not in action and "link" not in action
+        assert "shows the next step" in action
+        assert "correct" not in action and "link" not in action and "accept" not in action
 
 
 def test_the_action_for_a_failed_check_reads_as_an_instruction():

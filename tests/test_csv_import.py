@@ -363,8 +363,8 @@ def test_the_preview_says_what_will_not_be_paid_and_what_changes(tmp_path):
 const base = { new: 0, without_verified_wallet: 0, changed_suppliers: [], to_recheck: 0, already_imported: 0, ignored_columns: [] };
 assert.deepEqual(previewNotes(base), []);
 const said = previewNotes({ new: 2, without_verified_wallet: 1, changed_suppliers: ['Contoso'], to_recheck: 3, already_imported: 1, ignored_columns: ['notes'] });
-assert.ok(said[0].includes('wait for a reviewer'));
-assert.ok(said[1].startsWith('1 invoice without a verified wallet') && said[1].includes('cannot be paid'));
+assert.ok(said[0].includes('need a reviewer'));
+assert.ok(said[1].startsWith('1 invoice cannot be paid without a verified wallet'));
 assert.ok(said[2].endsWith('Contoso.') && said[3].startsWith('3 invoices already here') && said[4].startsWith('1 invoice is already here') && said[5].endsWith('notes.'));
 """
     )

@@ -1,7 +1,7 @@
 // What needs a person. Read-only: the work waiting on a human and the alerts the last pass raised,
 // taken from the same snapshot the metrics are rendered from, so the two cannot disagree.
 
-import { api, badge, concept, h, humanizeCode, lede, nextStep, panel, plainWords, registerView, sectionHeading, statGrid, table, formatDate, money } from './app.js';
+import { api, badge, h, humanizeCode, nextStep, panel, plainWords, registerView, sectionHeading, statGrid, table, formatDate, money } from './app.js';
 
 function tone(severity) {
   if (severity === 'critical') return 'bad';
@@ -16,14 +16,14 @@ function caseCell(row) {
   if (!summary) return '—';
   const parts = [];
   if (summary.screening_matches) return h('span', {}, 'Do not pay: screening match');
-  if (summary.source_fixes) parts.push(`${summary.source_fixes} record${summary.source_fixes === 1 ? '' : 's'}`);
-  if (summary.reviews) parts.push(`${summary.reviews} review${summary.reviews === 1 ? '' : 's'}`);
+  if (summary.source_fixes) parts.push(`${summary.source_fixes} to fix`);
+  if (summary.reviews) parts.push(`${summary.reviews} for a reviewer`);
   return h(
     'span',
     {},
     parts.length ? parts.join(', ') : '—',
     summary.status === 'cleared' ? ' ' : null,
-    summary.status === 'cleared' ? badge('Checks now pass', 'neutral') : null,
+    summary.status === 'cleared' ? badge('Solved', 'neutral') : null,
   );
 }
 
@@ -32,7 +32,7 @@ function detailTable(item) {
   const detail = item.detail || {};
   if (detail.invoices) {
     return table(
-      ['Invoice', 'Supplier', 'Amount', 'Due', 'To fix', 'Action'],
+      ['Invoice', 'Supplier', 'Amount', 'Due', 'Open problems', ''],
       detail.invoices.map((row) =>
         h(
           'tr',
@@ -42,24 +42,24 @@ function detailTable(item) {
           h('td', { class: 'num' }, money(row.amount_usdc)),
           h('td', { title: row.due_date || null }, formatDate(row.due_date)),
           h('td', {}, caseCell(row)),
-          h('td', {}, h('a', { class: 'btn', href: `#/invoice/${encodeURIComponent(row.invoice_id)}` }, 'Review evidence')),
+          h('td', {}, h('a', { class: 'btn', href: `#/invoice/${encodeURIComponent(row.invoice_id)}` }, 'Open')),
         ),
       ),
     );
   }
   if (detail.payments) {
     return table(
-      ['Invoice', 'Transaction', 'Ledger', 'Attempts', 'Error', 'Action'],
+      ['Invoice', 'Transaction', 'Booking', 'Attempts', 'Error', ''],
       detail.payments.map((row) =>
         h(
           'tr',
           {},
           h('td', {}, h('a', { href: `#/invoice/${encodeURIComponent(row.invoice_id)}` }, row.invoice_number)),
           h('td', {}, row.transaction_hash ? h('span', { class: 'mono' }, row.transaction_hash, row.simulated ? ' ' : null, row.simulated ? badge('Simulated', 'warn') : null) : '—'),
-          h('td', {}, row.erp_status || '—'),
+          h('td', {}, humanizeCode(row.erp_status) || '—'),
           h('td', { class: 'num' }, String(row.erp_attempts || 0)),
           h('td', {}, row.erp_error_code || '—', plainWords('writeback', row.erp_error_code)),
-          h('td', {}, h('a', { class: 'btn', href: `#/invoice/${encodeURIComponent(row.invoice_id)}` }, 'Resolve safely')),
+          h('td', {}, h('a', { class: 'btn', href: `#/invoice/${encodeURIComponent(row.invoice_id)}` }, 'Open')),
         ),
       ),
     );
@@ -69,55 +69,20 @@ function detailTable(item) {
 
 async function renderAttention(root) {
   const data = await api('/attention');
-  root.append(sectionHeading({ title: 'Exceptions' }));
+  root.append(sectionHeading({ title: 'Needs attention' }));
 
   const kpis = statGrid([
-    { label: 'Treasury', value: String(data.treasury_usdc ?? '—'), unit: 'USDC', concept: 'treasury' },
+    { label: 'Balance', value: String(data.treasury_usdc ?? '—'), unit: 'USDC', concept: 'treasury' },
     data.critical === 0 && data.warning === 0
-      ? { label: 'Needs you', value: '0', unit: 'items', tone: 'good' }
-      : { label: 'Needs you', value: String(data.critical + data.warning), unit: (data.critical + data.warning) === 1 ? 'item' : 'items' },
+      ? { label: 'To do', value: '0', unit: 'items', tone: 'good' }
+      : { label: 'To do', value: String(data.critical + data.warning), unit: (data.critical + data.warning) === 1 ? 'item' : 'items' },
     { label: 'Critical', value: String(data.critical), unit: data.critical === 1 ? 'item' : 'items', tone: data.critical > 0 ? 'bad' : undefined },
-    { label: 'Warning', value: String(data.warning), unit: data.warning === 1 ? 'item' : 'items', tone: data.warning > 0 ? 'warn' : undefined },
+    { label: 'Warnings', value: String(data.warning), unit: data.warning === 1 ? 'item' : 'items', tone: data.warning > 0 ? 'warn' : undefined },
   ]);
   root.append(kpis);
 
-  root.append(
-    panel(
-      'Waiting on a person',
-      lede(
-        'These need a person, and nothing is paid while they wait. An item is either an ',
-        concept('escalation', 'escalation'),
-        ' or an unconfirmed payment awaiting reconciliation.',
-      ),
-      h(
-        'p',
-        {},
-        data.items.length === 0
-          ? badge('Queue is clear · No pending actions', 'good')
-          : h(
-              'span',
-              {},
-              `${data.critical} critical · ${data.warning} warning`,
-            ),
-      ),
-      h(
-        'dl',
-        { class: 'facts' },
-        h('dt', {}, concept('treasury', 'Treasury')),
-        h('dd', {}, money(data.treasury_usdc)),
-        h('dt', {}, concept('audit_chain', 'Audit entries')),
-        h('dd', {}, String(data.audit_entries)),
-      ),
-      h(
-        'p',
-        { class: 'muted' },
-        'Open an item to act on it. This page only lists them.',
-      ),
-    ),
-  );
-
   if (data.items.length === 0) {
-    root.append(panel('Issues', h('p', { class: 'muted' }, 'No escalations, no unconfirmed settlements, no unrecorded payments, and the audit chain verifies.')));
+    root.append(panel('Nothing to do', h('p', { class: 'muted' }, 'All invoices and payments are in order.')));
   }
   for (const item of data.items) {
     const detail = detailTable(item);
@@ -130,7 +95,7 @@ async function renderAttention(root) {
     );
     const destination = item.code === 'reserve_breached' || item.code.includes('screen') ? 'treasury'
       : item.code.includes('worker') ? 'worker' : item.code === 'audit_chain_broken' ? 'audit' : 'setup';
-    const actions = detail ? null : h('a', { class: 'btn', href: `#/${destination}` }, `Open ${destination === 'treasury' ? 'treasury & risk' : destination}`);
+    const actions = detail ? null : h('a', { class: 'btn', href: `#/${destination}` }, `Open ${destination === 'treasury' ? 'cash and suppliers' : destination === 'worker' ? 'automation' : destination === 'audit' ? 'history' : destination}`);
     root.append(
       h(
         'section',
@@ -155,10 +120,10 @@ async function renderAttention(root) {
   );
   root.append(
     panel(
-      'Alerts from the last pass',
+      'Alerts from the last automatic run',
       data.alerts && data.alerts.length
-        ? table(['Alert', 'Severity', 'Summary'], alertRows)
-        : h('p', { class: 'muted' }, 'The last pass raised no alerts.'),
+        ? table(['Alert', 'Severity', 'Details'], alertRows)
+        : h('p', { class: 'muted' }, 'None.'),
     ),
   );
 }

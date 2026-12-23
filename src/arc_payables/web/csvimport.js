@@ -10,8 +10,8 @@ export function fill(node, ...children) {
 
 function problemList(preview) {
   return [
-    h('p', { class: 'warn-text' }, `${count(preview.problems.length, 'problem')} found. Nothing was imported. Correct the file and choose it again.`),
-    table(['Line', 'Column', 'What to correct'], preview.problems.map((problem) => h('tr', {},
+    h('p', { class: 'warn-text' }, `${count(preview.problems.length, 'problem')} found. Nothing was imported. Fix the file and choose it again.`),
+    table(['Line', 'Column', 'What to fix'], preview.problems.map((problem) => h('tr', {},
       h('td', {}, String(problem.line)), h('td', { class: 'mono' }, problem.column || 'Whole row'), h('td', {}, problem.message)))),
   ];
 }
@@ -28,9 +28,9 @@ function rowTable(preview) {
 
 export function previewNotes(preview) {
   const notes = [];
-  if (preview.new) notes.push('Most of these will wait for a reviewer, because a list has no purchase orders or receipts to check against.');
-  if (preview.without_verified_wallet) notes.push(`${count(preview.without_verified_wallet, 'invoice')} without a verified wallet will be checked but cannot be paid. To change that, fill in supplier_wallet and write yes under wallet_verified.`);
-  if (preview.changed_suppliers.length) notes.push(`This file changes the wallet or its verification for: ${preview.changed_suppliers.join(', ')}.`);
+  if (preview.new) notes.push('Most of these will need a reviewer, because the file has no purchase orders or receipts.');
+  if (preview.without_verified_wallet) notes.push(`${count(preview.without_verified_wallet, 'invoice')} cannot be paid without a verified wallet. Fill in supplier_wallet and write yes under wallet_verified.`);
+  if (preview.changed_suppliers.length) notes.push(`This changes the wallet, or whether it is verified, for: ${preview.changed_suppliers.join(', ')}.`);
   if (preview.to_recheck) notes.push(`${count(preview.to_recheck, 'invoice')} already here will be checked again.`);
   if (preview.already_imported) notes.push(`${count(preview.already_imported, 'invoice is', 'invoices are')} already here and will not be added again.`);
   if (preview.ignored_columns.length) notes.push(`Columns not used: ${preview.ignored_columns.join(', ')}.`);
@@ -49,7 +49,7 @@ export function csvImportForm() {
       h('p', {}, `${count(result.imported, 'invoice')} imported and checked.${result.rechecked ? ` ${result.rechecked} checked again.` : ''} Result: ${states || 'nothing changed'}.`),
       result.failed.length ? h('p', { class: 'warn-text' }, `${count(result.failed.length, 'row')} not imported:`) : null,
       result.failed.length ? h('ul', { class: 'tight' }, result.failed.map((row) => h('li', {}, `Line ${row.line}, ${row.invoice_number}: ${row.message}`))) : null,
-      h('div', { class: 'action-row' }, h('button', { type: 'button', class: 'btn-primary', onclick: () => refresh() }, 'Show them in the queue')),
+      h('div', { class: 'action-row' }, h('button', { type: 'button', class: 'btn-primary', onclick: () => refresh() }, 'Show them')),
     );
     preview.replaceChildren();
     file.value = '';
@@ -82,7 +82,7 @@ export function csvImportForm() {
 
   const section = h('div', { class: 'form-section', hidden: true },
     h('h3', {}, 'Upload a list of your invoices'),
-    h('p', { class: 'muted' }, 'A CSV file with invoice_number, supplier, amount and due_date. You see every row before anything is imported, and payments here are simulated. ',
+    h('p', { class: 'muted' }, 'A CSV file with invoice_number, supplier, amount and due_date. You can check every row before the import. Payments are simulated. ',
       h('a', { href: 'payables-template.csv', download: 'payables-template.csv' }, 'Download the template')),
     h('div', { class: 'credentials form-row', style: 'margin-top: 8px;' }, h('label', { class: 'field' }, h('span', {}, 'CSV file'), file), check),
     status, preview,

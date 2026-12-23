@@ -56,14 +56,14 @@ DRAFT_CONFUSABLES = frozenset("АаВвЕеКкМмНнОоРрСсТтУуХх�
 #: The deterministic note, used when no planner is configured or the model answer is unusable. The
 #: text names the record to correct and never carries invoice-derived text, which is untrusted.
 DRAFT_TEMPLATE_WITH_RECORD = (
-    "To {owner_role}: a check on {source_type} {source_id} is failing for an invoice that is held. "
-    "Please review that record and correct it in the accounting system. "
-    "The held invoice is checked again on the next worker pass."
+    "To {owner_role}: we cannot pay an invoice because of a problem with {source_type} {source_id}. "
+    "Could you check it and correct it in the accounting system? "
+    "The invoice is checked again automatically after that."
 )
 DRAFT_TEMPLATE_WITHOUT_RECORD = (
-    "To {owner_role}: a check that needs a {source_type} record is failing and none was found. "
-    "Please create or link one in the accounting system. "
-    "The held invoice is checked again on the next worker pass."
+    "To {owner_role}: we cannot pay an invoice because its {source_type} is missing. "
+    "Could you create or link it in the accounting system? "
+    "The invoice is checked again automatically after that."
 )
 
 #: The accounting record behind each check, and the role that usually handles that record. The role
@@ -331,20 +331,20 @@ def case_alert(case: dict[str, Any], items: list[dict[str, Any]], invoice_number
     parts: list[str] = []
     if matches:
         # Said alone: asking for records or reviews as well would be asking to get it paid.
-        parts.append("do not pay, investigate the screening match")
+        parts.append("do not pay, the supplier matches a sanctions or risk list")
         records, reviews = [], []
     if records:
         named = [
             f"{item['source_type']} {item['source_id']}" if item["source_id"] else item["source_type"]
             for item in records
         ]
-        parts.append(f"{_count(len(records), 'record')} to correct ({', '.join(named)})")
+        parts.append(f"{_count(len(records), 'record')} to fix ({', '.join(named)})")
     if reviews:
-        parts.append(f"{_count(len(reviews), 'review')} to acknowledge")
+        parts.append(f"{_count(len(reviews), 'problem')} for a reviewer")
     return Alert(
         code="exception_case",
         severity=WARNING,
-        summary=f"Invoice {invoice_number} is held: " + " and ".join(parts),
+        summary=f"Invoice {invoice_number} is on hold: " + " and ".join(parts),
         detail={
             "invoice_id": case["invoice_id"],
             "invoice_number": invoice_number,

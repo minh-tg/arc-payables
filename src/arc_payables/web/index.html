@@ -626,28 +626,28 @@
           <span class="brand-mark" aria-hidden="true">T</span>
           <span>
             <span class="brand-name">Arc Payables</span>
-            <span class="brand-sub" style="display:block">operator console</span>
+            <span class="brand-sub" style="display:block">Pay suppliers in USDC</span>
           </span>
         </div>
         <button class="mobile-menu" id="menu-close" type="button">Close menu</button>
         <div class="agent-line">
-          <span class="agent-status-label">Worker</span>
+          <span class="agent-status-label">Automation</span>
           <span class="agent-dot" id="agent-dot" style="margin-left:auto"></span>
           <span id="agent-text">Checking…</span>
         </div>
 
         <div class="nav-group">
           <a class="nav-item" href="#/overview" data-icon="layout">Overview</a>
-          <a class="nav-item" href="#/queue" data-icon="list">Payment queue</a>
-          <a class="nav-item" href="#/attention" data-icon="alert">Exceptions<span class="count" id="attention-count" hidden></span></a>
-          <a class="nav-item" href="#/payments" data-icon="activity">Settlements</a>
+          <a class="nav-item" href="#/queue" data-icon="list">Invoices</a>
+          <a class="nav-item" href="#/attention" data-icon="alert">Needs attention<span class="count" id="attention-count" hidden></span></a>
+          <a class="nav-item" href="#/payments" data-icon="activity">Payments</a>
         </div>
 
         <div class="nav-group">
-          <div class="nav-group-label">Operations</div>
-          <a class="nav-item" href="#/treasury" data-icon="shield">Treasury &amp; risk</a>
-          <a class="nav-item" href="#/audit" data-icon="fileText">Audit chain</a>
-          <a class="nav-item" href="#/worker" data-icon="cpu">Worker</a>
+          <div class="nav-group-label">Manage</div>
+          <a class="nav-item" href="#/treasury" data-icon="shield">Cash and suppliers</a>
+          <a class="nav-item" href="#/audit" data-icon="fileText">History</a>
+          <a class="nav-item" href="#/worker" data-icon="cpu">Automation</a>
           <a class="nav-item" href="#/setup" data-icon="settings">Setup</a>
         </div>
 
@@ -656,14 +656,14 @@
           <div id="shared-credentials">
             <details class="access-keys">
               <summary>Access keys</summary>
-              <label class="field" for="api-key">API access key<input id="api-key" type="password" placeholder="Not needed for default demo" autocomplete="off" /></label>
-              <label class="field" for="approval-token">Human approval token<input id="approval-token" type="password" placeholder="Only for reviewable exceptions" autocomplete="off" /></label>
-              <p class="muted">Kept in this tab's session storage only, and gone when the tab closes. OIDC sign-in uses HttpOnly cookies instead.</p>
+              <label class="field" for="api-key">API key<input id="api-key" type="password" placeholder="Not needed in the demo" autocomplete="off" /></label>
+              <label class="field" for="approval-token">Approval token<input id="approval-token" type="password" placeholder="Only for reviewers" autocomplete="off" /></label>
+              <p class="muted">Forgotten when you close this tab.</p>
             </details>
           </div>
           <div class="row">
             <button id="theme-toggle" type="button" title="Switch between light and dark">Theme: light</button>
-            <button id="guide-toggle" type="button" title="Explain the terms, or stop explaining them">Explaining: on</button>
+            <button id="guide-toggle" type="button" title="Show or hide explanations of terms">Help: on</button>
           </div>
           <div id="status"></div>
         </div>
@@ -673,19 +673,13 @@
         <header class="header">
           <div class="header-title"><button class="mobile-menu" id="menu-toggle" type="button" aria-controls="navigation" aria-expanded="false">Menu</button><h1 class="page-title" id="page-title">Overview</h1></div>
           <div class="header-meta">
-            <span id="environment-label">Checking environment…</span>
-            <span class="pill mono" id="balance-pill" title="Treasury balance, read from the forecast">—</span>
+            <span id="environment-label">Loading…</span>
+            <span class="pill mono" id="balance-pill" title="Balance of the paying wallet">—</span>
             <button class="header-refresh" id="refresh-view" type="button">Refresh</button>
           </div>
         </header>
         <main>
           <div id="view" tabindex="-1"></div>
-          <footer>
-            <p class="testnet">
-              A payment only ever goes to the supplier wallet in the accounting system, never to an
-              address printed on an invoice.
-            </p>
-          </footer>
         </main>
       </div>
     </div>
@@ -716,7 +710,7 @@
       // The keys sit behind a disclosure, but a tab that already holds one keeps it in view.
       if (keyField.value || tokenField.value) document.querySelector('.access-keys').open = true;
       themeToggle.textContent = `Theme: ${theme()}`;
-      guideToggle.textContent = `Explaining: ${guided() ? 'on' : 'off'}`;
+      guideToggle.textContent = `Help: ${guided() ? 'on' : 'off'}`;
       keyField.addEventListener('change', () => {
         setApiKey(keyField.value.trim());
         refresh();
@@ -729,7 +723,7 @@
       // Switching the explanations re-renders the current view, because guided mode changes what
       // each view builds rather than hiding what is already on the page.
       guideToggle.addEventListener('click', () => {
-        guideToggle.textContent = `Explaining: ${setGuided(!guided()) ? 'on' : 'off'}`;
+        guideToggle.textContent = `Help: ${setGuided(!guided()) ? 'on' : 'off'}`;
         refresh();
       });
       document.getElementById('menu-toggle').addEventListener('click', (event) => {

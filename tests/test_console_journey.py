@@ -41,7 +41,9 @@ def test_empty_demo_can_be_started_without_credentials_and_never_pays(tmp_path):
     assert all(row["state"] == "RECEIVED" for row in client.get("/invoices").json())
     assert client.get("/payments").json()["payments"] == []
     attention = client.get("/attention").json()
-    assert next(item for item in attention["items"] if item["code"] == "worker_never_ran")["summary"].startswith("No ")
+    assert next(item for item in attention["items"] if item["code"] == "worker_never_ran")["summary"].endswith(
+        "has never started."
+    )
 
 
 def test_the_demo_walks_evidence_payment_ledger_and_real_verification(tmp_path):
@@ -135,7 +137,7 @@ const app = await import('./app.js');
 const { invoiceActions } = await import('./invoice.js');
 const { journeyProgress } = await import('./journey.js');
 assert.equal(app.workerHealth(null).tone, 'warn');
-assert.match(app.workerHealth({}).label, /No worker pass/);
+assert.match(app.workerHealth({}).label, /Has not run/);
 const now = Date.parse('2026-10-03T10:00:00Z');
 assert.equal(app.workerHealth({last: {outcome: 'ok', finished_at: '2026-10-03T09:55:01Z'}}, now).tone, 'ok');
 assert.equal(app.workerHealth({last: {outcome: 'ok', finished_at: '2026-10-03T09:55:00Z'}}, now).tone, 'warn');
