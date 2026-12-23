@@ -113,7 +113,7 @@ def rescreen_suppliers(
                         FIRST_CHECK,
                         rechecked=False,
                         annotated=0,
-                        detail="Not due: the last check is inside the re-screening interval.",
+                        detail="Not due yet. The last screening is recent enough.",
                     )
                 )
                 continue
@@ -144,10 +144,10 @@ def rescreen_suppliers(
             annotated = _annotate_open_invoices(workflow, invoices, screening, previous_status, direction)
 
         detail = {
-            "first_check": f"First recorded screening for this counterparty: {screening.status.value}.",
-            "downgrade": f"Risk increased from {previous_status} to {screening.status.value}; the automatic limit falls to {units_to_usdc(effective_limit_units(workflow.settings, screening.status))} USDC.",
-            "upgrade": f"Risk decreased from {previous_status} to {screening.status.value}.",
-            "unchanged": f"Risk unchanged at {screening.status.value}.",
+            "first_check": f"First screening of this supplier: {screening.status.value.lower()}.",
+            "downgrade": f"The risk went up, from {str(previous_status).lower()} to {screening.status.value.lower()}. The automatic limit is now {units_to_usdc(effective_limit_units(workflow.settings, screening.status))} USDC.",
+            "upgrade": f"The risk went down, from {str(previous_status).lower()} to {screening.status.value.lower()}.",
+            "unchanged": f"No change: {screening.status.value.lower()}.",
         }[direction]
         outcomes.append(
             _outcome(

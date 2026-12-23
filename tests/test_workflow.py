@@ -368,7 +368,7 @@ def test_usd_invoice_is_not_silently_treated_as_usdc(runtime):
     result = runtime["workflow"].evaluate(invoice.id)
     assert result["decision"]["action"] == DecisionAction.ESCALATE.value
     assert any(
-        "no explicitly configured USDC settlement rate" in check["detail"]
+        "No exchange rate is set" in check["detail"]
         for check in result["decision"]["policy_checks"]
         if check["code"] == "settlement_currency"
     )
@@ -638,7 +638,7 @@ def test_invoice_without_an_erp_link_is_not_payable(runtime):
     result = runtime["workflow"].evaluate(invoice.id)
     assert result["decision"]["action"] == DecisionAction.HOLD.value
     link_check = next(item for item in result["decision"]["policy_checks"] if item["code"] == "erp_link_required")
-    assert "No ERPNext payable record is linked" in link_check["detail"]
+    assert "not linked to a bill in ERPNext" in link_check["detail"]
     assert any("Link this captured invoice" in item for item in result["decision"]["missing_evidence"])
     assert runtime["store"].get_payment(invoice.id) is None
 

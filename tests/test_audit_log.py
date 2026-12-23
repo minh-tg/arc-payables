@@ -194,7 +194,7 @@ def test_money_that_moved_without_a_ledger_entry_is_not_reported_as_success(runt
     assert report["outcome"]["code"] == SETTLED_NOT_RECORDED
     assert report["outcome"]["success"] is False
     assert report["ledger"]["error_code"] == "NETWORK_FEE_UNAVAILABLE"
-    assert "ledger has not taken it" in report["outcome"]["summary"]
+    assert "not in the accounting system yet" in report["outcome"]["summary"]
 
 
 def test_an_uncertain_settlement_says_reconcile_and_never_resend(runtime):
@@ -209,7 +209,7 @@ def test_an_uncertain_settlement_says_reconcile_and_never_resend(runtime):
     report = payment_report(runtime["workflow"], runtime["legitimate_id"])
 
     assert report["outcome"]["code"] == UNCONFIRMED
-    assert "never resend" in report["outcome"]["summary"]
+    assert "do not send it again" in report["outcome"]["summary"]
 
 
 def test_a_failed_payment_reports_the_failure_code(runtime):

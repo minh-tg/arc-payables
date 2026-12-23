@@ -104,7 +104,7 @@ def test_a_blocked_invoice_is_still_counted_as_money_owed(tmp_path):
     assert blocked, "the seeded suspicious invoice should be an obligation the agent may not pay"
     assert all(item.not_payable_reason for item in blocked)
     assert all(item.amount_units > 0 for item in blocked)
-    assert any("not payable by the agent yet" in note for note in forecast.notes)
+    assert any("cannot be paid yet" in note for note in forecast.notes)
 
 
 def test_an_expiring_discount_is_valued(tmp_path):
@@ -136,7 +136,7 @@ def test_obligations_beyond_the_horizon_are_reported_not_hidden(tmp_path):
 
     assert "FC-FAR" not in [item.invoice_number for item in forecast.obligations]
     assert forecast.beyond_horizon_units >= 400 * USDC_SCALE
-    assert any("beyond the 30 day horizon" in note for note in forecast.notes)
+    assert any("later than 30 days from now" in note for note in forecast.notes)
 
 
 def test_the_forecast_endpoint_requires_a_key_and_reports_coverage(tmp_path):

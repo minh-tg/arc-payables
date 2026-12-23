@@ -25,380 +25,295 @@ def _row(plain: str, action: str | None = None) -> dict[str, Any]:
 
 #: Every workflow state an invoice can be in.
 STATES: dict[str, dict[str, Any]] = {
-    "RECEIVED": _row("Just captured. Nothing has been checked yet."),
-    "EVIDENCE_CHECKING": _row("The agent is checking this against the accounting books right now."),
-    "ELIGIBLE": _row("Cleared for payment. Nothing is blocking it.", "Pay it, or let the worker pay it."),
-    "WAITING": _row("Not due yet, or better paid later."),
+    "RECEIVED": _row("Not checked yet."),
+    "EVIDENCE_CHECKING": _row("The checks are running."),
+    "ELIGIBLE": _row("All checks passed.", "Pay it, or let the automatic run pay it."),
+    "WAITING": _row("All other checks passed. It is not due yet."),
     "HELD": _row(
-        "Held: a check failed that no approval can clear, or a reviewer rejected it. The agent will not pay it.",
-        "Open the invoice and follow its next action.",
+        "A check failed, or a reviewer rejected it. It will not be paid.", "Open the invoice. It shows the next step."
     ),
-    "ESCALATED": _row(
-        "Stopped for a human. One or more checks need a person to clear them.",
-        "Follow the next action on the invoice. A reviewer can acknowledge checks only when nothing else blocks it.",
+    "ESCALATED": _row("One or more checks need a person.", "Open the invoice. It shows the next step."),
+    "AUTHORIZED": _row("Cleared for payment, but not sent yet."),
+    "SUBMITTED": _row("Sent. Waiting for confirmation."),
+    "CONFIRMED": _row("The payment is confirmed. In mock mode it is only simulated."),
+    "ERP_PENDING": _row("The supplier is paid. The payment is not in the accounting system yet."),
+    "ERP_RECORDED": _row(
+        "The supplier is paid and the payment is in the accounting system. In mock mode, both are simulated."
     ),
-    "AUTHORIZED": _row("The permit is signed and the payment is authorised, but not yet sent."),
-    "SUBMITTED": _row("Sent to the payment provider and waiting for confirmation."),
-    "CONFIRMED": _row("The provider reports a confirmed settlement. In mock mode, no on-chain funds move."),
-    "ERP_PENDING": _row("Settled, but the accounting books have not accepted it yet."),
-    "ERP_RECORDED": _row("Done. Settlement and ledger writeback are recorded. In mock mode, both are simulated."),
     "FAILED": _row(
-        "The payment failed and the agent stopped. It will not retry on its own.",
-        "Read the failure code, fix the cause, and act.",
+        "The payment failed. It is not tried again automatically.", "Read the error, fix the cause, and pay again."
     ),
     "NEEDS_RECONCILIATION": _row(
-        "The result is uncertain, so the agent refuses to assume anything about the money.",
-        "Ask the chain what really happened, then write back the result by hand.",
+        "It is not clear whether the money was sent.", "Check the payment status. Do not pay it another way."
     ),
 }
 
 #: Every decision the policy can reach.
 DECISIONS: dict[str, dict[str, Any]] = {
-    "PAY_NOW": _row("Pay this. Every check passed.", "Pay it, or let the autopay worker pay it."),
-    "WAIT": _row("Do nothing yet. It is not due, or paying early is not worth it."),
-    "HOLD": _row(
-        "Hold it. A check failed that approval cannot clear, so the agent must not pay it.",
-        "Open the invoice and follow its next action.",
-    ),
-    "ESCALATE": _row(
-        "Needs a human before anything else happens.",
-        "Open the invoice and follow its next action. A reviewer can acknowledge checks only when nothing else blocks it.",
-    ),
+    "PAY_NOW": _row("All checks passed.", "Pay it, or let the automatic run pay it."),
+    "WAIT": _row("Not due yet, and paying early saves nothing."),
+    "HOLD": _row("A check failed that a reviewer cannot accept.", "Open the invoice. It shows the next step."),
+    "ESCALATE": _row("A person has to look at this first.", "Open the invoice. It shows the next step."),
 }
 
 #: Every policy check: what it confirms, and what to do when it fails. The console shows these next
 #: to a failed check, so the plain line must read true whatever the result.
 CHECKS: dict[str, dict[str, Any]] = {
     "invoice_payable": _row(
-        "Checks the accounting books show this invoice as owed, not paid or cancelled.",
-        "The books do not show a submitted, outstanding Purchase Invoice for it. It may be a draft, paid, cancelled, for another company, or not linked yet.",
+        "The bill must be open in the accounting system.",
+        "Look at the Purchase Invoice in ERPNext. It may be a draft, paid, cancelled or not linked.",
     ),
     "accounting_invoice_match": _row(
-        "Checks the invoice's amount, currency, supplier and lines match the payable in the accounting system.",
-        "Correct the Purchase Invoice in the accounting system. A reviewer cannot accept a mismatch.",
+        "Amount, currency, supplier and lines must match the bill in the accounting system.",
+        "Correct the Purchase Invoice in ERPNext. A reviewer cannot accept a difference.",
     ),
     "erp_link_required": _row(
-        "Checks this invoice is linked to a payable in the accounting system, which sets the amount and destination.",
-        "Link it to its ERPNext Purchase Invoice from this page, then evaluate again.",
+        "The invoice must be linked to a bill in the accounting system.",
+        "Link it to its Purchase Invoice on this page, then run the checks again.",
     ),
-    "duplicate_invoice": _row("Checks this invoice number appears only once, so one bill is not paid twice."),
+    "duplicate_invoice": _row("The same bill must not be in the accounting system twice."),
     "supplier_record": _row(
-        "Checks the supplier exists in the accounting books, so the destination comes from a record you verified.",
-        "Review the supplier in ERPNext, not the invoice.",
+        "The supplier must exist in the accounting system.", "Add or correct the supplier in ERPNext."
     ),
     "supplier_blocked": _row(
-        "The accounting system itself blocked this supplier. A finance team already made this call.",
-        "Clear the hold or disabled state in the accounting system. Nothing here can override it.",
+        "The supplier is on hold or disabled in the accounting system.",
+        "Find out why. If it is a mistake, remove the hold in ERPNext.",
     ),
     "invoice_line_total": _row(
-        "Checks the line items add up to the billed total.",
-        "Correct the lines or the total in the accounting system, or have a reviewer accept the difference.",
+        "The lines must add up to the total.",
+        "Correct the lines or the total in ERPNext, or have a reviewer accept the difference.",
     ),
     "purchase_order_match": _row(
-        "Checks a purchase order for the same supplier covers what was billed.",
+        "The purchase order must cover what was billed.",
         "Correct the purchase order or the invoice lines, or have a reviewer accept the difference.",
     ),
     "missing_purchase_order": _row(
-        "No purchase order supports this invoice. Without one, there is no proof anyone approved the spend.",
-        "Link one, or have a human waive it explicitly.",
+        "The invoice needs a purchase order.", "Link one in ERPNext, or have a reviewer accept the invoice without it."
     ),
     "receipt_match": _row(
-        "Checks the goods were received in the invoiced quantities.",
-        "Record the missing receipt, or have a reviewer accept the difference.",
+        "The billed quantities must have been received.",
+        "Record the missing receipt in ERPNext, or have a reviewer accept the difference.",
     ),
     "missing_receipt": _row(
-        "No goods receipt covers these lines. Nothing has proven this arrived.",
-        "Record the receipt, or have a human waive it explicitly.",
+        "The invoice needs a goods receipt.", "Record it in ERPNext, or have a reviewer accept the invoice without it."
     ),
     "settlement_currency": _row(
-        "Checks the invoice is payable in USDC, so no exchange rate has to be guessed.",
-        "A foreign currency needs explicit rate configuration first.",
+        "The invoice must be in USDC or in a currency with a set exchange rate.",
+        "Set an exchange rate for this currency in the settings.",
     ),
     "payee_mismatch": _row(
-        "The address on the invoice is not where the money would go. Only the trusted supplier record decides the destination.",
-        "If you still want to pay: acknowledge this check, after confirming the supplier record is right.",
+        "The invoice shows a different wallet than the supplier record. Payments only go to the wallet in the supplier record.",
+        "Ask the supplier which wallet is right. Then a reviewer can accept this.",
     ),
     "wallet_unverified": _row(
-        "Nobody has verified the supplier wallet yet. Money stops here until they do; verification means a human confirmed the address belongs to the supplier.",
-        "Tick the wallet verified box in ERPNext. That is the one step the tooling never does for you, and a reviewer cannot accept an unverified wallet instead.",
+        "Someone must have verified the supplier wallet.",
+        "Confirm the wallet with the supplier, then tick it as verified in ERPNext. A reviewer cannot skip this.",
     ),
     "address_screening": _row(
-        "Checks the counterparty against sanctions and watchlist screening.",
-        "The risk tier shrinks what may be paid, or a human reviews.",
+        "The supplier is checked against sanctions lists.", "Look at the result, then have a reviewer decide."
     ),
     "screening_flagged": _row(
-        "A sanctions or watchlist list names this counterparty.",
-        "Do not pay while this match stands. Investigate it against the original source list. "
-        "Only a deployment that allows it lets a reviewer accept a false positive.",
+        "The supplier matches a sanctions list.",
+        "Do not pay. Compare the match with the original list. A reviewer can accept a false match only if your settings allow it.",
     ),
     "screening_ambiguous": _row(
-        "Screening could not decide whether this counterparty is on a list.",
+        "The supplier may be on a sanctions list. The screening could not tell.",
         "Look at the possible match, then have a reviewer decide.",
     ),
     "screening_unavailable": _row(
-        "Screening gave no result for this counterparty, so nobody can say it cleared.",
-        "If a screening provider is configured, check its connection and evaluate again. Otherwise configure one, or have a reviewer decide.",
+        "The sanctions screening gave no result.",
+        "Check the connection to the screening provider and run the checks again, or have a reviewer decide.",
     ),
-    "amount_limit": _row(
-        "Checks the amount is within the automatic limit for this counterparty's risk tier. Above it, a person decides.",
-        "A reviewer approves the payment or leaves it held.",
-    ),
+    "amount_limit": _row("Larger amounts need a reviewer.", "Have a reviewer accept the amount."),
     "cash_reserve": _row(
-        "Checks that paying leaves the configured treasury reserve untouched.",
-        "Wait for inflows, or have a reviewer accept paying into the reserve.",
+        "The payment must not use up the reserve.", "Wait for more money, or have a reviewer accept it."
     ),
-    "treasury_fresh": _row(
-        "Checks the treasury balance was read recently, not hours ago.",
-        "Refresh the balance and evaluate again.",
-    ),
+    "treasury_fresh": _row("The wallet balance must be up to date.", "Run the checks again to read the balance."),
     "payment_timing": _row(
-        "Checks now is a sensible time to pay: due soon, or an early-payment discount makes paying early worth it.",
-        "Nothing is wrong with the records. The invoice is not due yet, and paying early earns no discount.",
+        "The invoice must be due soon, or have a discount for paying early.", "Nothing is wrong. Wait until it is due."
     ),
-    "early_discount": _row("Checks whether an early-payment discount applies, and prices it into the timing."),
+    "early_discount": _row("Looks for a discount for paying early."),
     "duplicate_number_same_supplier": _row(
-        "This supplier already has an invoice with this number. Paying both would pay one bill twice.",
-        "Open the matching Purchase Invoice, then cancel or correct the duplicate. A reviewer cannot clear this.",
+        "This supplier already has an invoice with this number.",
+        "Open the other Purchase Invoice and cancel or correct the duplicate. A reviewer cannot accept this.",
     ),
     "supplier_record_changed": _row(
-        "The supplier record was edited recently. A changed payout address is how redirected payments often start, but this check cannot tell which field changed.",
-        "Confirm the change with the supplier by a channel you already trust, then acknowledge.",
+        "The supplier record was edited recently. Fraud often starts with a changed wallet.",
+        "Call the supplier on a number you already know and confirm the change. Then a reviewer can accept this.",
     ),
     "supplier_wallet_changed": _row(
-        "The supplier's payout wallet is not the one they were last paid at. Changed payment details are the most common way supplier payments are redirected.",
-        "Confirm the new wallet with the supplier through a channel you already trust, then acknowledge.",
+        "The supplier has a different wallet than at the last payment. Changed payment details are a common kind of fraud.",
+        "Call the supplier on a number you already know and confirm the new wallet. Then a reviewer can accept this.",
     ),
     "amount_outlier": _row(
-        "The amount is far above what this supplier has been paid before.",
-        "Check the invoice against its purchase order, then acknowledge if it is right.",
+        "The amount is much higher than usual for this supplier.",
+        "Compare the invoice with its purchase order. Then a reviewer can accept this.",
     ),
-    "duplicate_number_other_supplier": _row("Another supplier used this invoice number. This is a note, not a block."),
+    "duplicate_number_other_supplier": _row(
+        "Another supplier used the same invoice number. This does not stop the payment."
+    ),
     "similar_amount_recent": _row(
-        "A recent invoice from this supplier has a similar amount. This is a note, not a block."
+        "This supplier recently sent an invoice with a similar amount. This does not stop the payment."
     ),
     "history_insufficient": _row(
-        "Too few past payments to compare this amount. No amount check ran, and nothing was blocked."
+        "There are too few past payments to compare the amount. This does not stop the payment."
     ),
 }
 
 #: Every screening status, with what it means for payment.
 SCREENING: dict[str, dict[str, Any]] = {
-    "CLEAR": _row("The counterparty cleared sanctions and watchlist screening."),
+    "CLEAR": _row("No match on a sanctions list."),
     "INCONCLUSIVE": _row(
-        "Screening could not decide. Less can be paid to this supplier without a review.",
-        "It may be paid up to a quarter of the automatic limit, or wait for a human.",
+        "The result is unclear.",
+        "Depending on your settings, up to a quarter of the automatic limit can be paid, or a reviewer decides.",
     ),
     "UNAVAILABLE": _row(
-        "Screening never ran, so nobody can say it cleared. Treated like an unclear result, and the service reports it as screening_unavailable.",
-        "Configure a screening provider, or wait for a human.",
+        "The screening did not run, so the result counts as unclear.",
+        "Set up a screening provider, or have a reviewer decide.",
     ),
-    "FLAGGED": _row(
-        "A sanctions or watchlist list names this counterparty. Payment stops here.",
-        "Do not pay. Investigate against the original source list.",
-    ),
+    "FLAGGED": _row("The supplier matches a sanctions list.", "Do not pay. Compare the match with the original list."),
 }
 
 #: Every attention item the operator console can show.
 ATTENTION: dict[str, dict[str, Any]] = {
-    "invoice_escalated": _row(
-        "A policy check needs a human decision.",
-        "Open the invoice and follow its next action. A reviewer can acknowledge checks only when nothing else blocks it.",
-    ),
-    "invoice_held": _row(
-        "Held: a check failed that no approval can clear, or a reviewer rejected it.",
-        "Open the invoice and follow its next action.",
-    ),
+    "invoice_escalated": _row("Invoices that need a person.", "Open the invoice. It shows the next step."),
+    "invoice_held": _row("Invoices on hold.", "Open the invoice. It shows the next step."),
     "invoice_needs_reconciliation": _row(
-        "An uncertain settlement needs a person to resolve it. The money may have moved.",
-        "Ask the chain what really happened, then write back the result by hand. Never resend it.",
+        "It is not clear whether the money was sent.", "Check the payment status. Do not pay it another way."
     ),
-    "invoice_failed": _row(
-        "A payment attempt failed and the agent stopped.", "Read the failure code and fix the cause."
-    ),
+    "invoice_failed": _row("A payment failed.", "Read the error and fix the cause."),
     "settlements_unconfirmed": _row(
-        "A settlement nobody confirmed. The chain has the answer; our record does not.",
-        "Wait for confirmation, or reconcile. Never resend an uncertain payment.",
+        "Payments without a confirmation.", "Wait, or check the payment status. Do not send them again."
     ),
     "payments_not_in_ledger": _row(
-        "Confirmed money that the books have not accepted. The supplier was paid; the paperwork is behind.",
-        "Read the attempt count and error. Retry the writeback, which is idempotent and cannot move money twice.",
+        "Paid, but not in the accounting system yet.",
+        "Read the error, then book the payment again. This never pays twice.",
     ),
     "audit_chain_broken": _row(
-        "The signed history no longer verifies. Stop: the record of what happened cannot be trusted.",
-        "Stop payment operations, preserve the database, and investigate before resuming.",
+        "An entry in the history was changed or removed.",
+        "Stop paying, keep a copy of the database, and find out what happened.",
     ),
     "reserve_breached": _row(
-        "The treasury is below the configured reserve floor. Policy refused the payment on purpose.",
-        "Fund the treasury, or lower the floor as a stated decision.",
+        "The balance is below the reserve.", "Add money to the wallet, or lower the reserve in the settings."
     ),
     "treasury_unreadable": _row(
-        "The treasury balance could not be read, so coverage is unknown and nothing is decided.",
-        "Check the provider connection, then re-run.",
+        "The wallet balance could not be read.", "Check the connection to the payment provider."
     ),
     "guard_paused": _row(
-        "The payment guard is paused, so no payment can settle. Pausing moves no money in either direction.",
-        "Unpause through the operator address if that was your call; otherwise find out whose it was.",
+        "All payments are stopped.", "If this was not you, find out who did it. You can allow payments again in Setup."
     ),
     "screenings_due": _row(
-        "A counterparty with open invoices is past its screening cadence. Its tier may be stale.",
-        "Run the re-screen, then read any tier changes.",
+        "Suppliers with open invoices need a new sanctions check.", "Screen them again under Cash and suppliers."
     ),
-    "worker_failing": _row(
-        "The background loop is not finishing its passes. An operator who trusts a quiet worker is worse off than one with none.",
-        "Read the latest pass steps, fix the fault, and confirm the next pass finishes.",
-    ),
+    "worker_failing": _row("The automatic runs do not finish.", "Open Automation, read the error, and fix the cause."),
     "worker_never_ran": _row(
-        "No worker pass has ever been recorded, so nothing is being finished automatically.",
-        "Start the worker, or run one pass by hand to see what it does.",
+        "The automatic run has never started.", "Start it, or keep running the checks and payments by hand."
     ),
 }
 
 #: Every payment outcome the audit report can carry.
 OUTCOMES: dict[str, dict[str, Any]] = {
-    "settled_and_recorded": _row("Settlement and ledger writeback are recorded. In mock mode, both are simulated."),
+    "settled_and_recorded": _row("Paid and in the accounting system. In mock mode, both are simulated."),
     "settled_not_recorded": _row(
-        "The money moved. The ledger has not accepted it yet, so the paperwork is behind.",
-        "Read the ledger error below. Writing back is idempotent and cannot move money twice.",
+        "Paid, but not in the accounting system yet.",
+        "Open the payment, read the error, and book it again. This never pays twice.",
     ),
-    "in_flight": _row("Sent and waiting for confirmation. A submitted payment is neither success nor failure."),
+    "in_flight": _row("Sent. Waiting for confirmation."),
     "unconfirmed": _row(
-        "The result is unknown, so nobody may assume anything about the money.",
-        "Reconcile against the chain, never resend it.",
+        "It is not clear whether the money was sent.", "Check the payment status. Do not send it again."
     ),
-    "failed": _row(
-        "The payment did not go through. The reason below says why, and the agent stopped rather than guessing.",
-        "Fix the cause named in the reason, then act.",
-    ),
-    "rejected": _row(
-        "The permit expired before it settled. Expired approvals do not come back.",
-        "A person decides whether this is paid again.",
-    ),
-    "not_attempted": _row("Nothing happened yet. No payment has been authorized for this invoice."),
+    "failed": _row("The payment did not go through.", "Fix the cause, then pay again."),
+    "rejected": _row("The payment was not sent in time and expired.", "Decide whether to pay it again."),
+    "not_attempted": _row("Not paid yet."),
 }
 
 #: Every settlement confirmation status the payment row can carry.
 CONFIRMATIONS: dict[str, dict[str, Any]] = {
-    "CONFIRMED": _row("The provider reports settlement confirmation. Mock mode simulates this result."),
-    "PENDING": _row("Submitted and waiting for provider confirmation."),
-    "UNCERTAIN": _row(
-        "Nobody knows the result. Treated as if the money moved, until proven otherwise.",
-        "Reconcile, never resend.",
-    ),
-    "UNAVAILABLE": _row(
-        "The provider could not be asked. Our record says nothing about the money.",
-        "Try again when the provider is reachable.",
-    ),
+    "CONFIRMED": _row("The payment provider confirmed the payment. In mock mode it is simulated."),
+    "PENDING": _row("Waiting for the payment provider to confirm it."),
+    "UNCERTAIN": _row("It is not clear whether the money was sent.", "Check the payment status. Do not send it again."),
+    "UNAVAILABLE": _row("The payment provider did not answer.", "Try again later."),
     "FAILED": _row(
-        "The settlement failed. The agent stopped and will not retry on its own.",
-        "Once the failed permit has expired, evaluate again and authorize a new attempt.",
+        "The payment failed. It is not tried again automatically.",
+        "Wait until this attempt expires, then run the checks and pay again.",
     ),
     "HASH_MISSING": _row(
-        "Confirmed, but the hash is missing from the record, so the Explorer link cannot be built.",
-        "Reconcile the provider transaction and repair the record.",
+        "Paid, but the transaction hash is missing.", "Look up the transaction at the payment provider."
     ),
     "EXPIRED_NO_RETRY": _row(
-        "The permit expired before settlement. Expired approvals do not come back.",
-        "The worker closes it as failed once the expiry margin passes; then a new attempt can be authorized.",
+        "The payment was not sent in time and expired.", "The next automatic run closes it. Then you can pay again."
     ),
-    "SUBMITTING": _row("Being handed to the provider right now."),
-    "NOT_SUBMITTED": _row("Authorized, but not yet handed to the provider."),
+    "SUBMITTING": _row("Being sent right now."),
+    "NOT_SUBMITTED": _row("Cleared for payment, but not sent yet."),
 }
 
 #: Every step of a worker pass.
 STEPS: dict[str, dict[str, Any]] = {
-    "reconcile": _row(
-        "Asks the chain again about settlements whose confirmation never arrived, or could not be read at the time."
-    ),
-    "writeback": _row("Finishes confirmed payments the ledger has not accepted yet, fee entry included."),
-    "intake": _row(
-        "Reads what the ledger still owes, captures what nobody imported, evaluates it, and re-evaluates anything it parked until a due date."
-    ),
-    "autopay": _row("Pays only what policy already authorized. Never approves anything."),
-    "rescreen": _row("Re-screens counterparties past their cadence and moves their risk tier."),
-    "observe": _row("Reads the treasury balance, the reserve headroom and the guard's budgets. Writes nothing."),
+    "reconcile": _row("Asks again about payments without a confirmation."),
+    "writeback": _row("Books finished payments and fees in the accounting system."),
+    "intake": _row("Imports open bills and runs their checks."),
+    "autopay": _row("Pays invoices that passed all checks."),
+    "rescreen": _row("Checks suppliers against sanctions lists again."),
+    "observe": _row("Reads the wallet balance and the payment limits."),
 }
 
 #: Why a settled payment is not in the books yet. An adapter can also report a code of its own, and
 #: the console says it has no words for that rather than inventing any.
 WRITEBACK: dict[str, dict[str, Any]] = {
     "NETWORK_FEE_UNAVAILABLE": _row(
-        "The provider could not name the network fee when the payment settled, so there was nothing to book the fee against. The money moved; only the paperwork is behind.",
-        "Nothing needs doing by hand. The worker asks the provider again and books the fee as soon as it can answer.",
+        "The network fee is not known yet, so it could not be booked.",
+        "Nothing to do. The next automatic run tries again.",
     ),
     "ACCOUNTING_MAPPING_INCOMPLETE": _row(
-        "The ledger connection is not fully configured, so the writeback was refused rather than half done.",
-        "Complete the accounting settings, then retry the writeback from the invoice. Retrying it as it stands would refuse again.",
+        "Some accounting settings are missing.", "Complete them in the settings, then book the payment again."
     ),
 }
 
 #: How a worker pass itself ended. A pass outcome is not a payment outcome: "failed" here means
 #: the loop stopped, not that money did not move, and the two must not be read as the same word.
 PASSES: dict[str, dict[str, Any]] = {
-    "ok": _row("Every step finished. Nothing was left half done."),
-    "degraded": _row(
-        "A step did not finish, so part of the work did not happen this time. The loop carried on.",
-        "Open the step that needs attention below, fix the cause, and confirm the next pass is clean.",
-    ),
-    "failed": _row(
-        "The pass stopped early, so nothing after the stop was attempted.",
-        "Read the stop reason, fix the cause, and run a pass again.",
-    ),
+    "ok": _row("Everything worked."),
+    "degraded": _row("One step had a problem. The other steps ran.", "Read the notes for that step and fix the cause."),
+    "failed": _row("The run stopped before it was done.", "Read the error, fix the cause, and run it again."),
 }
 
 #: Every alert a pass can raise.
 ALERTS: dict[str, dict[str, Any]] = {
-    "worker_failing": _row(
-        "Passes in a row did not finish cleanly. One degraded pass is noise; a run of them means the loop is not doing its job."
-    ),
-    "audit_chain_broken": _row(
-        "The audit chain no longer verifies. Look at this first, because the other records depend on it."
-    ),
-    "reserve_breached": _row("The treasury is below the configured reserve floor."),
-    "settlements_unconfirmed": _row("Settlements that have not been confirmed."),
-    "payments_not_in_ledger": _row("Confirmed payments that are not in the ledger."),
-    "exception_case": _row(
-        "A case file lists the records to correct.",
-        "Open the invoice and work the case.",
-    ),
+    "worker_failing": _row("Several automatic runs in a row had problems."),
+    "audit_chain_broken": _row("An entry in the history was changed or removed. Look at this first."),
+    "reserve_breached": _row("The balance is below the reserve."),
+    "settlements_unconfirmed": _row("Payments without a confirmation."),
+    "payments_not_in_ledger": _row("Paid, but not in the accounting system yet."),
+    "exception_case": _row("An invoice is on hold.", "Open the invoice. It shows the next step."),
 }
 
 #: The frequently misunderstood consequences, in plain questions.
 GUARD: dict[str, dict[str, Any]] = {
-    "caps": _row("The guard enforces three hard budgets: per payment, per time window, and per recipient per window."),
+    "caps": _row("There is a limit per payment, per period, and per supplier in each period."),
     "immutable": _row("The limits cannot be changed. New limits need a new contract."),
-    "refund": _row(
-        "Returning funds does not restore a spent allowance. The allowance counts payments made, not money currently held.",
-        "When a recipient's allowance is spent, pay a different recipient or wait for the window to roll.",
-    ),
-    "permit": _row(
-        "A payment authorization names its payer, token, recipient, amount, evidence hash and expiry, and the guard refuses anything outside them."
-    ),
-    "pauser": _row("A separate address can freeze and unfreeze payments. It cannot move, redirect or resize anything."),
+    "refund": _row("A refund does not free up the limit again.", "Wait for the next period."),
+    "permit": _row("It fixes the wallet, the amount and the expiry date. The contract refuses anything else."),
+    "pauser": _row("One address can stop and allow payments. It cannot send money or change the limits."),
 }
 
 #: Setup states, for the settings a deployment can be missing.
 SETUP: dict[str, dict[str, Any]] = {
-    "set": _row("Present and used."),
-    "missing": _row("Not configured. Whatever the description says it breaks stays broken until this is set."),
-    "demo_default": _row(
-        "Still carrying the value shipped as a demo example. Worked examples are not recommendations.",
-        "Set a value this business actually means before a live run.",
-    ),
-    "not_needed": _row("Not required with the providers currently selected. Nothing to do."),
-    "off": _row(
-        "Not set, so what it enables is switched off. The deployment runs without it.",
-        "Set it when you want what the description says breaks without it.",
-    ),
+    "set": _row("Set."),
+    "missing": _row("Not set."),
+    "demo_default": _row("Still has the example value.", "Set your own value before you pay real invoices."),
+    "not_needed": _row("Not needed with your current setup."),
+    "off": _row("Not set, so this feature is off.", "Set it if you want to use it."),
 }
 
 #: Risk tiers, with why unclear is not the same as bad.
 TIERS: dict[str, dict[str, Any]] = {
-    "low": _row("Screened clear. Pays unattended up to the full automatic limit."),
+    "low": _row("No match. Can be paid automatically up to the full limit."),
     "medium": _row(
-        "Unclear, not forbidden. Pays unattended at a quarter of the automatic limit when configured that way, otherwise needs a human.",
-        "An unclear result lowers the amount that can be paid without a review.",
+        "Unclear. Needs a reviewer, or can be paid automatically up to a quarter of the limit if your settings allow it."
     ),
-    "high": _row("Flagged. Pays nothing unattended and, by default, nothing even with a reviewer."),
+    "high": _row(
+        "Matches a sanctions list. Nothing is paid, unless your settings let a reviewer accept a false match."
+    ),
 }
 
 #: The domain terms, for an operator who has never used a stablecoin. Each line has to stand on its
@@ -406,64 +321,33 @@ TIERS: dict[str, dict[str, Any]] = {
 #: the console shows nothing rather than guessing when a key here is absent.
 CONCEPTS: dict[str, dict[str, Any]] = {
     "usdc": _row(
-        "USDC is a digital dollar. One USDC is meant to be worth one US dollar, and it moves over a blockchain instead of through a bank.",
-        "This system pays and is paid in USDC only, so no exchange rate is ever guessed at payment time.",
+        "A digital dollar. One USDC is meant to be worth one US dollar. It is sent over a blockchain, not through a bank."
     ),
-    "stablecoin": _row(
-        "A token whose price is designed to stay steady, usually pinned to a national currency. USDC is one, pinned to the US dollar.",
-        "A steady price is what makes it usable for paying bills rather than for trading.",
-    ),
-    "wallet": _row(
-        "An address that can hold and receive tokens. Whoever holds the matching key controls the money at that address.",
-        "The only destination this system pays is a supplier wallet that a human verified. An invoice cannot name one.",
-    ),
+    "stablecoin": _row("A digital coin with a steady price. USDC is one, tied to the US dollar."),
+    "wallet": _row("An address that holds USDC, similar to a bank account number."),
     "testnet": _row(
-        "A practice copy of a blockchain. The tokens on it are for testing and are worth nothing.",
-        "Live-provider runs use Arc Testnet by default. Mainnet needs ARC_NETWORK=mainnet and an explicit acknowledgement that the guard contract is unaudited. Mock mode makes no on-chain transfers.",
+        "A blockchain for testing. The money on it is worth nothing. In mock mode nothing is sent at all, not even on a testnet."
     ),
-    "treasury": _row(
-        "The pool of USDC this business pays from. It is one balance, not a budget per invoice.",
-        "Treasury and risk shows the balance, what is due, and the date it stops covering what is due.",
-    ),
-    "reserve_floor": _row(
-        "A balance the system refuses to spend below, so one unexpected bill cannot empty the account.",
-        "A payment that would go below it is refused, and the invoice says so.",
-    ),
+    "treasury": _row("The USDC in the wallet you pay from."),
+    "reserve_floor": _row("Money that always stays in the wallet. A payment that would use it needs a reviewer."),
     "guard": _row(
-        "A separate contract on the chain that inspects every payment before it settles. It holds the hard budgets.",
-        "Three caps apply: per payment, per time window, and per recipient per window. Changing a cap means deploying a new guard.",
+        "A small program on the blockchain that every payment goes through. It refuses payments above your limits per payment, per period and per supplier."
     ),
-    "policy_check": _row(
-        "One rule that has to pass before money moves, such as the invoice being genuinely owed or the destination matching the verified supplier record.",
-        "A failed check either stops the payment or hands it to a person, depending on the rule.",
-    ),
-    "escalation": _row(
-        "The system declining to decide on its own and asking a person instead. It moves no money while it waits.",
-        "Escalated invoices appear on Attention with the failing checks named.",
-    ),
+    "policy_check": _row("A rule an invoice has to pass before it can be paid."),
+    "escalation": _row("An invoice that a person has to decide on. It is not paid until then."),
     "screening": _row(
-        "Checking a counterparty against sanctions and watchlists before paying them.",
-        "Screening that never ran counts as unclear.",
+        "A check of the supplier against sanctions lists. If it did not run, the result counts as unclear."
     ),
     "tier": _row(
-        "How much a counterparty may be paid without a human. A clear screening earns the full automatic limit.",
-        "An unclear result earns a quarter of that limit. A flagged one earns nothing.",
+        "The screening result. It decides how much can be paid without a reviewer: the full limit if clear, at most a quarter if unclear, nothing if there is a match."
     ),
     "network_fee": _row(
-        "A small charge for writing a payment onto the blockchain. It goes to the network, not to the recipient.",
-        "The fee is booked alongside the payment so the ledger and the chain agree on the cost.",
+        "A small charge for sending the payment. It is booked separately, so the supplier gets the full amount."
     ),
-    "approval_token": _row(
-        "The second credential a person supplies to approve something. The API key on its own is not enough.",
-        "It is held in this browser tab only, and the service never stores it.",
-    ),
-    "ledger": _row(
-        "The accounting system that keeps the books, here ERPNext. Money can move on the chain before the books catch up.",
-        "A confirmed payment the books have not accepted is reported on Attention, never hidden.",
-    ),
+    "approval_token": _row("A second key that only reviewers have. It is needed to accept a problem."),
+    "ledger": _row("Your accounting system, for example ERPNext."),
     "audit_chain": _row(
-        "A record in which each entry is hashed together with the one before it, so editing or removing a past entry breaks the chain.",
-        "If the chain stops verifying, the record of what happened cannot be trusted and payments should stop.",
+        "A signed log of every step. If someone edits or removes an earlier entry, the check finds it."
     ),
 }
 
@@ -471,28 +355,25 @@ CONCEPTS: dict[str, dict[str, Any]] = {
 #: Reasons an audit chain verification can fail.
 AUDIT: dict[str, dict[str, Any]] = {
     "signature_is_not_from_the_configured_signer": _row(
-        "Signature does not match the active policy signing authority.",
-        "Verify that PERMIT_SIGNING_ADDRESS matches the signing key, or add rotated addresses to PERMIT_SIGNING_RETIRED_ADDRESSES.",
+        "The entry was not signed with your key.",
+        "If you changed the key, add the old address to PERMIT_SIGNING_RETIRED_ADDRESSES. If not, someone changed the entry.",
     ),
     "recorded_signer_is_not_the_configured_signer": _row(
-        "Recorded signer address differs from the configured policy authority.",
-        "Ensure historical rotated keys are explicitly listed in PERMIT_SIGNING_RETIRED_ADDRESSES.",
+        "The entry was signed with a different key.",
+        "If you changed the key, add the old address to PERMIT_SIGNING_RETIRED_ADDRESSES.",
     ),
     "signature_is_missing": _row(
-        "The entry has no signature, although every entry is signed when it is written.",
-        "Someone may have changed the entry and removed the signature. Demo invoices added by arc-payables-seed in version 0.2.0 or earlier are unsigned too.",
+        "The entry has no signature.",
+        "Someone may have changed it. Example invoices added by arc-payables-seed in version 0.2.0 or earlier have no signature either.",
     ),
     "entry_is_not_in_the_chain": _row(
-        "The entry has no hash, although every entry gets one when it is written.",
-        "The entry was added or changed outside the service. Check who can write to the database file.",
+        "The entry has no hash.", "It was added or changed directly in the database. Check who can write to the file."
     ),
     "prev_hash_does_not_match_the_previous_entry": _row(
-        "Hash link broken: previous entry hash does not match the preceding event.",
-        "An intermediate record may have been deleted, reordered, or skipped. Inspect raw database events.",
+        "An entry before this one was removed or changed.", "Compare the database with your last backup."
     ),
     "entry_contents_do_not_match_its_hash": _row(
-        "Digest mismatch: entry contents do not match the recorded hash.",
-        "The event payload was modified after creation. Check database access logs for manual modifications.",
+        "The entry was changed after it was written.", "Compare the database with your last backup."
     ),
 }
 

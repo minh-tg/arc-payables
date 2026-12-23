@@ -57,12 +57,12 @@ def test_a_live_deployment_reports_every_missing_setting_with_its_consequence(ru
     assert body["ready"] is False
     assert "CIRCLE_ENTITY_SECRET" in body["missing"]
     assert "FRAPPE_COMPANY" in body["missing"]
-    group = next(item for item in body["groups"] if item["name"].startswith("Settlement"))
+    group = next(item for item in body["groups"] if item["name"].startswith("Payments"))
     assert group["complete"] is False
     row = next(item for item in group["requirements"] if item["env"] == "CIRCLE_GUARD_ADDRESS")
     assert row["state"] == "missing"
     # A missing setting has to say what stops working, or the operator is only told that something is.
-    assert "budget to enforce" in row["breaks"]
+    assert row["breaks"] == "Nothing can be paid."
 
 
 def test_the_setup_report_never_returns_a_secret_value():
@@ -108,7 +108,7 @@ def test_the_pkcs11_setup_group_reports_missing_settings_without_echoing_the_pin
     body = inventory(settings)
     rendered = str(body)
     assert pin not in rendered
-    group = next(item for item in body["groups"] if item["name"].startswith("Settlement"))
+    group = next(item for item in body["groups"] if item["name"].startswith("Payments"))
     rows = {row["env"]: row for row in group["requirements"]}
     assert rows["PKCS11_USER_PIN"]["state"] == "set"
     assert rows["PKCS11_USER_PIN"]["value"] is None
@@ -182,7 +182,7 @@ def test_the_live_checks_report_a_mock_deployment_as_nothing_to_reach(runtime):
     assert names == ["payment provider", "arc testnet and guard", "accounting"]
     provider = outcome["checks"][0]
     assert provider["ok"] is True
-    assert "nothing to reach" in provider["detail"]
+    assert "Nothing to check" in provider["detail"]
 
 
 def test_the_chain_check_reports_what_it_read_back_off_the_chain(runtime):

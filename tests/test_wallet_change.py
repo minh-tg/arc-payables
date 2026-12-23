@@ -153,7 +153,7 @@ def test_two_wallets_paid_before_the_order_was_stored_need_a_person(runtime, wal
 
     assert _failing(decision) == ["supplier_wallet_changed"]
     (check,) = [check for check in decision["policy_checks"] if check["code"] == "supplier_wallet_changed"]
-    assert "more than one wallet, and which" in check["detail"]
+    assert "more than one wallet" in check["detail"]
     assert workflow.approve(third, review)["state"] == "ELIGIBLE"
 
 

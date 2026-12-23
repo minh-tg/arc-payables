@@ -66,21 +66,22 @@ WITHHELD_REJECTED = "WITHHELD_REJECTED"
 #: and so was the reserve, with this payment's amount counted.
 NOT_ASKED_BEFORE_A_RESEND = {"payment_timing", "cash_reserve", "treasury_fresh"}
 _WITHHELD_OUTLOOK = (
-    " No transaction has been seen for it, but one sent earlier can still settle, so do not pay it another way "
-    "until this payment closes. That happens when its authorization expires."
+    " No transaction was found for it, but one sent earlier can still arrive. Do not pay it another way "
+    "until this payment has expired."
 )
 WITHHELD_REASONS = {
-    WITHHELD_SCREENING: "Do not pay. This payment is on hold, because its supplier no longer passes screening."
+    WITHHELD_SCREENING: "Do not pay. This payment is on hold because the supplier no longer passes the sanctions screening."
     + _WITHHELD_OUTLOOK,
-    WITHHELD_WALLET_CHANGED: "This payment is on hold, because the supplier's wallet has changed since it was "
-    "authorized." + _WITHHELD_OUTLOOK + " The invoice is then checked again with the new wallet.",
-    WITHHELD_CHECKS_FAILED: "Do not pay. This payment is on hold, because the invoice or its supplier no longer "
-    "passes a check it passed when it was authorized." + _WITHHELD_OUTLOOK + " The invoice then says which check.",
-    WITHHELD_REJECTED: "Do not pay. This payment is on hold, because a reviewer rejected the invoice."
+    WITHHELD_WALLET_CHANGED: "This payment is on hold because the supplier's wallet has changed."
+    + _WITHHELD_OUTLOOK
+    + " The invoice is then checked with the new wallet.",
+    WITHHELD_CHECKS_FAILED: "Do not pay. This payment is on hold because a check that passed before fails now."
+    + _WITHHELD_OUTLOOK
+    + " The invoice then shows which check.",
+    WITHHELD_REJECTED: "Do not pay. This payment is on hold because a reviewer rejected the invoice."
     + _WITHHELD_OUTLOOK,
-    WITHHELD_CHECK_UNAVAILABLE: "This payment is on hold, because the invoice and its supplier could not be checked again. "
-    "It is retried until its authorization expires. Check the accounting and screening connections."
-    + _WITHHELD_OUTLOOK,
+    WITHHELD_CHECK_UNAVAILABLE: "This payment is on hold because the checks could not run again. "
+    "It is tried again until it expires. Check the connections to accounting and screening." + _WITHHELD_OUTLOOK,
 }
 
 
@@ -138,7 +139,7 @@ def _refuse_on_replaced_attempt(method):
             return method(self, *args, **kwargs)
         except PaymentAttemptChanged as exc:
             raise WorkflowError(
-                409, "payment_attempt_changed", "Another request replaced this payment attempt; reload the invoice."
+                409, "payment_attempt_changed", "Someone else changed this payment. Reload the page."
             ) from exc
 
     return guarded
@@ -225,12 +226,10 @@ class APWorkflow:
         try:
             invoice, _ = self.accounting.import_invoice(external_id)
         except LookupError as exc:
-            raise WorkflowError(
-                404, "accounting_invoice_not_found", "The requested Purchase Invoice was not found."
-            ) from exc
+            raise WorkflowError(404, "accounting_invoice_not_found", "This Purchase Invoice was not found.") from exc
         except Exception as exc:
             raise WorkflowError(
-                502, "accounting_read_failed", "ERPNext invoice import failed; no payment was attempted."
+                502, "accounting_read_failed", "The invoice could not be read from ERPNext. Nothing was imported."
             ) from exc
         # Only the simulated ledger has payables that came from an uploaded file.
         uploader = getattr(self.accounting, "uploaded_by", None)
@@ -263,7 +262,7 @@ class APWorkflow:
             raise WorkflowError(
                 503,
                 "evidence_unavailable",
-                "Required accounting or treasury evidence is unavailable; payment remains blocked.",
+                "The accounting data or the balance could not be read. The invoice cannot be paid until this works.",
             ) from exc
         self._record_with_reviews(invoice, decision, context, position)
         return self.get_invoice(invoice_id)
@@ -328,7 +327,7 @@ class APWorkflow:
                 raise WorkflowError(
                     503,
                     "evidence_unavailable",
-                    "A review changed this invoice, and the evidence to evaluate it again is unavailable.",
+                    "A reviewer changed this invoice, but the checks could not run again.",
                 ) from exc
 
     def rejected(self, invoice_id: str) -> bool:
@@ -365,7 +364,7 @@ class APWorkflow:
             raise WorkflowError(
                 503,
                 "evidence_unavailable",
-                "The evidence could not be read, so the invoice was not reopened and stays rejected. Try again.",
+                "The checks could not run, so the invoice stays rejected. Try again.",
             ) from exc
         try:
             self._record_decision(invoice, decision, context, unchanged_since=position, reopening=review)
@@ -373,11 +372,11 @@ class APWorkflow:
             raise WorkflowError(
                 409,
                 "invoice_changed",
-                "The invoice changed while its checks ran, so it was not reopened. Load it again.",
+                "The invoice changed in the meantime and was not reopened. Reload the page.",
             ) from exc
         except ReviewerRevoked as exc:
             raise WorkflowError(
-                403, "reviewer_revoked", "Reviewer access changed before the reopening was recorded."
+                403, "reviewer_revoked", "Your reviewer access was removed. The invoice was not reopened."
             ) from exc
         return self.get_invoice(invoice_id)
 
@@ -570,7 +569,7 @@ class APWorkflow:
             raise WorkflowError(
                 503,
                 "evidence_unavailable",
-                "Required accounting or treasury evidence is unavailable; the case stands.",
+                "The accounting data or the balance could not be read. The invoice stays on hold.",
             ) from exc
         fingerprint = compute_evidence_hash(invoice, context["accounting"], context["treasury"], context["screening"])
         if not due and case is not None and fingerprint == case["fingerprint"]:
@@ -583,7 +582,7 @@ class APWorkflow:
             # Decided from the evidence read above and recorded only on success. evaluate() would mark an
             # invoice nobody paid as needing reconciliation when it fails.
             raise WorkflowError(
-                503, "evidence_unavailable", "The invoice could not be evaluated; the case stands."
+                503, "evidence_unavailable", "The checks could not run. The invoice stays on hold."
             ) from exc
         try:
             self._record_decision(invoice, fresh, context, unchanged_since=position)
@@ -655,7 +654,7 @@ class APWorkflow:
         position = self.store.review_position(invoice_id)
         decision = self._effective_decision(self.store.get_decision(invoice_id), self.store.get_payment(invoice_id))
         if not decision or decision.get("action") != DecisionAction.ESCALATE.value:
-            raise WorkflowError(409, "not_escalated", "Only an escalated invoice can receive human review.")
+            raise WorkflowError(409, "not_escalated", "This invoice does not need a reviewer.")
         # By the settings in force now: a decision stored before screening was tightened still marks its
         # match as reviewable, and accepting that would put a meaningless approval in the audit trail.
         checks = _current_checks(decision, self.settings)
@@ -666,7 +665,7 @@ class APWorkflow:
         }
         supplied = set(approval.get("acknowledged_checks", []))
         if not supplied.issubset(OVERRIDABLE_CHECKS):
-            raise WorkflowError(422, "invalid_review_scope", "The approval references an unknown policy check.")
+            raise WorkflowError(422, "invalid_review_scope", "The approval names a check that does not exist.")
         if not supplied.issubset(required):
             # Acknowledging a check that is not currently reviewable - for example a sanctions
             # hit or a missing ERP link - would record a meaningless approval in the audit
@@ -675,7 +674,7 @@ class APWorkflow:
             raise WorkflowError(
                 422,
                 "invalid_review_scope",
-                f"These checks are not human-reviewable for this decision: {', '.join(not_reviewable)}.",
+                f"A reviewer cannot accept these: {', '.join(not_reviewable)}.",
             )
         # A stale balance is the exception: the evaluation below reads a fresh one.
         blocking = [code for code in _beyond_approval(checks) if code != "treasury_fresh"]
@@ -684,16 +683,13 @@ class APWorkflow:
             raise WorkflowError(
                 409,
                 "blocked_by_evidence",
-                f"Approval cannot release this invoice while these checks fail: {', '.join(sorted(blocking))}. "
-                "Resolve them, then evaluate it again.",
+                f"These problems have to be fixed first: {', '.join(sorted(blocking))}. Then run the checks again.",
             )
         if approval.get("approved") and not required.issubset(supplied):
             missing = sorted(required - supplied)
-            raise WorkflowError(
-                422, "incomplete_review", f"Explicitly acknowledge each required check: {', '.join(missing)}."
-            )
+            raise WorkflowError(422, "incomplete_review", f"These still have to be accepted: {', '.join(missing)}.")
         if not approval.get("approved") and supplied:
-            raise WorkflowError(422, "invalid_rejection_scope", "A rejection cannot acknowledge exceptions.")
+            raise WorkflowError(422, "invalid_rejection_scope", "A rejection cannot accept problems at the same time.")
         record = {
             "reviewer": approval["reviewer"],
             "approved": bool(approval["approved"]),
@@ -715,7 +711,7 @@ class APWorkflow:
             return self.approve(invoice_id, approval)
         except ReviewerRevoked as exc:
             raise WorkflowError(
-                403, "reviewer_revoked", "Reviewer access changed before approval was recorded."
+                403, "reviewer_revoked", "Your reviewer access was removed. Nothing was approved."
             ) from exc
         if not record["approved"]:
             # The stored decision may still have said to pay. It is now the one the reviewer saw and
@@ -754,33 +750,35 @@ class APWorkflow:
         if existing_payment and existing_payment.get("state") != WorkflowState.FAILED.value:
             # A failed payment leaves the invoice owed, and correcting its link is part of fixing it.
             raise WorkflowError(
-                409, "invoice_already_settled", "This invoice already has an authorization and cannot be relinked."
+                409,
+                "invoice_already_settled",
+                "This invoice already has a payment and cannot be linked to another bill.",
             )
         try:
             payable, _evidence = self.accounting.import_invoice(purchase_invoice_id)
         except LookupError as exc:
             raise WorkflowError(
-                404, "accounting_invoice_not_found", "The requested ERPNext Purchase Invoice was not found."
+                404, "accounting_invoice_not_found", "This Purchase Invoice was not found in ERPNext."
             ) from exc
         except WorkflowError:
             raise
         except Exception as exc:
             raise WorkflowError(
-                502, "accounting_read_failed", "The ERPNext payable could not be read; nothing was linked."
+                502, "accounting_read_failed", "The bill could not be read from ERPNext. Nothing was linked."
             ) from exc
 
         if payable.supplier_id != invoice.supplier_id:
             raise WorkflowError(
                 409,
                 "supplier_mismatch",
-                "The ERPNext payable belongs to a different supplier; a capture cannot be relinked across suppliers.",
+                "This bill belongs to a different supplier.",
             )
         existing = self.store.find_invoice_by_number(payable.supplier_id, payable.invoice_number)
         if existing and existing.id != invoice.id:
             raise WorkflowError(
                 409,
                 "duplicate_invoice_number",
-                "Another captured invoice already uses this supplier invoice number.",
+                "There is already an invoice with this number from this supplier.",
             )
 
         captured = {
@@ -855,7 +853,7 @@ class APWorkflow:
             raise WorkflowError(
                 409,
                 "duplicate_invoice_number",
-                "Another captured invoice already uses this supplier invoice number.",
+                "There is already an invoice with this number from this supplier.",
             ) from exc
         # A rejection that arrives now is about the linked invoice, and the answer shows both.
         return self.evaluate(invoice_id, keep_rejection=True)
@@ -889,9 +887,9 @@ class APWorkflow:
         prior_decision = self.store.get_decision(invoice_id)
         prior_snapshot = self.store.get_evidence_snapshot(invoice_id)
         if not prior_decision or not prior_snapshot:
-            raise WorkflowError(409, "evaluation_required", "Evaluate the invoice before authorizing a payment.")
+            raise WorkflowError(409, "evaluation_required", "Run the checks before you pay.")
         if prior_decision.get("action") != DecisionAction.PAY_NOW.value:
-            raise WorkflowError(409, "payment_not_eligible", "The latest decision does not permit payment.")
+            raise WorkflowError(409, "payment_not_eligible", "This invoice cannot be paid now.")
 
         try:
             context = self._load_context(invoice)
@@ -906,7 +904,7 @@ class APWorkflow:
             raise WorkflowError(
                 503,
                 "prepayment_evidence_unavailable",
-                "Fresh evidence could not be confirmed; payment was not submitted.",
+                "The last checks before the payment could not run. Nothing was paid.",
             ) from exc
 
         if prior_snapshot.get("source_invoice_hash") != invoice_fingerprint(invoice):
@@ -917,7 +915,7 @@ class APWorkflow:
             raise WorkflowError(
                 409,
                 "invoice_changed_after_evaluation",
-                "Invoice data changed after evaluation; review the updated evidence and evaluate again.",
+                "The invoice changed since its last check. Run the checks again.",
             )
         if prior_decision.get("evidence_hash") != fresh_decision.evidence_hash:
             # Another request may have authorized or settled this invoice, which changes the
@@ -930,18 +928,20 @@ class APWorkflow:
             raise WorkflowError(
                 409,
                 "evidence_changed_after_evaluation",
-                "Material evidence changed after evaluation; review the updated decision before payment.",
+                "Something changed since the last check. Look at the new result before you pay.",
             )
         if fresh_decision.action != DecisionAction.PAY_NOW:
             self._record_with_reviews(invoice, fresh_decision, context, position)
-            raise WorkflowError(409, "payment_not_eligible", "Fresh deterministic policy checks do not permit payment.")
+            raise WorkflowError(
+                409, "payment_not_eligible", "The last checks before the payment failed. Nothing was paid."
+            )
 
         supplier = context["accounting"].supplier
         if not supplier or not supplier.approved_wallet:
             raise WorkflowError(
                 409,
                 "trusted_payee_missing",
-                "A trusted supplier wallet is required; invoice-provided addresses are never used as a destination.",
+                "The supplier record has no valid wallet.",
             )
         amount = self.policy.converter.settlement_amount_usdc(invoice.amount_units, invoice.currency)
         if amount is None:
@@ -951,9 +951,7 @@ class APWorkflow:
         payer = getattr(self.payment_provider, "wallet_address", None)
         guard = getattr(self.payment_provider, "guard_address", None)
         if not payer or not guard:
-            raise WorkflowError(
-                503, "payment_provider_not_configured", "Payment provider is not configured for an authorized payment."
-            )
+            raise WorkflowError(503, "payment_provider_not_configured", "No payment provider is set up.")
         if supplier.approved_wallet.lower() in self.own_addresses():
             # The provider refuses it too, but only after the authorization, which would leave the payment stuck.
             raise WorkflowError(
@@ -1051,9 +1049,7 @@ class APWorkflow:
         invoice = self._invoice_or_404(invoice_id)
         payment = self.store.get_payment(invoice_id)
         if payment is None:
-            raise WorkflowError(
-                409, "no_payment_to_reconcile", "This invoice has no payment to reconcile; nothing was authorized."
-            )
+            raise WorkflowError(409, "no_payment_to_reconcile", "This invoice has no payment.")
         if payment.get("state") == WorkflowState.FAILED.value:
             return self.get_invoice(invoice_id)
         return self._resume_payment(invoice, payment)
@@ -1108,7 +1104,7 @@ class APWorkflow:
                 return self._confirm_and_writeback(invoice, failed, inspected)
             except PaymentAttemptChanged as exc:
                 raise WorkflowError(
-                    409, "payment_attempt_changed", "Another request replaced this payment attempt; reload the invoice."
+                    409, "payment_attempt_changed", "Someone else changed this payment. Reload the page."
                 ) from exc
         if inspected.status in {PaymentStatus.FAILED, PaymentStatus.NOT_FOUND}:
             return None

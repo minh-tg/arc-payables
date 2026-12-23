@@ -168,10 +168,7 @@ def allocate(
                 PlanEntry(
                     **unaffordable,
                     action=DecisionAction.WAIT.value,
-                    reason=(
-                        "Paying this now would leave less than the configured treasury reserve of "
-                        f"{units_to_usdc(reserve_units)} USDC."
-                    ),
+                    reason=(f"Paying this now would use part of the {units_to_usdc(reserve_units)} USDC reserve."),
                     projected_balance_usdc=None,
                 )
             )
@@ -227,7 +224,7 @@ class PaymentPrioritiser:
                         _blocked(
                             invoice,
                             EXCLUDED_RETRY_REQUIRES_PERSON,
-                            "The last payment attempt failed. A person evaluates it again and authorizes a new attempt.",
+                            "The last payment failed. Run the checks and pay it again by hand.",
                         )
                     )
                 continue
@@ -242,7 +239,7 @@ class PaymentPrioritiser:
                         _blocked(
                             invoice,
                             EXCLUDED_REJECTED,
-                            "A reviewer rejected this invoice. A reviewer has to reopen it before it can be paid.",
+                            "A reviewer rejected this invoice and has to reopen it first.",
                         )
                     )
                 continue
@@ -258,7 +255,7 @@ class PaymentPrioritiser:
                     _blocked(
                         invoice,
                         EXCLUDED_EVIDENCE_UNAVAILABLE,
-                        "Required evidence could not be read; payment remains blocked.",
+                        "The accounting data or the balance could not be read.",
                     )
                 )
                 continue
@@ -286,7 +283,7 @@ class PaymentPrioritiser:
                         else []
                     )
                     + rank_reasons(invoice, today),
-                    "reason": "Payable now and ranked highest among the invoices the balance can cover.",
+                    "reason": "Can be paid now.",
                     "eligible": True,
                     "sort_key": (
                         invoice.supplier_id in self.workflow.settings.critical_supplier_ids,
@@ -333,13 +330,12 @@ class PaymentPrioritiser:
             ordered_by="planner" if deliberations and deliberations[0].get("outcome") == "used" else self.name,
             rationale=(
                 (
-                    "Planner-selected order; deterministic allocation. "
+                    "Order suggested by the language model. "
                     if deliberations and deliberations[0].get("outcome") == "used"
-                    else "Heuristic order. "
+                    else ""
                 )
-                + "Fallback priority: configured critical suppliers, then expiring discount, then lateness, then imminent due dates, then the "
-                "smaller obligation. Spending stops at the configured treasury reserve, and every "
-                "ranked invoice must still pass its own policy checks before it can be paid."
+                + "Critical suppliers come first, then expiring discounts, overdue invoices, invoices due soon, and smaller "
+                "amounts. The reserve is never planned."
             ),
             deliberations=tuple(deliberations),
             input_digest=inputs,

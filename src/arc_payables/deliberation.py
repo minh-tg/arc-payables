@@ -105,7 +105,7 @@ class PolicyOnlyDecisionAgent:
             "No advisory layer is configured; the deterministic policy checks decide.",
             (),
             decided_by=self.name,
-            rationale="Advisory recommendation disabled by configuration; only deterministic policy checks were evaluated.",
+            rationale="No language model is used. Fixed rules decide.",
             confidence="high",
             evidence_used=(),
             fast_path_action=None,

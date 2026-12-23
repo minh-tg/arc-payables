@@ -125,7 +125,7 @@ def test_reduced_limits_let_a_medium_risk_counterparty_be_paid_less(tmp_path):
     reevaluated_small = workflow.evaluate(small.id)
     assert reevaluated_small["state"] == WorkflowState.ELIGIBLE.value
     limit = next(item for item in reevaluated_small["decision"]["policy_checks"] if item["code"] == "amount_limit")
-    assert "reduced 100 USDC" in limit["detail"]
+    assert "lower automatic limit of 100 USDC" in limit["detail"]
 
     reevaluated_large = workflow.evaluate(large.id)
     assert reevaluated_large["state"] == WorkflowState.ESCALATED.value

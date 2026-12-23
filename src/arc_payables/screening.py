@@ -118,7 +118,7 @@ class UnavailableScreeningProvider:
             provider=self.name,
             subject=supplier.name if supplier else "unknown",
             wallet=wallet,
-            reason="No screening provider is configured; screening could not be completed.",
+            reason="No screening provider is set up.",
         )
 
 
@@ -146,7 +146,7 @@ class FixtureScreeningProvider:
             provider=self.name,
             subject=supplier.name if supplier else "unknown",
             wallet=wallet,
-            reason=f"Fixture screening result: {status.value}.",
+            reason=f"Example screening result: {status.value.lower()}.",
         )
 
 
@@ -196,7 +196,7 @@ class OpenSanctionsScreener:
                 subject=subject,
                 wallet=wallet,
                 dataset=self.dataset,
-                reason="OPENSANCTIONS_API_KEY is not configured; screening could not be completed.",
+                reason="OPENSANCTIONS_API_KEY is not set, so the screening did not run.",
             )
         queries = self._queries(supplier, wallet)
         if not queries:
@@ -206,7 +206,7 @@ class OpenSanctionsScreener:
                 subject=subject,
                 wallet=wallet,
                 dataset=self.dataset,
-                reason="No screenable supplier identity or wallet was available.",
+                reason="The supplier has no name or wallet to check.",
             )
         try:
             response = self.client.post(
@@ -271,26 +271,26 @@ class OpenSanctionsScreener:
             top = max(risk_hits, key=lambda item: item.score)
             return (
                 ScreeningStatus.FLAGGED,
-                f"Sanctions/risk screening matched {top.caption or top.entity_id} "
+                f"The supplier matches {top.caption or top.entity_id} on a sanctions list "
                 f"(score {top.score:.2f}, topics {', '.join(top.topics) or 'n/a'}).",
             )
         if other_matches:
             top = max(other_matches, key=lambda item: item.score)
             return (
                 ScreeningStatus.INCONCLUSIVE,
-                f"Ambiguous screening match for {top.caption or top.entity_id} "
-                f"(score {top.score:.2f}); human review required.",
+                f"Possible match with {top.caption or top.entity_id} "
+                f"(score {top.score:.2f}). A reviewer has to decide.",
             )
         if near_misses:
             top = max(near_misses, key=lambda item: item.score)
             return (
                 ScreeningStatus.INCONCLUSIVE,
-                f"No accepted match, but {top.caption or top.entity_id} scored {top.score:.2f} "
-                f"at or above the review threshold {self.review_threshold:.2f}; human review required.",
+                f"Similar to {top.caption or top.entity_id} (score {top.score:.2f}, a review is needed from "
+                f"{self.review_threshold:.2f}). A reviewer has to decide.",
             )
         return (
             ScreeningStatus.CLEAR,
-            "Screening completed with no match at or above the review threshold.",
+            "No match on a sanctions list.",
         )
 
     @staticmethod
@@ -306,7 +306,7 @@ class OpenSanctionsScreener:
             subject=subject,
             wallet=wallet,
             dataset=self.dataset,
-            reason=f"{reason}; payment remains blocked.",
+            reason=f"{reason}.",
         )
 
 

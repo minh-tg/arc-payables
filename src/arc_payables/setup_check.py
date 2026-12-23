@@ -107,69 +107,56 @@ def _accounting_group(settings: Any) -> Group:
     if settings.accounting_provider == "frappe":
         return Group(
             "Accounting (ERPNext)",
-            "The payable, the supplier wallet and the accounts the writeback posts to.",
+            "Where invoices and suppliers come from, and where payments are booked.",
             (
+                Requirement("ACCOUNTING_PROVIDER", "accounting_provider", "Example invoices would be used."),
                 Requirement(
-                    "ACCOUNTING_PROVIDER", "accounting_provider", "The payable would be read from mock records."
+                    "FRAPPE_URL", "frappe_url", "No invoices can be read and no payments can be booked.", kind="url"
                 ),
+                Requirement("FRAPPE_API_KEY", "frappe_api_key", "ERPNext cannot be reached.", kind="secret"),
+                Requirement("FRAPPE_API_SECRET", "frappe_api_secret", "ERPNext cannot be reached.", kind="secret"),
+                Requirement("FRAPPE_COMPANY", "frappe_company", "Payments cannot be booked."),
+                Requirement("FRAPPE_PAID_FROM_ACCOUNT", "frappe_paid_from_account", "Payments cannot be booked."),
+                Requirement("FRAPPE_PAID_TO_ACCOUNT", "frappe_paid_to_account", "Payments cannot be booked."),
                 Requirement(
-                    "FRAPPE_URL", "frappe_url", "No payable can be read and nothing can be written back.", kind="url"
+                    "FRAPPE_MODE_OF_PAYMENT", "frappe_mode_of_payment", "ERPNext does not accept the payment entry."
                 ),
-                Requirement("FRAPPE_API_KEY", "frappe_api_key", "The connector cannot authenticate.", kind="secret"),
-                Requirement(
-                    "FRAPPE_API_SECRET", "frappe_api_secret", "The connector cannot authenticate.", kind="secret"
-                ),
-                Requirement("FRAPPE_COMPANY", "frappe_company", "The writeback has no company to post under."),
-                Requirement(
-                    "FRAPPE_PAID_FROM_ACCOUNT", "frappe_paid_from_account", "The settlement leg has no account."
-                ),
-                Requirement("FRAPPE_PAID_TO_ACCOUNT", "frappe_paid_to_account", "The payable leg has no account."),
-                Requirement(
-                    "FRAPPE_MODE_OF_PAYMENT", "frappe_mode_of_payment", "ERPNext refuses a Payment Entry without one."
-                ),
-                Requirement(
-                    "FRAPPE_FEE_ACCOUNT", "frappe_fee_account", "The network fee could not be expensed separately."
-                ),
-                Requirement(
-                    "FRAPPE_COST_CENTER", "frappe_cost_center", "ERPNext refuses an expense row without a cost centre."
-                ),
+                Requirement("FRAPPE_FEE_ACCOUNT", "frappe_fee_account", "The network fee cannot be booked."),
+                Requirement("FRAPPE_COST_CENTER", "frappe_cost_center", "The network fee cannot be booked."),
                 Requirement(
                     "FRAPPE_SETTLEMENT_CURRENCY",
                     "frappe_settlement_currency",
-                    "The settlement leg currency is unknown.",
+                    "Payments cannot be booked.",
                 ),
                 Requirement(
                     "FRAPPE_COMPANY_CURRENCY",
                     "frappe_company_currency",
-                    "Amounts could not be checked against the ledger.",
+                    "Payments cannot be booked.",
                 ),
                 Requirement(
                     "FRAPPE_INVOICE_CURRENCY",
                     "frappe_invoice_currency",
-                    "A payable in another currency would be refused, not converted.",
+                    "Only invoices in the default currency are accepted.",
                 ),
-                Requirement("FRAPPE_FEE_CURRENCY", "frappe_fee_currency", "The fee account currency is unknown."),
+                Requirement("FRAPPE_FEE_CURRENCY", "frappe_fee_currency", "The network fee cannot be booked."),
                 Requirement(
                     "FRAPPE_SOURCE_EXCHANGE_RATE",
                     "frappe_source_exchange_rate",
-                    "Company currency per USDC is unstated, so amounts are not comparable.",
+                    "Payments cannot be booked.",
                 ),
-                Requirement(
-                    "FRAPPE_TARGET_EXCHANGE_RATE", "frappe_target_exchange_rate", "The party-currency rate is unstated."
-                ),
+                Requirement("FRAPPE_TARGET_EXCHANGE_RATE", "frappe_target_exchange_rate", "Payments cannot be booked."),
             ),
         )
     if settings.accounting_provider == "mock":
         return Group(
             "Accounting (mock)",
-            "Nothing to configure: the connector reads the records in the local database.",
-            (Requirement("ACCOUNTING_PROVIDER", "accounting_provider", "The payable would be read from ERPNext."),),
+            "Example data. Nothing to set up.",
+            (Requirement("ACCOUNTING_PROVIDER", "accounting_provider", "Invoices would be read from ERPNext."),),
         )
     return Group(
         f"Accounting ({settings.accounting_provider})",
-        "An installed connector package. Its own settings are described in that package's documentation; "
-        "Setup checks show whether it can reach the ledger.",
-        (Requirement("ACCOUNTING_PROVIDER", "accounting_provider", "The payable would be read from mock records."),),
+        "A connector you installed. Its own documentation lists its settings.",
+        (Requirement("ACCOUNTING_PROVIDER", "accounting_provider", "Example invoices would be used."),),
     )
 
 
@@ -177,35 +164,33 @@ def _settlement_group(settings: Any) -> Group:
     backend = (getattr(settings, "signer_backend", "env") or "env").lower()
     if backend == "pkcs11":
         return Group(
-            "Settlement (managed PKCS#11 policy key)",
-            "The policy key lives on a PKCS#11 token and cannot be exported. Real HSM for production; SoftHSM2 is a test double only.",
+            "Payments (signing key on a hardware device)",
+            "The key stays on the PKCS#11 device and cannot be copied. SoftHSM2 is for testing only.",
             (
-                Requirement("SIGNER_BACKEND", "signer_backend", "No signing backend is selected."),
+                Requirement("SIGNER_BACKEND", "signer_backend", "The key would be read from the settings instead."),
                 Requirement(
                     "PKCS11_LIB_PATH",
                     "pkcs11_lib_path",
-                    "No PKCS#11 library is configured, so the token cannot be reached.",
+                    "The device cannot be reached.",
                 ),
                 Requirement(
                     "PKCS11_SLOT",
                     "pkcs11_slot",
-                    "No token slot is pinned; several tokens would be ambiguous.",
+                    "With several devices, it is not clear which one to use.",
                     required=False,
                 ),
-                Requirement(
-                    "PKCS11_KEY_LABEL", "pkcs11_key_label", "No signing key is named, so no permit can be signed."
-                ),
-                Requirement("PKCS11_KEY_ID_HEX", "pkcs11_key_id_hex", "No key id is configured."),
+                Requirement("PKCS11_KEY_LABEL", "pkcs11_key_label", "Nothing can be paid."),
+                Requirement("PKCS11_KEY_ID_HEX", "pkcs11_key_id_hex", "The key cannot be found on the device."),
                 Requirement(
                     "PKCS11_USER_PIN",
                     "pkcs11_user_pin",
-                    "No token login is configured, so the key cannot be used.",
+                    "The device cannot be unlocked.",
                     kind="secret",
                 ),
                 Requirement(
                     "PERMIT_SIGNING_ADDRESS",
                     "permit_signing_address",
-                    "No expected signing address is pinned; a wrong key would not be noticed at startup.",
+                    "A wrong key would not be noticed at the start.",
                     required=False,
                 ),
             ),
@@ -214,46 +199,44 @@ def _settlement_group(settings: Any) -> Group:
         Requirement(
             "PERMIT_SIGNING_PRIVATE_KEY",
             "permit_signing_private_key",
-            "No permit can be signed, so no guarded payment can be authorized.",
+            "Nothing can be paid.",
             kind="secret",
         ),
         Requirement(
             "PERMIT_SIGNING_ADDRESS",
             "permit_signing_address",
-            "No expected signing address is pinned; a wrong key would not be noticed at startup.",
+            "A wrong key would not be noticed at the start.",
             required=False,
         ),
     )
     if settings.payment_provider == "circle":
         return Group(
-            "Settlement (Circle, developer-controlled wallet)",
-            "The payer key stays with Circle. The guard's caps bind it exactly as they bind anything else.",
+            "Payments (Circle wallet)",
+            "Circle keeps the key of the wallet you pay from.",
             (
-                Requirement("PAYMENT_PROVIDER", "payment_provider", "The payer would be the local key instead."),
-                Requirement(
-                    "CIRCLE_API_KEY", "circle_api_key", "Circle cannot be reached to submit the call.", kind="secret"
-                ),
+                Requirement("PAYMENT_PROVIDER", "payment_provider", "Circle would not be used."),
+                Requirement("CIRCLE_API_KEY", "circle_api_key", "Circle cannot be reached.", kind="secret"),
                 Requirement(
                     "CIRCLE_ENTITY_SECRET",
                     "circle_entity_secret",
-                    "Circle refuses every mutating request without it.",
+                    "Circle refuses to send payments.",
                     kind="secret",
                 ),
-                Requirement("CIRCLE_WALLET_ID", "circle_wallet_id", "The payer wallet cannot be identified."),
+                Requirement("CIRCLE_WALLET_ID", "circle_wallet_id", "It is not clear which wallet to pay from."),
                 Requirement(
                     "CIRCLE_WALLET_ADDRESS",
                     "circle_wallet_address",
-                    "The permit's payer would not match the wallet Circle holds.",
+                    "It is not clear which wallet to pay from.",
                 ),
                 Requirement(
                     "CIRCLE_GUARD_ADDRESS",
                     "circle_guard_address",
-                    "There is no budget to enforce, so nothing would be paid.",
+                    "Nothing can be paid.",
                 ),
                 Requirement(
                     "CIRCLE_RPC_URL",
                     "circle_rpc_url",
-                    "The chain cannot be read to confirm the settlement.",
+                    "Payments cannot be confirmed.",
                     kind="url",
                 ),
                 *common,
@@ -261,38 +244,38 @@ def _settlement_group(settings: Any) -> Group:
         )
     if settings.payment_provider == "local":
         return Group(
-            "Settlement (local key)",
-            f"The payer key is held on this machine, on {settings.network.label}. The same guard caps apply.",
+            "Payments (key on this server)",
+            f"The key of the wallet you pay from is on this server. Network: {settings.network.label}.",
             (
-                Requirement("PAYMENT_PROVIDER", "payment_provider", "The payer would be the mock provider."),
+                Requirement("PAYMENT_PROVIDER", "payment_provider", "Payments would be simulated."),
                 Requirement(
                     "LOCAL_PAYMENT_PRIVATE_KEY",
                     "local_payment_private_key",
-                    "Nothing can be signed, so nothing can be sent.",
+                    "Nothing can be paid.",
                     kind="secret",
                 ),
                 Requirement(
                     "LOCAL_PAYMENT_GUARD_ADDRESS",
                     "local_payment_guard_address",
-                    "There is no budget to enforce, so nothing would be paid.",
+                    "Nothing can be paid.",
                 ),
                 Requirement(
                     "LOCAL_PAYMENT_RPC_URL",
                     "local_payment_rpc_url",
-                    "The chain cannot be reached to send or confirm.",
+                    "Payments cannot be sent or confirmed.",
                     kind="url",
                 ),
                 *common,
             ),
         )
     return Group(
-        "Settlement (mock)",
-        "Nothing to configure: the provider settles against the local database and moves no money.",
+        "Payments (simulated)",
+        "No money moves. Nothing to set up.",
         (
             Requirement(
                 "PAYMENT_PROVIDER",
                 "payment_provider",
-                "Live settlement would need a real provider and its credentials.",
+                "Payments are simulated.",
             ),
         ),
     )
@@ -302,71 +285,65 @@ def _screening_group(settings: Any) -> Group:
     if settings.screening_provider == "opensanctions":
         return Group(
             "Screening (OpenSanctions)",
-            "Counterparty risk against public sanction and PEP lists. The result scales the automatic limit.",
+            "Checks suppliers against public lists of sanctioned people and companies, and of politicians.",
             (
-                Requirement("SCREENING_PROVIDER", "screening_provider", "Screening would never run."),
+                Requirement("SCREENING_PROVIDER", "screening_provider", "Suppliers are not checked."),
                 Requirement(
                     "OPENSANCTIONS_API_KEY",
                     "opensanctions_api_key",
-                    "Every invoice escalates for a human, because screening cannot complete.",
+                    "Every invoice needs a reviewer.",
                     kind="secret",
                 ),
-                Requirement(
-                    "OPENSANCTIONS_DATASET", "opensanctions_dataset", "Screening would query the default collection."
-                ),
+                Requirement("OPENSANCTIONS_DATASET", "opensanctions_dataset", "The default lists are used."),
                 Requirement(
                     "SCREENING_MEDIUM_TIER_HANDLING",
                     "screening_medium_tier_handling",
-                    "An unclear result requires a human rather than a reduced limit.",
+                    "An unclear result needs a reviewer.",
                 ),
             ),
         )
     return Group(
-        "Screening (fixture or unavailable)",
-        "Deterministic local answers, or none at all. A live deployment wants a real provider here.",
-        (
-            Requirement(
-                "SCREENING_PROVIDER", "screening_provider", "No counterparty would be screened against public lists."
-            ),
-        ),
+        "Screening (not connected)",
+        "Suppliers are not checked against real sanctions lists. Connect OpenSanctions before you pay real invoices.",
+        (Requirement("SCREENING_PROVIDER", "screening_provider", "Suppliers are not checked."),),
     )
 
 
 def _limits_group(settings: Any) -> Group:
     return Group(
-        "Limits and policy",
-        "What the agent may do without a person. The guard enforces its own copy of the budget on chain.",
+        "Limits",
+        "What can be paid without a reviewer. The payment contract has its own limits.",
         (
             Requirement(
                 "MAX_INVOICE_USDC",
                 "max_invoice_usdc",
-                "There would be no automatic limit, so nothing is paid unattended.",
+                "Nothing is paid automatically.",
                 kind="number",
                 demo_default="1000",
             ),
             Requirement(
                 "MIN_RESERVE_USDC",
                 "min_reserve_usdc",
-                "No reserve would be preserved.",
+                "No money is kept back.",
                 kind="number",
                 demo_default="2000",
             ),
             Requirement(
                 "PAYMENT_DUE_WINDOW_DAYS",
                 "payment_due_window_days",
-                "Payment timing would follow the default window.",
+                "The default number of days is used.",
                 kind="number",
             ),
             Requirement(
                 "PERMIT_LIFETIME_SECONDS",
                 "permit_lifetime_seconds",
-                "A permit would live for the default period.",
+                "The default time is used.",
                 kind="number",
             ),
             Requirement(
                 "DISCOUNT_MIN_PERCENT",
                 "discount_min_percent",
-                "Every early-payment discount would be considered.",
+                "Every discount for paying early counts.",
                 kind="number",
             ),
         ),
@@ -379,30 +356,30 @@ def _access_group(settings: Any) -> Group:
     if mode == "oidc":
         return Group(
             "Access",
-            "Individual, MFA-verified identities and server-assigned roles. Shared tokens are ignored.",
+            "Everyone signs in with their own account and a second factor.",
             (
                 Requirement(
                     "AUTH_MODE",
                     "auth_mode",
-                    "External access requires individual identity or explicit testnet-token mode.",
+                    "Real payment and accounting systems cannot be connected.",
                 ),
-                Requirement("OIDC_ISSUER", "oidc_issuer", "No trusted identity provider is configured.", kind="url"),
-                Requirement("OIDC_CLIENT_ID", "oidc_client_id", "The registered client audience cannot be verified."),
+                Requirement("OIDC_ISSUER", "oidc_issuer", "Nobody can sign in.", kind="url"),
+                Requirement("OIDC_CLIENT_ID", "oidc_client_id", "Nobody can sign in."),
                 Requirement(
                     "OIDC_REDIRECT_URI",
                     "oidc_redirect_uri",
-                    "No canonical browser origin or callback is configured.",
+                    "Nobody can sign in.",
                     kind="url",
                 ),
                 Requirement(
-                    "OIDC_SUBJECT_ROLES", "oidc_subject_roles", "No individual has an assigned role.", kind="secret"
+                    "OIDC_SUBJECT_ROLES", "oidc_subject_roles", "Nobody has permission to do anything.", kind="secret"
                 ),
-                Requirement("OIDC_MFA_CLAIM", "oidc_mfa_claim", "The IdP's MFA proof cannot be checked."),
-                Requirement("OIDC_MFA_VALUES", "oidc_mfa_values", "The approved MFA assurance values are unknown."),
+                Requirement("OIDC_MFA_CLAIM", "oidc_mfa_claim", "The second factor cannot be checked."),
+                Requirement("OIDC_MFA_VALUES", "oidc_mfa_values", "The second factor cannot be checked."),
                 Requirement(
                     "OIDC_CLIENT_SECRET",
                     "oidc_client_secret",
-                    "Required only for a registered confidential client.",
+                    "Only needed if your sign-in provider asks for it.",
                     kind="secret",
                     required=False,
                 ),
@@ -411,24 +388,24 @@ def _access_group(settings: Any) -> Group:
     external = external or mode == "testnet_tokens"
     return Group(
         "Access",
-        "Shared credentials are demo/testnet-only, not individual production identity. External providers require an explicit auth mode.",
+        "Everyone shares the same keys. For the demo and testnet only.",
         (
             Requirement(
                 "AUTH_MODE",
                 "auth_mode",
-                "Demo mode blocks external-provider access; configure OIDC or explicit testnet-token mode.",
+                "Real payment and accounting systems cannot be connected.",
             ),
             Requirement(
                 "API_KEY",
                 "api_key",
-                "The API refuses to start an external integration without it, so nothing external would run.",
+                "Does not start with a real payment or accounting system.",
                 kind="secret",
                 required=external,
             ),
             Requirement(
                 "APPROVAL_TOKEN",
                 "approval_token",
-                "Human approval is disabled outright, so an escalated invoice cannot be cleared.",
+                "Reviewers cannot accept anything.",
                 kind="secret",
                 required=external,
             ),
@@ -437,65 +414,63 @@ def _access_group(settings: Any) -> Group:
 
 
 def _decision_group(settings: Any) -> Group:
-    layer = Requirement("DECISION_LAYER", "decision_layer", "The advisory layer would follow the default.")
+    layer = Requirement("DECISION_LAYER", "decision_layer", "The default is used.")
     if settings.decision_layer == "dual_process":
         return Group(
-            "Advisory layer (planner)",
-            "A bounded planner for genuine trade-offs. It may reorder or opine, never authorize.",
+            "Language model",
+            "It can change the pay order or hold an invoice back. It cannot approve a payment.",
             (
                 layer,
                 Requirement(
                     "PLANNER_BASE_URL",
                     "planner_base_url",
-                    "No planner is called, so the layer falls back to the fast path.",
+                    "The model is not used.",
                     kind="url",
                 ),
-                Requirement("PLANNER_MODEL", "planner_model", "A planner URL without a model cannot be called."),
+                Requirement("PLANNER_MODEL", "planner_model", "The model is not used."),
                 Requirement(
                     "PLANNER_API_KEY",
                     "planner_api_key",
-                    "The planner endpoint would be called without credentials.",
+                    "The model is called without a key.",
                     kind="secret",
                 ),
             ),
         )
     return Group(
-        "Advisory layer",
-        "The deterministic policy decides. This layer may reorder a queue or explain, and can never authorize.",
+        "Language model (off)",
+        "Not used. Fixed rules decide.",
         (layer,),
     )
 
 
 def _worker_group(settings: Any) -> Group:
     return Group(
-        "Worker and alerting",
-        "What the unattended loop does, and where it shouts when something is wrong.",
+        "Automatic runs and alerts",
+        "What runs by itself, and where alerts are sent.",
         (
             Requirement(
                 "WORKER_INTERVAL_SECONDS",
                 "worker_interval_seconds",
-                "The loop would use the default interval.",
+                "The default interval is used.",
                 kind="number",
             ),
             Requirement(
                 "WORKER_AUTOPAY",
                 "worker_autopay",
-                "Paying unattended would follow the default, which is off.",
+                "Nothing is paid automatically.",
                 kind="bool",
             ),
-            Requirement(
-                "WORKER_INTAKE", "worker_intake", "Discovery would follow the default, which is on.", kind="bool"
-            ),
+            Requirement("WORKER_INTAKE", "worker_intake", "Invoices are imported automatically.", kind="bool"),
             Requirement(
                 "WORKER_MAX_ACTIONS_PER_PASS",
                 "worker_max_actions_per_pass",
-                "A pass would use the default ceiling.",
+                "The default is used.",
                 kind="number",
             ),
             Requirement(
                 "ALERT_WEBHOOK_URL",
                 "alert_webhook_url",
-                "Alerts are still recorded and shown, but nobody is told.",
+                "Alerts are only shown here.",
                 kind="url",
                 required=False,
             ),
@@ -506,8 +481,8 @@ def _worker_group(settings: Any) -> Group:
 def _database_group(settings: Any) -> Group:
     return Group(
         "Storage",
-        "Where the evidence, the payments and the audit chain live.",
-        (Requirement("DATABASE_PATH", "database_path", "There would be nowhere to record anything.", kind="text"),),
+        "Where invoices, payments and the history are stored.",
+        (Requirement("DATABASE_PATH", "database_path", "Nothing can be saved.", kind="text"),),
     )
 
 
@@ -567,7 +542,7 @@ def live_checks(workflow: Any, settings: Any, *, rpc: Any | None = None) -> dict
             {
                 "name": "payment provider",
                 "ok": True,
-                "detail": f"{settings.payment_provider} settles against the local database; there is nothing to reach.",
+                "detail": "Payments are simulated. Nothing to check.",
             }
         )
     else:
@@ -578,7 +553,7 @@ def live_checks(workflow: Any, settings: Any, *, rpc: Any | None = None) -> dict
                     "name": "payment provider",
                     "ok": True,
                     "detail": (
-                        "the wallet and the guard answered, and the permit signer matches the guard's policy signer"
+                        "The wallet and the payment contract answered, and the signing key is the right one."
                         if settings.payment_provider == "circle"
                         else f"the configured RPC is {settings.network.label}"
                     ),
@@ -618,7 +593,7 @@ def _chain_check(settings: Any, *, rpc: Any, provider_view: Any, verify: Any) ->
     elif notes:
         detail = "; ".join(notes)
     else:
-        detail = f"{len(findings)} chain and guard checks passed, nothing to report"
+        detail = f"All {len(findings)} checks passed."
     return {"name": "arc testnet and guard", "ok": not failures, "detail": detail, "findings": findings}
 
 
@@ -628,11 +603,11 @@ def _accounting_check(workflow: Any, settings: Any) -> dict[str, Any]:
         return {
             "name": "accounting",
             "ok": True,
-            "detail": "the mock connector reads local records; there is nothing to reach.",
+            "detail": "Example data. Nothing to check.",
         }
     probe = getattr(connector, "probe", None)
     if probe is None:
-        return {"name": "accounting", "ok": True, "detail": "this connector has no read to probe."}
+        return {"name": "accounting", "ok": True, "detail": "This connector has no test."}
     try:
         detail = probe()
     except Exception as exc:

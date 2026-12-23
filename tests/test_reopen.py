@@ -305,6 +305,6 @@ def test_a_reviewer_whose_access_ended_cannot_reopen(rejected, monkeypatch):
 
     monkeypatch.setattr(workflow.store, "_auth_assert_not_revoked", revoked)
     review = {**REOPEN, "reviewer_identity": {"issuer": "i", "subject": "s"}}
-    with pytest.raises(Exception, match="Reviewer access changed"):
+    with pytest.raises(Exception, match="reviewer access was removed"):
         workflow.reopen(invoice_id, review)
     assert workflow.rejected(invoice_id)
