@@ -713,3 +713,11 @@ def test_a_space_before_a_quoted_cell_does_not_make_another_supplier(empty):
     content = HEADER + f'A-1,Northwind,250.00,{TODAY},,\nA-1, "Northwind",250.00,{TODAY},,\n'
     assert _problems(empty, content) == [(3, "invoice_number")]
     assert _check(empty, HEADER + f'A-1, "North, wind", "250.00",{TODAY},,\n')["rows"][0]["supplier"] == "North, wind"
+
+
+def test_an_address_of_the_deployment_itself_is_no_supplier_wallet(empty):
+    own = empty["workflow"].own_addresses()
+    assert len(own) == 3
+    for address in own:
+        content = HEADER + f"A,Northwind,1.00,{TODAY},{address},yes\n"
+        assert _problems(empty, content) == [(2, "supplier_wallet")]

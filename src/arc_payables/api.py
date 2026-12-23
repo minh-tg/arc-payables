@@ -710,7 +710,11 @@ def create_app(
             # Two files at once could each be checked against records the other is about to change.
             with csv_import_lock:
                 plan = plan_import(
-                    store, accounting, body.content, duplicate_window_days=settings.risk_duplicate_window_days
+                    store,
+                    accounting,
+                    body.content,
+                    duplicate_window_days=settings.risk_duplicate_window_days,
+                    own_addresses=workflow.own_addresses(),
                 )
                 checked = plan.as_dict()
                 if body.plan_id is None:

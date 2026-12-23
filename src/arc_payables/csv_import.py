@@ -283,10 +283,12 @@ def plan_import(
     *,
     today: date | None = None,
     duplicate_window_days: int = 365,
+    own_addresses: frozenset[str] = frozenset(),
 ) -> ImportPlan:
     """Check the whole file against itself and the records. Reads only.
 
     `duplicate_window_days` is the policy's setting for numbers that differ only in their spelling.
+    `own_addresses` are those of the deployment itself, which no supplier can have.
     """
     today = today or date.today()
     names, records, delimiter = _read(text)
@@ -361,6 +363,8 @@ def plan_import(
         if due and invoice_date and due < invoice_date:
             problem("due_date", "The due date is before the invoice date.")
         wallet = _wallet(cells["supplier_wallet"], problem)
+        if wallet and wallet.lower() in own_addresses:
+            problem("supplier_wallet", "This address belongs to this deployment itself, not to a supplier.")
         verified = _verified(cells["wallet_verified"], problem)
         record, ambiguous = _find_supplier(name, on_record)
         if ambiguous:
