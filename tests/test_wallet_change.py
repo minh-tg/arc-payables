@@ -8,6 +8,7 @@ supplier's most recent settled payment, which this system recorded itself.
 
 from __future__ import annotations
 
+import time
 import uuid
 from datetime import date, datetime, timedelta
 from decimal import Decimal
@@ -139,8 +140,13 @@ def test_the_wallet_paid_last_is_the_one_authorized_last(runtime, first_is_confi
 
 @pytest.mark.parametrize("wallet", ["the first", "the second"])
 def test_two_wallets_paid_before_the_order_was_stored_need_a_person(runtime, wallet):
-    workflow = runtime["workflow"]
-    review = _paid_at_two_wallets_before_the_upgrade(runtime, wallet)
+    workflow, store = runtime["workflow"], runtime["store"]
+    supplier_id = store.get_invoice(runtime["legitimate_id"]).supplier_id
+    original = store.get_fixture("supplier", supplier_id)
+    older, review = _pay_two_wallets(runtime)
+    _forget_the_order(runtime, older)
+    if wallet == "the first":
+        store.seed_fixture("supplier", supplier_id, original)
     third = _payable(runtime, "PINV-THIRD")
 
     decision = workflow.evaluate(third)["decision"]
@@ -151,53 +157,39 @@ def test_two_wallets_paid_before_the_order_was_stored_need_a_person(runtime, wal
     assert workflow.approve(third, review)["state"] == "ELIGIBLE"
 
 
-@pytest.mark.parametrize(
-    "case,reason",
-    [
-        ("authorized before the upgrade", None),
-        ("and the wallet changed since", "WITHHELD_WALLET_CHANGED"),
-        ("but its wallet review no longer counts", "WITHHELD_CHECKS_FAILED"),
-    ],
-)
-def test_the_upgrade_does_not_withhold_a_payment_authorized_before_it(runtime, monkeypatch, case, reason):
-    workflow, store, provider = runtime["workflow"], runtime["store"], runtime["payment"]
-    live = _payable(runtime, "PINV-LIVE")
-    review = _paid_at_two_wallets_before_the_upgrade(runtime, "the second")
-    workflow.evaluate(live)
-    workflow.approve(live, review)
-    send = provider.submit_authorized
-    provider.submit_authorized = _unreachable
-    workflow.submit_payment(live)
-    provider.submit_authorized = send
-    store.update_payment(live, {"authorized_at": None}, store.get_payment(live)["state"], "TEST_SETUP")
-    if "review no longer counts" in case:
-        monkeypatch.setattr(workflow, "_active_approval", lambda _invoice_id: [])  # the reviewer was revoked
-    else:
-        with store._connect() as connection:  # before the upgrade nobody had to review this wallet
-            connection.execute("UPDATE invoices SET approval_json=NULL WHERE id=?", (live,))
-            connection.commit()
-    if "wallet changed" in case:
-        supplier_id = store.get_invoice(live).supplier_id
-        supplier = store.get_fixture("supplier", supplier_id)
-        store.seed_fixture("supplier", supplier_id, {**supplier, "approved_wallet": "0x" + "ab" * 20})
-        store.seed_fixture("screening", "0x" + "ab" * 20, {"status": "CLEAR"})
-
-    payment = workflow.submit_payment(live)["payment"]
-
-    assert payment["withheld_reason"] == reason
-    assert (payment["confirmation_status"] == "CONFIRMED") is (reason is None)
-
-
-def _unreachable(*_args, **_kwargs):
-    raise RuntimeError("nothing broadcast")
-
-
-def _paid_at_two_wallets_before_the_upgrade(runtime, wallet) -> dict:
-    """Two settled payments without an authorization time. `wallet` says which one the supplier has now."""
+def test_a_payment_held_by_the_upgrade_closes_and_its_invoice_goes_to_a_reviewer(runtime, monkeypatch):
+    """Nobody can review a wallet while a payment to it is live, so the hold has to end by itself."""
     workflow, store = runtime["workflow"], runtime["store"]
+    older, review = _pay_two_wallets(runtime)
+    live = _payable(runtime, "PINV-LIVE")
+    assert workflow.evaluate(live)["state"] == "ELIGIBLE"
+
+    def outage(*_args, **_kwargs):
+        raise RuntimeError("nothing broadcast")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(runtime["payment"], "submit_authorized", outage)
+        workflow.submit_payment(live)
+    _forget_the_order(runtime, older)
+
+    workflow.submit_payment(live)
+    held = store.get_payment(live)
+    assert held["withheld_reason"] == "WITHHELD_CHECKS_FAILED"
+
+    expired = int(time.time()) - runtime["settings"].permit_expiry_margin_seconds - 1
+    store.update_payment(live, {"permit": {**held["permit"], "expiry": expired}}, held["state"], "TEST_SETUP")
+    worker.run_pass(workflow)
+
+    assert store.get_payment(live)["state"] == "FAILED"
+    assert workflow.get_invoice(live)["state"] == "ESCALATED"
+    assert workflow.approve(live, review)["state"] == "ELIGIBLE"
+    assert workflow.submit_payment(live)["payment"]["confirmation_status"] == "CONFIRMED"
+
+
+def _pay_two_wallets(runtime) -> tuple[tuple[str, str], dict]:
+    """Two settled payments, the second to a new wallet a reviewer accepted, and that review."""
+    workflow = runtime["workflow"]
     first = _payable(runtime, "PINV-FIRST")
-    supplier_id = store.get_invoice(first).supplier_id
-    original = store.get_fixture("supplier", supplier_id)
     workflow.evaluate(first)
     workflow.submit_payment(first)
     second = _payable(runtime, "PINV-SECOND")
@@ -211,23 +203,26 @@ def _paid_at_two_wallets_before_the_upgrade(runtime, wallet) -> dict:
     }
     workflow.approve(second, review)
     workflow.submit_payment(second)
-    for paid in (first, second):
+    return (first, second), review
+
+
+def _forget_the_order(runtime, invoice_ids) -> None:
+    """Leave these payments as the version before stored them."""
+    store = runtime["store"]
+    for paid in invoice_ids:
         store.update_payment(paid, {"authorized_at": None}, store.get_payment(paid)["state"], "TEST_SETUP")
-    if wallet == "the first":
-        store.seed_fixture("supplier", supplier_id, original)
-    return review
 
 
 def test_a_payment_without_an_authorization_time_is_older_than_one_that_has_it(runtime):
     from arc_payables.domain import InvoiceHistory, SettledPayment
-    from arc_payables.policy import last_paid_wallets
+    from arc_payables.policy import _last_paid_wallets
 
     today = date.today()
     # A was paid first, but its confirmation was found days later, so its settlement day is the later one.
     before = [SettledPayment("a", "S", 1, today, "0xA"), SettledPayment("b", "S", 1, today - timedelta(days=9), "0xB")]
-    assert last_paid_wallets(InvoiceHistory((), tuple(before)), "S") == {"0xa", "0xb"}
+    assert _last_paid_wallets(InvoiceHistory((), tuple(before)), "S") == {"0xa", "0xb"}
     since = SettledPayment("c", "S", 1, today - timedelta(days=1), "0xC", datetime.now().astimezone())
-    assert last_paid_wallets(InvoiceHistory((), (*before, since)), "S") == {"0xc"}
+    assert _last_paid_wallets(InvoiceHistory((), (*before, since)), "S") == {"0xc"}
 
 
 def test_the_same_wallet_as_last_time_passes(runtime):

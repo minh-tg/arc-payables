@@ -630,7 +630,7 @@ def _supplier_record_changed_check(
     )
 
 
-def last_paid_wallets(history: InvoiceHistory, supplier_id: str) -> set[str]:
+def _last_paid_wallets(history: InvoiceHistory, supplier_id: str) -> set[str]:
     """The recipient of the settled payment to this supplier that was authorized last, lower-cased.
 
     Payments made before that time was stored are older than any that has it. Among those alone it is every
@@ -651,7 +651,7 @@ def _supplier_wallet_changed_check(supplier, history: InvoiceHistory, approval, 
     payout address would otherwise be paid without anyone looking. A supplier never paid here has no
     previous wallet to compare with; the verified flag covers that first payment.
     """
-    previous = last_paid_wallets(history, supplier.id)
+    previous = _last_paid_wallets(history, supplier.id)
     if not previous:
         return None
     current = (supplier.approved_wallet or "").lower()

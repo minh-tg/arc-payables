@@ -55,6 +55,8 @@ a release renames that section to the new version.
 - A supplier paid at two wallets on one day could be switched back to the first one without a review. The
   wallet is now compared with the payment authorized last. For payments made before this version the
   order is not known, so a supplier paid at more than one wallet needs one review after the upgrade.
+  A payment to such a supplier that was authorized but not sent when you upgrade is held until its permit
+  expires, about seven minutes with the default settings, and its invoice then waits for that review.
 - The queue, the Exceptions screen and `next_actions` told a reviewer to acknowledge and approve an
   invoice that also had a check no approval can clear. They now point at what blocks it, and
   `next_actions` answers `resolve_blocking_evidence` with only the blocking checks.

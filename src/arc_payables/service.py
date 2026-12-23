@@ -37,9 +37,7 @@ from .policy import (
     RecordedInvoice,
     accounting_source_consistency,
     invoice_history,
-    last_paid_wallets,
     load_invoice_history,
-    read_recorded_invoices,
     reviewable_checks,
     reviewer_may_clear,
 )
@@ -1193,8 +1191,7 @@ class APWorkflow:
                 {**item, "acknowledged_checks": [c for c in item["acknowledged_checks"] if c != "cash_reserve"]}
                 for item in self._active_approval(invoice.id) or []
             ]
-            recorded = read_recorded_invoices(self.store, self.policy.converter)
-            decision = self._decide(invoice, context, neutral, approvals, recorded)
+            decision = self._decide(invoice, context, neutral, approvals)
         except Exception:
             return WITHHELD_CHECK_UNAVAILABLE
         failed = {check.code for check in decision.checks if not check.passed} - NOT_ASKED_BEFORE_A_RESEND
@@ -1203,27 +1200,13 @@ class APWorkflow:
         if failed & set(SCREENING_CHECK_CODES.values()) or (unclear and "amount_limit" in failed):
             unavailable = context["screening"].status == ScreeningStatus.UNAVAILABLE
             return WITHHELD_CHECK_UNAVAILABLE if unavailable else WITHHELD_SCREENING
-        supplier = context["accounting"].supplier
-        wallet = supplier.approved_wallet.lower() if supplier and supplier.approved_wallet else None
-        pays_trusted_wallet = wallet == payment["permit"]["recipient"].lower()
-        wallet_was_reviewed = any(
-            "supplier_wallet_changed" in item["acknowledged_checks"]
-            for item in self.store.get_approval(invoice.id) or []
-        )
-        if (
-            not wallet_was_reviewed
-            and pays_trusted_wallet
-            and wallet in last_paid_wallets(invoice_history(recorded, invoice.id), supplier.id)
-        ):
-            # The order of older payments is not known, and this payment was authorized before that asked for
-            # a review. Nobody can give one while the payment is live. Where a reviewer did have to accept
-            # the wallet, that review has to hold still, and a revoked reviewer's does not.
-            failed.discard("supplier_wallet_changed")
         # These follow from a new wallet: the record changed, and the invoice still names the old address.
         # Anything else is a reason of its own, and a wallet change must not hide it.
         if failed - {"supplier_wallet_changed", "supplier_record_changed", "payee_mismatch"}:
             return WITHHELD_CHECKS_FAILED
-        if wallet and not pays_trusted_wallet:
+        supplier = context["accounting"].supplier
+        wallet = supplier.approved_wallet if supplier else None
+        if wallet and wallet.lower() != payment["permit"]["recipient"].lower():
             # The checks are about the supplier's wallet now, and the permit pays the old one.
             return WITHHELD_WALLET_CHANGED
         return WITHHELD_CHECKS_FAILED if failed or not wallet else None
