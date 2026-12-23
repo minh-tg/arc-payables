@@ -252,7 +252,16 @@ def main() -> None:
     parser.add_argument("--db", default=None, help="Override local database path")
     args = parser.parse_args()
     settings = get_settings()
-    store = SQLiteEvidenceStore(args.db or settings.database_path)
+    if (settings.network.name, settings.payment_provider, settings.accounting_provider) != ("testnet", "mock", "mock"):
+        parser.error(
+            "Demo records are only for a mock deployment: testnet, PAYMENT_PROVIDER and ACCOUNTING_PROVIDER=mock."
+        )
+    # Through the workflow, so the first entries of the audit chain are signed like all others.
+    from .runtime import build_workflow
+
+    store = build_workflow(settings, store=SQLiteEvidenceStore(args.db or settings.database_path)).store
+    if not store.verify_audit_chain()["ok"]:
+        parser.error("This database has history that is not from a mock deployment. Use a new one with --db.")
     legitimate_id, suspicious_id = seed_demo(
         store,
         invoice_currency=settings.frappe_invoice_currency or "USD",
