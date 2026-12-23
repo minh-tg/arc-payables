@@ -9,7 +9,7 @@ in production, where the key should not sit next to the backend.
 What it deliberately keeps identical to the Circle path:
 
 * The configured Arc network only, asserted from the node's ``eth_chainId`` before anything is sent.
-* The guard's on-chain budget caps, which the backend cannot exceed.
+* The guard's on-chain budget caps, which bound every payment made through it.
 * An exact allowance, so the guard can pull exactly the authorized amount and no more.
 * The transaction hash is persisted before waiting for a receipt, so a crash mid-submission
   is recoverable rather than a reason to send a second payment.

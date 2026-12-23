@@ -8,10 +8,11 @@ Three rules shape the code:
    evidence. It is never used as a payment destination, and no approval can substitute another
    address.
 2. **The amount is bounded by a contract.** Transfers go through `PaymentGuard`, deployed with
-   spending caps fixed at deployment. A bug in this service, or a compromised process, cannot spend
-   past them.
-3. **The record is append-only.** Each decision is appended to a per-invoice hash chain and signed,
-   so the history can be checked later instead of trusted.
+   spending caps fixed at deployment. A payment sent through it cannot exceed them, whatever this
+   service got wrong. [What the caps do not cover](#what-the-caps-do-not-cover) is the wallet itself.
+3. **The record is append-only.** Each decision is appended to one hash chain and signed, so the
+   history can be checked later instead of trusted. Noticing that the newest entries were deleted needs
+   the chain's head recorded somewhere else ([Audit-chain anchor](audit-anchor.md)).
 
 The agent proposes a payment. It cannot authorize one: the permit it needs is signed by a separate
 key held only by the payment service, and the guard executes only the transfer that permit
@@ -20,6 +21,15 @@ describes.
 Most agent payment projects keep the spending limit in the service that calls the wallet API. Move
 it into a contract and the failure mode changes, because the worst a bad decision can then do is
 spend what the contract already permitted.
+
+### What the caps do not cover
+
+The caps apply to payments made through the guard. The service also holds access to the paying wallet:
+Circle API credentials, or a private key with `PAYMENT_PROVIDER=local`. Someone who steals that access
+can transfer the wallet's USDC directly, without calling the guard, and no cap applies. The limit in
+that case is the wallet's balance. Keep it at what upcoming payments need plus `MIN_RESERVE_USDC`: an
+invoice that would leave less than the reserve is held. The reserve defaults to 2,000 USDC, so lower it
+if that is more than you can afford to lose.
 
 ## What it does
 
@@ -73,7 +83,7 @@ Two executors implement the same payment path: an exact `approve`, then the poli
 * **Circle Developer-Controlled Wallets** (`PAYMENT_PROVIDER=circle`) keeps the payer key at Circle. This is the production-shaped option.
 * **Local key** (`PAYMENT_PROVIDER=local`) holds the payer key in the environment. It is Arc Testnet only, asserted from the node's `eth_chainId`, and exists so the path can be run and developed without Circle credentials. The guard's budget caps and exact-allowance behavior are identical.
 
-Both refuse to proceed on an unconfigured or incomplete setup, and neither can exceed the guard's on-chain budget.
+Both refuse to proceed on an unconfigured or incomplete setup, and neither sends a payment around the guard, so its caps apply to every payment this service makes.
 
 `forge test` includes an invariant suite that fuzzes arbitrary sequences of payments, time
 movements and pauses against those caps, and checks after every call that the epoch spend stayed
