@@ -810,31 +810,18 @@ def test_entries_are_booked_on_the_day_the_money_moved_not_the_day_of_the_retry(
 
 
 @pytest.mark.parametrize(
-    "answer,booked",
-    [
-        (httpx.Response(200, json={"message": {"time_zone": "Asia/Tokyo"}}), "2026-11-01"),
-        (httpx.Response(200, json={"message": {"time_zone": "US/Eastern"}}), "2026-10-31"),
-        (httpx.Response(200, json={"message": {"time_zone": "Not/AZone"}}), "2026-10-30"),
-        (httpx.Response(200, json={"message": {}}), "2026-10-30"),
-        (httpx.Response(200, text="<html>proxy</html>"), "2026-10-30"),
-        (httpx.Response(403, json={}), "2026-10-30"),
-        (httpx.Response(417, json={}), "2026-10-30"),
-        (httpx.Response(500, json={}), "2026-10-30"),
-    ],
+    "zone,booked",
+    [("Asia/Tokyo", "2026-11-01"), ("US/Eastern", "2026-10-31"), (" ", "2026-10-30"), (None, "2026-10-30")],
 )
-def test_entries_are_booked_on_the_sites_calendar_whatever_this_server_uses(answer, booked):
-    """The site's day decides the period. This server's day stands in only when the site states no zone."""
+def test_entries_are_booked_on_the_day_in_the_configured_time_zone(zone, booked):
+    """The site's day decides the period. Without the setting this server's day, `settled_on`, is used."""
     entries: dict[str, dict] = {}
     fee_entries: dict[str, dict] = {}
     counters = {"create": 0, "submit": 0, "fee_create": 0}
-    ledger = _payment_handler(entries, counters, fee_entries=fee_entries)
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        if _path(request) == "/api/method/frappe.client.get_time_zone":
-            return answer
-        return ledger(request)
-
-    connector = FrappeAccountingConnector(_settings(), httpx.Client(transport=httpx.MockTransport(handler)))
+    handler = _payment_handler(entries, counters, fee_entries=fee_entries)
+    connector = FrappeAccountingConnector(
+        _settings(frappe_time_zone=zone), httpx.Client(transport=httpx.MockTransport(handler))
+    )
     settlement = Settlement(
         payment_id="0x" + "01" * 32,
         transaction_hash="0x" + "ab" * 32,
@@ -853,67 +840,17 @@ def test_entries_are_booked_on_the_sites_calendar_whatever_this_server_uses(answ
     assert fee_entries["JV-1"]["posting_date"] == booked
 
 
-@pytest.mark.parametrize("status", [408, 429, 502, 503, 504, 520, 524])
-def test_a_busy_site_delays_the_entry_instead_of_dating_it_wrong(status):
-    entries: dict[str, dict] = {}
-    counters = {"create": 0, "submit": 0, "fee_create": 0}
-    ledger = _payment_handler(entries, counters)
-    zone = [httpx.Response(status, json={}), httpx.Response(200, json={"message": {"time_zone": "Asia/Tokyo"}})]
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        return zone.pop(0) if _path(request).endswith("get_time_zone") else ledger(request)
-
-    connector = FrappeAccountingConnector(_settings(), httpx.Client(transport=httpx.MockTransport(handler)))
-    settled = date(2026, 10, 31), datetime(2026, 10, 31, 20, tzinfo=UTC)
-    with pytest.raises(FrappeAdapterError):
-        connector.create_payment_entry(_invoice(), "0x" + "ab" * 32, _mapping(), settled[0], settled_at=settled[1])
-    assert counters["create"] == 0
-
-    connector.create_payment_entry(_invoice(), "0x" + "ab" * 32, _mapping(), settled[0], settled_at=settled[1])
-    assert entries["PE-1"]["posting_date"] == "2026-11-01"
+@pytest.mark.parametrize("name", ["Etc/GMT+12", "Etc/GMT-14"])
+def test_the_sites_own_today_is_the_latest_booking_day(name):
+    connector = FrappeAccountingConnector(_settings(frappe_time_zone=name))
+    today = datetime.now(ZoneInfo(name)).date().isoformat()
+    assert connector._ledger_day(None, datetime(2999, 1, 1, tzinfo=UTC)) == today
 
 
-def test_a_failed_zone_lookup_is_not_remembered(monkeypatch):
-    connector = FrappeAccountingConnector(_settings())
-    answers = [FrappeAdapterError(404, "REST request"), {"message": {"time_zone": "Asia/Tokyo"}}]
-
-    def request(*_args, **_kwargs):
-        answer = answers.pop(0)
-        if isinstance(answer, Exception):
-            raise answer
-        return answer
-
-    monkeypatch.setattr(connector, "_request", request)
-    settled = date(2026, 10, 31), datetime(2026, 10, 31, 20, tzinfo=UTC)
-    assert connector._ledger_day(*settled) == "2026-10-31"
-    assert connector._ledger_day(*settled) == "2026-11-01"
-
-
-@pytest.mark.parametrize("known", [True, False])
-def test_one_server_error_does_not_decide_the_day(monkeypatch, known):
-    """The zone stated last stands in, and without one the site is asked again at once."""
-    connector = FrappeAccountingConnector(_settings())
-    tokyo = {"message": {"time_zone": "Asia/Tokyo"}}
-    failed = FrappeAdapterError(500, "REST request")
-    answers = [tokyo, failed] if known else [failed, tokyo]
-
-    def request(*_args, **_kwargs):
-        answer = answers.pop(0)
-        if isinstance(answer, Exception):
-            raise answer
-        return answer
-
-    monkeypatch.setattr(connector, "_request", request)
-    for _ in range(2 if known else 1):
-        assert connector._ledger_day(date(2026, 10, 31), datetime(2026, 10, 31, 20, tzinfo=UTC)) == "2026-11-01"
-    assert answers == []
-
-
-def test_the_sites_own_today_is_the_latest_booking_day(monkeypatch):
-    connector = FrappeAccountingConnector(_settings())
-    zone = ZoneInfo("Etc/GMT+12")
-    monkeypatch.setattr(connector, "_site_zone", lambda: zone)
-    assert connector._ledger_day(None, datetime(2999, 1, 1, tzinfo=UTC)) == datetime.now(zone).date().isoformat()
+@pytest.mark.parametrize("name", ["Not/AZone", "../etc/passwd", "Berlin"])
+def test_an_unknown_time_zone_stops_the_start_instead_of_an_entry(name):
+    with pytest.raises(ValueError, match="FRAPPE_TIME_ZONE"):
+        _settings(frappe_time_zone=name)
 
 
 def test_old_zone_names_resolve_without_the_systems_zone_files():

@@ -239,6 +239,7 @@ def test_creates_explicit_usd_mapping_and_real_child_links_but_does_not_verify_a
     assert "ACCOUNTING_PROVIDER" not in result["env"]  # Never activate writeback automatically.
     assert result["env"]["FRAPPE_SOURCE_EXCHANGE_RATE"] == "1"
     assert result["env"]["FRAPPE_FEE_CURRENCY"] == "USD"
+    assert result["env"]["FRAPPE_TIME_ZONE"] == "America/Los_Angeles"
     assert fake.docs["Mode of Payment"][result["env"]["FRAPPE_MODE_OF_PAYMENT"]]["accounts"] == [
         {"company": COMPANY, "default_account": result["settlement_account"]}
     ]

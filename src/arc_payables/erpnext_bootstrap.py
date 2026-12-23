@@ -647,6 +647,7 @@ def bootstrap(
             "FRAPPE_COMPANY_CURRENCY": "USD",
             "FRAPPE_INVOICE_CURRENCY": "USD",
             "FRAPPE_FEE_CURRENCY": "USD",
+            "FRAPPE_TIME_ZONE": client.server_time_zone(),
             "FRAPPE_SETTLEMENT_CURRENCY": "USDC",
             "FRAPPE_SOURCE_EXCHANGE_RATE": "1",
             "FRAPPE_TARGET_EXCHANGE_RATE": "1",

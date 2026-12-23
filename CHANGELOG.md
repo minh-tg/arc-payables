@@ -47,8 +47,8 @@ a release renames that section to the new version.
 - Outside UTC, a payment could be dated a day off. West of UTC, evening payments were left out of the
   unusual-amount check until midnight. East of UTC, morning payments were booked to the day before,
   which at the start of a month is the wrong period. The check now uses the server's local day (`TZ`),
-  like due dates, and ERPNext entries use the day in the ERPNext site's own time zone. Nothing changes
-  where the server and ERPNext both run in UTC.
+  like due dates, and so do ERPNext entries. If ERPNext runs in another time zone than this server, set
+  the new `FRAPPE_TIME_ZONE` to the one in its System Settings, and entries use that calendar's day.
 - With `RISK_SUPPLIER_RECORD_REVIEW_DAYS` set, a supplier edited minutes ago was not held for review when
   the accounting system's time zone was already on the next day. The window also reaches one day further
   back, for an accounting system that is behind.

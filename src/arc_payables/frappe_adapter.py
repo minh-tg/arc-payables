@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import logging
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 from typing import Any
@@ -52,12 +51,6 @@ def create_accounting_connector(settings, store) -> FrappeAccountingConnector:
     return FrappeAccountingConnector(settings)
 
 
-logger = logging.getLogger(__name__)
-
-#: Answers of a proxy or a site that is busy, restarting or out of reach. The same request can work later.
-PASSING_ERRORS = {408, 429, 502, 503, 504, *range(520, 525)}
-
-
 class FrappeAdapterError(RuntimeError):
     def __init__(self, status_code: int | None, operation: str, *, uncertain: bool | None = None):
         self.status_code = status_code
@@ -83,7 +76,6 @@ class FrappeAccountingConnector:
         self.base_url = (settings.frappe_url or "").rstrip("/")
         self.client = client or httpx.Client(timeout=settings.frappe_timeout_seconds)
         self._verified_api_user = False
-        self._last_zone: ZoneInfo | None = None
 
     @property
     def simulated(self) -> bool:
@@ -561,38 +553,15 @@ class FrappeAccountingConnector:
         return ERPWriteResult(name, 1)
 
     def _ledger_day(self, settled_on: date | None, settled_at: datetime | None) -> str:
-        """The booking date on the ERPNext site's calendar, which can be on another day than this server's."""
-        zone = self._site_zone() if settled_at is not None else None
-        if settled_at is None or zone is None:
-            return self._booking_date(settled_on)
-        return self._booking_date(settled_at.astimezone(zone).date(), datetime.now(zone).date())
+        """The booking date on the ERPNext site's calendar, which can be on another day than this server's.
 
-    def _site_zone(self) -> ZoneInfo | None:
-        """The site's time zone, or None when ERPNext does not state one this server knows.
-
-        A submitted entry keeps its date, so an error that passes must not decide it: the zone the site stated
-        last stands in, and without one an unreachable or busy site raises and the entry is retried. An answer
-        that may never change must not stop the entry for good, because the money has already moved.
+        FRAPPE_TIME_ZONE states the site's zone. It is not looked up: the REST API answers with the API user's
+        own zone where that user has one, and only a System Manager can read the site's.
         """
-        for attempt in (1, 2):
-            try:
-                message = self._request("GET", "/api/method/frappe.client.get_time_zone").get("message")
-            except FrappeAdapterError as exc:
-                if self._last_zone is not None:
-                    return self._last_zone
-                if exc.status_code is None or exc.status_code in PASSING_ERRORS:
-                    raise
-                if exc.status_code == 500 and attempt == 1:
-                    continue
-                message = None
-            break
-        name = message.get("time_zone") if isinstance(message, dict) else message
-        try:
-            self._last_zone = ZoneInfo(str(name or "").strip())
-        except (ValueError, OSError, LookupError):
-            logger.warning("ERPNext did not state a known time zone; booking on this server's calendar day")
-            return None
-        return self._last_zone
+        if settled_at is None or not self.settings.frappe_time_zone:
+            return self._booking_date(settled_on)
+        zone = ZoneInfo(self.settings.frappe_time_zone)
+        return self._booking_date(settled_at.astimezone(zone).date(), datetime.now(zone).date())
 
     @staticmethod
     def _booking_date(settled_on: date | None, today: date | None = None) -> str:
