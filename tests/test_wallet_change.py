@@ -92,6 +92,33 @@ def test_a_supplier_never_paid_before_is_not_flagged(runtime):
     assert "supplier_wallet_changed" not in [check["code"] for check in decision["policy_checks"]]
 
 
+def test_going_back_to_a_wallet_used_earlier_the_same_day_is_held(runtime):
+    workflow, store = runtime["workflow"], runtime["store"]
+    first = _payable(runtime, "PINV-FIRST")
+    supplier_id = store.get_invoice(first).supplier_id
+    original = store.get_fixture("supplier", supplier_id)
+    workflow.evaluate(first)
+    workflow.submit_payment(first)
+    second = _payable(runtime, "PINV-SECOND")
+    _swap_wallet(runtime, second)
+    workflow.evaluate(second)
+    review = {
+        "reviewer": "R",
+        "approved": True,
+        "note": "Confirmed",
+        "acknowledged_checks": ["supplier_wallet_changed"],
+    }
+    workflow.approve(second, review)
+    workflow.submit_payment(second)
+    assert store.get_payment(second)["permit"]["recipient"] == NEW_WALLET
+    third = _payable(runtime, "PINV-THIRD")
+    assert _failing(workflow.evaluate(third)["decision"]) == [], "the wallet paid last"
+
+    store.seed_fixture("supplier", supplier_id, original)
+
+    assert _failing(workflow.evaluate(third)["decision"]) == ["supplier_wallet_changed"]
+
+
 def test_the_same_wallet_as_last_time_passes(runtime):
     first = _payable(runtime, "PINV-FIRST")
     runtime["workflow"].evaluate(first)

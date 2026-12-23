@@ -50,6 +50,8 @@ a release renames that section to the new version.
   due dates. A server that runs in UTC, as the container does by default, sees no change.
 - With `RISK_SUPPLIER_RECORD_REVIEW_DAYS` set, a supplier edited minutes ago was not held for review when
   the accounting system's time zone was already on the next day.
+- A supplier paid at two wallets on one day could be switched back to the first one without a review. The
+  wallet is now compared with the very last payment.
 - The queue, the Exceptions screen and `next_actions` told a reviewer to acknowledge and approve an
   invoice that also had a check no approval can clear. They now point at what blocks it, and
   `next_actions` answers `resolve_blocking_evidence` with only the blocking checks.

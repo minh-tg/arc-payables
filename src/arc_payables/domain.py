@@ -119,6 +119,15 @@ def utcnow() -> datetime:
     return datetime.now(UTC)
 
 
+def recorded_moment(value: object) -> datetime | None:
+    """A recorded time, or None if the text is not one or does not say which zone it is in."""
+    try:
+        moment = datetime.fromisoformat(str(value).strip())
+    except ValueError:
+        return None
+    return moment if moment.tzinfo else None
+
+
 def local_day(value: object) -> date | None:
     """The day a recorded moment fell on in the calendar `date.today()` uses, or None if it is not a date.
 
@@ -308,6 +317,8 @@ class SettledPayment:
     amount_units: int
     settled_on: date
     recipient: str | None = None
+    #: The moment itself, which orders payments made on one day. None when only the day is known.
+    settled_at: datetime | None = None
 
 
 @dataclass(frozen=True)
