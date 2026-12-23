@@ -521,9 +521,13 @@ def _records(
         wallet = (supplier["approved_wallet"] or "").lower()
         if not wallet:
             continue
-        before = str((store.get_supplier_fixture(supplier["id"]) or {}).get("approved_wallet") or "").lower()
+        on_record = store.get_supplier_fixture(supplier["id"]) or {}
+        before = str(on_record.get("approved_wallet") or "").lower()
         results = [screening.get(wallet), store.get_fixture("screening", wallet)]
         results.append(store.get_fixture("screening", before) if before else None)
+        if on_record.get("screening") == "FLAGGED":
+            # Said of the supplier itself, which counts while it has no wallet.
+            results.append({"status": "FLAGGED"})
         screening[wallet] = max((result for result in results if result), key=_severity, default={"status": "CLEAR"})
     records += [("screening", wallet, result) for wallet, result in screening.items()]
     for row in plan.rows:

@@ -642,3 +642,11 @@ def test_a_list_with_two_spellings_that_are_both_on_record_is_still_accepted(emp
         plan = csv_import.plan_import(store, accounting, HEADER + row, duplicate_window_days=-1)
         csv_import.run_import(empty["workflow"], accounting, plan)
     assert _check(empty, HEADER + "".join(rows))["already_imported"] == 2
+
+
+def test_a_supplier_flagged_without_a_wallet_stays_flagged_with_its_first_one(empty):
+    record = {"id": "SUP-F", "name": "Flagged Ltd", "approved_wallet": None, "screening": "FLAGGED"}
+    empty["store"].seed_fixture("supplier", "SUP-F", record)
+    (invoice_id,) = _import(empty, HEADER + f"A,Flagged Ltd,1.00,{TODAY},{WALLET},yes\n")["invoice_ids"]
+    checks = empty["store"].get_decision(invoice_id)["policy_checks"]
+    assert "screening_flagged" in {check["code"] for check in checks if not check["passed"]}
