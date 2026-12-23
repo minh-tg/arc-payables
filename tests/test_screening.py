@@ -552,8 +552,15 @@ def _authorize_without_sending(workflow, payment, invoice_id) -> int:
     return payment.submission_calls
 
 
-@pytest.mark.parametrize("now", [ScreeningStatus.FLAGGED, ScreeningStatus.INCONCLUSIVE, ScreeningStatus.UNAVAILABLE])
-def test_an_unsent_payment_is_withheld_when_its_supplier_no_longer_screens_clear(now):
+@pytest.mark.parametrize(
+    ("now", "code"),
+    [
+        (ScreeningStatus.FLAGGED, "WITHHELD_SCREENING"),
+        (ScreeningStatus.INCONCLUSIVE, "WITHHELD_SCREENING"),
+        (ScreeningStatus.UNAVAILABLE, "WITHHELD_CHECK_UNAVAILABLE"),
+    ],
+)
+def test_an_unsent_payment_is_withheld_when_its_supplier_no_longer_screens_clear(now, code):
     """Nothing evaluates an invoice while its payment is live, so the stored decision still says clear."""
     from arc_payables import worker
 
@@ -565,7 +572,10 @@ def test_an_unsent_payment_is_withheld_when_its_supplier_no_longer_screens_clear
         workflow.screener = _StubScreener(_result(now))
         worker.run_pass(workflow, rescreen=False)
         assert payment.submission_calls == sent
-        assert store.get_payment(invoice_id)["failure_code"] == "SCREENING_NOT_CLEARED"
+        assert store.get_payment(invoice_id)["failure_code"] == code
+        reason = workflow.get_invoice(invoice_id)["next_actions"][0]["reason"]
+        assert "not sent" in reason
+        assert ("no longer passes screening" in reason) is (code == "WITHHELD_SCREENING"), "an outage is not a match"
 
         workflow.screener = _StubScreener(_result(ScreeningStatus.CLEAR))
         workflow.submit_payment(invoice_id)
@@ -585,7 +595,7 @@ def test_an_unsent_payment_is_withheld_when_the_supplier_has_a_new_wallet():
         workflow.submit_payment(invoice_id)
 
         assert payment.submission_calls == sent
-        assert store.get_payment(invoice_id)["failure_code"] == "SCREENING_NOT_CLEARED"
+        assert store.get_payment(invoice_id)["failure_code"] == "WITHHELD_WALLET_CHANGED"
 
 
 def test_a_changed_balance_does_not_void_an_accepted_screening_exception_before_a_resend():
@@ -695,15 +705,69 @@ def test_a_withheld_payment_says_why_and_alerts_once_it_has_closed():
         store.update_payment(
             invoice_id, {"permit": {**record["permit"], "expiry": expired}}, record["state"], "TEST_SETUP"
         )
+        load = workflow._load_context
+
+        def down(_invoice):
+            raise RuntimeError("accounting system unreachable")
+
+        workflow._load_context = down
+        worker.run_pass(workflow, rescreen=False, alerts_sink=_Sink())
+        assert store.get_payment(invoice_id)["state"] == "NEEDS_RECONCILIATION", (
+            "closed only once the reason is on record"
+        )
+        workflow._load_context = load
         report = worker.run_pass(workflow, rescreen=False, alerts_sink=_Sink())
 
         closed = store.get_payment(invoice_id)
-        assert (closed["state"], closed["failure_code"]) == ("FAILED", "SCREENING_NOT_CLEARED")
+        assert (closed["state"], closed["failure_code"]) == ("FAILED", "WITHHELD_SCREENING")
         (alert,) = [item["summary"] for item in report.alerts if item["code"] == "exception_case"]
         assert "do not pay" in alert
         assert store.case_row(invoice_id)["status"] == "open"
         assert workflow.get_invoice(invoice_id)["decision"]["reason"].startswith("Do not pay")
         assert payment.submission_calls == sent
+
+
+def test_a_released_payment_is_no_longer_described_as_not_sent():
+    """The process can stop after the broadcast, so the old reason must be gone before it."""
+    with TemporaryDirectory() as tmp:
+        settings, store, payment, workflow, invoice_id = _workflow(tmp, _result(ScreeningStatus.CLEAR))
+        workflow.evaluate(invoice_id)
+        _authorize_without_sending(workflow, payment, invoice_id)
+        workflow.screener = _StubScreener(_result(ScreeningStatus.FLAGGED))
+        workflow.submit_payment(invoice_id)
+        workflow.screener = _StubScreener(_result(ScreeningStatus.CLEAR))
+
+        class Stopped(BaseException):
+            pass
+
+        def broadcast_then_stop(*_args, **_kwargs):
+            raise Stopped
+
+        payment.submit_authorized = broadcast_then_stop
+        with pytest.raises(Stopped):
+            workflow.submit_payment(invoice_id)
+
+        assert store.get_payment(invoice_id)["failure_code"] is None
+        assert "uncertain" in workflow.get_invoice(invoice_id)["next_actions"][0]["reason"]
+
+
+def test_a_withdrawn_match_can_be_rejected_before_anything_evaluates_it():
+    with TemporaryDirectory() as tmp:
+        settings, store, payment, workflow, invoice_id = _reviewable_match(tmp)
+        workflow.approve(invoice_id, ACCEPT_MATCH)
+        settings.screening_positive_match_policy = "block"
+        with pytest.raises(WorkflowError) as error:
+            workflow.approve(invoice_id, {**ACCEPT_MATCH, "acknowledged_checks": []})
+        assert error.value.code == "blocked_by_evidence"
+
+        rejected = workflow.approve(invoice_id, {**ACCEPT_MATCH, "approved": False, "acknowledged_checks": []})
+
+        assert rejected["state"] == "HELD"
+        assert workflow.get_case(invoice_id)["status"] == "open"
+        settings.screening_positive_match_policy = "review"
+        with pytest.raises(WorkflowError):
+            workflow.submit_payment(invoice_id)
+        assert payment.submission_calls == 0
 
 
 def test_a_case_open_for_another_check_lists_the_match_as_soon_as_it_counts_again():
@@ -789,7 +853,7 @@ def test_a_payment_authorized_but_not_sent_is_withheld_once_the_policy_is_tighte
         workflow.submit_payment(invoice_id)
         assert payment.submission_calls == sent
         held = store.get_payment(invoice_id)
-        assert held["failure_code"] == "SCREENING_NOT_CLEARED"
+        assert held["failure_code"] == "WITHHELD_SCREENING"
         assert held["state"] == "NEEDS_RECONCILIATION"
 
         settings.screening_positive_match_policy = "review"
