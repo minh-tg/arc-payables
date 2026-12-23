@@ -10,8 +10,9 @@ where payments move real USDC. Read this whole page before you set `ARC_NETWORK=
   outside this project has reviewed it. Its caps limit what a wrong decision or a bug in the checks
   can pay, so deploy it with caps you can afford to lose.
 - **The caps do not protect the wallet.** Someone who takes over the server has its Circle credentials
-  or its payer key, and can transfer USDC without calling the guard. Keep only what upcoming payments
-  need in the paying wallet.
+  or its payer key, and can transfer USDC without calling the guard. Keep the wallet at what upcoming
+  payments need plus `MIN_RESERVE_USDC` (2,000 USDC by default), and lower the reserve if that is more
+  than you can afford to lose.
 - **No mainnet payment has been made by this project.** The mainnet path is tested end to end
   against a local chain that carries mainnet's chain ID, through both the Circle and the local-key
   executors. That proves the code paths, not Arc mainnet or Circle's production API.

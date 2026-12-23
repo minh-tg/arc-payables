@@ -10,15 +10,17 @@ supplier record, and pays suppliers in USDC on [Arc](https://arc.io). You host i
 - The payee comes from the supplier record. A wallet address printed on an invoice is never paid, and
   approving the invoice does not change that.
 - Payments go through a small contract, `PaymentGuard`, with caps per payment, per period and per
-  recipient. The caps are set when you deploy it and nobody can raise them afterwards.
+  recipient. The caps are set when you deploy it and nobody can raise them afterwards. They don't
+  protect the wallet itself: whoever steals its credentials can go around the contract, so
+  [keep the balance small](docs/how-it-works.md#what-the-caps-do-not-cover).
 - An invoice that fails a check waits for a person and says why.
-- Every decision goes into a signed hash chain per invoice, so an edited history shows up.
+- Every decision goes into a signed hash chain, so an edited entry shows up when you verify it. Deleted
+  recent entries only show up if you also [publish the chain's head](docs/audit-anchor.md).
 
 ![A held invoice in the console, with the reason it was stopped](docs/images/console-held-invoice.png)
 
 A language model is optional. It can reorder the queue or hold an invoice back. It can't add a payment,
-change an amount or authorize one. [How it works](docs/how-it-works.md) goes through each check, and
-[what the caps do not cover](docs/how-it-works.md#what-the-caps-do-not-cover).
+change an amount or authorize one. [How it works](docs/how-it-works.md) goes through each check.
 
 ## Status
 
