@@ -137,6 +137,39 @@ def test_the_wallet_paid_last_is_the_one_authorized_last(runtime, first_is_confi
     assert _failing(workflow.evaluate(third)["decision"]) == ["supplier_wallet_changed"]
 
 
+@pytest.mark.parametrize("wallet", ["the first", "the second"])
+def test_two_wallets_paid_on_one_day_before_the_order_was_stored_need_a_person(runtime, wallet):
+    workflow, store = runtime["workflow"], runtime["store"]
+    first = _payable(runtime, "PINV-FIRST")
+    supplier_id = store.get_invoice(first).supplier_id
+    original = store.get_fixture("supplier", supplier_id)
+    workflow.evaluate(first)
+    workflow.submit_payment(first)
+    second = _payable(runtime, "PINV-SECOND")
+    _swap_wallet(runtime, second)
+    workflow.evaluate(second)
+    review = {
+        "reviewer": "R",
+        "approved": True,
+        "note": "Confirmed",
+        "acknowledged_checks": ["supplier_wallet_changed"],
+    }
+    workflow.approve(second, review)
+    workflow.submit_payment(second)
+    for paid in (first, second):
+        store.update_payment(paid, {"authorized_at": None}, store.get_payment(paid)["state"], "TEST_SETUP")
+    if wallet == "the first":
+        store.seed_fixture("supplier", supplier_id, original)
+    third = _payable(runtime, "PINV-THIRD")
+
+    decision = workflow.evaluate(third)["decision"]
+
+    assert _failing(decision) == ["supplier_wallet_changed"]
+    (check,) = [check for check in decision["policy_checks"] if check["code"] == "supplier_wallet_changed"]
+    assert "more than one wallet on one day" in check["detail"]
+    assert workflow.approve(third, review)["state"] == "ELIGIBLE"
+
+
 def test_a_payment_without_an_authorization_time_is_older_than_one_that_has_it(runtime):
     from arc_payables.domain import InvoiceHistory, SettledPayment
     from arc_payables.policy import _last_paid_wallets

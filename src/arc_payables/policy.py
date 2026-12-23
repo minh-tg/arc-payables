@@ -659,7 +659,7 @@ def _supplier_wallet_changed_check(supplier, history: InvoiceHistory, approval, 
     if not previous:
         return None
     current = (supplier.approved_wallet or "").lower()
-    if current in previous:
+    if previous == {current}:
         return PolicyCheck(
             "supplier_wallet_changed",
             True,
@@ -670,6 +670,9 @@ def _supplier_wallet_changed_check(supplier, history: InvoiceHistory, approval, 
     detail = (
         "A reviewer confirmed the supplier's new wallet."
         if acknowledged
+        else "This supplier was last paid at more than one wallet on one day, and which came last is not recorded. "
+        "Confirm the wallet with the supplier through a channel you already trust."
+        if current in previous
         else "The trusted wallet differs from the one this supplier was last paid at. Confirm the change "
         "with the supplier through a channel you already trust."
     )
