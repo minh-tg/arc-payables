@@ -306,6 +306,62 @@ def test_history_insufficient_when_history_is_missing_or_unconvertible(runtime):
     assert "no configured USDC settlement rate" in unconvertible.detail
 
 
+class _ZeroConverter(USDCOnlyConverter):
+    """A plug-in converter that returns 0. The built-in ones return None instead."""
+
+    def settlement_amount_usdc(self, amount_units, currency):
+        return amount_units
+
+
+def test_amounts_of_zero_are_reported_as_not_comparable(runtime):
+    zero_history = InvoiceHistory(settled_payments=_settled(runtime, ["0"] * 5))
+    check = _check(_evaluate(runtime, zero_history), "history_insufficient")
+    assert check is not None and "settled median is zero" in check.detail
+
+    nothing = replace(runtime["invoice"], amount_units=0)
+    history = InvoiceHistory(settled_payments=_settled(runtime, ["50"] * 5))
+    decision = _evaluate(runtime, history, invoice=nothing, converter=_ZeroConverter("USD"))
+    assert _check(decision, "history_insufficient") is not None
+
+
+@pytest.mark.parametrize(("own", "other"), [("0", "250"), ("250", "0")])
+def test_an_amount_of_zero_resembles_nothing_even_with_the_widest_tolerance(runtime, own, other):
+    settings = Settings(
+        _env_file=None, database_path=runtime["store"].path, risk_near_amount_tolerance_percent=Decimal(100)
+    )
+    invoice = replace(runtime["invoice"], amount_units=_units(own))
+    earlier = replace(invoice, id="recent", invoice_number="ACME-INV-2026-009", amount_units=_units(other))
+    decision = _evaluate(
+        runtime,
+        InvoiceHistory(other_invoices=(earlier,)),
+        invoice=invoice,
+        settings=settings,
+        converter=_ZeroConverter("USD"),
+    )
+    assert _check(decision, "similar_amount_recent") is None
+
+
+def test_confidence_is_medium_from_exactly_seventy_percent_of_the_checks(runtime):
+    invoice = replace(runtime["invoice"], due_date=TODAY + timedelta(days=60), invoice_payee_address="0x" + "66" * 20)
+    history = InvoiceHistory(
+        other_invoices=(
+            replace(invoice, id="similar", invoice_number="ACME-INV-2026-009"),
+            replace(invoice, id="same-number", supplier_id="SUP-OTHER-1"),
+        ),
+        settled_payments=(replace(_settled(runtime, ["250"])[0], recipient="0x" + "77" * 20),),
+    )
+    settings = Settings(
+        _env_file=None,
+        database_path=runtime["store"].path,
+        max_invoice_usdc=Decimal(1),
+        min_reserve_usdc=Decimal(1_000_000),
+    )
+    runtime["treasury"] = replace(runtime["treasury"], captured_at=runtime["treasury"].captured_at - timedelta(hours=1))
+    decision = _evaluate(runtime, history, invoice=invoice, settings=settings)
+    assert (sum(check.passed for check in decision.checks), len(decision.checks)) == (14, 20)
+    assert decision.confidence.level == "MEDIUM"
+
+
 def test_amount_outlier_acknowledgement_clears_the_review(runtime):
     invoice = runtime["invoice"]
     history = InvoiceHistory(settled_payments=_settled(runtime, ["50"] * 5))
@@ -375,6 +431,20 @@ def test_supplier_record_changed_window_boundary(runtime):
     )
 
     # One day more than the window: the accounting system's calendar can be a day behind this server's.
+    settings, accounting = _record_changed_runtime(runtime, 31)
+    assert (
+        _check(
+            _evaluate(runtime, InvoiceHistory(), accounting=accounting, settings=settings), "supplier_record_changed"
+        )
+        is not None
+    )
+
+    settings, accounting = _record_changed_runtime(runtime, 0)
+    today = _check(
+        _evaluate(runtime, InvoiceHistory(), accounting=accounting, settings=settings), "supplier_record_changed"
+    )
+    assert today is not None and "last edited today" in today.detail
+
     settings, accounting = _record_changed_runtime(runtime, 32)
     assert (
         _check(
