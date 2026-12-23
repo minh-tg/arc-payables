@@ -10,7 +10,7 @@ import pytest
 from arc_payables import live_run
 from arc_payables.auth import MUTATIONS, ROLE_PERMISSIONS
 from arc_payables.live_run import PreflightResult
-from arc_payables.service import ReviewerRevoked
+from arc_payables.service import ReviewerRevoked, WorkflowError
 
 TOKEN = {"X-Approval-Token": "reviewer-token"}
 REJECT = {"reviewer": "Ana", "approved": False, "note": "Not ours", "acknowledged_checks": []}
@@ -72,6 +72,27 @@ def test_linking_does_not_take_a_rejection_back(rejected):
 
     assert (refused.status_code, refused.json()["error"]["code"]) == (409, "rejected_by_reviewer")
     assert store.get_invoice(invoice_id).purchase_invoice_id is None
+
+
+def test_a_rejection_during_the_accounting_read_keeps_the_invoice_the_reviewer_judged(rejected, monkeypatch):
+    store, workflow, invoice_id = rejected["store"], rejected["workflow"], rejected["legitimate_id"]
+    rejected["settings"].max_invoice_usdc = Decimal("1")
+    assert workflow.reopen(invoice_id, REOPEN)["state"] == "ESCALATED"
+    judged = store.get_invoice(invoice_id)
+    payable = store.get_fixture("erp_payable", judged.purchase_invoice_id)
+    store.seed_fixture("erp_payable", "PINV-OTHER", {**payable, "invoice_id": "PINV-OTHER", "due_date": "2030-01-01"})
+    read = workflow.accounting.import_invoice
+
+    def rejected_meanwhile(external_id):
+        workflow.approve(invoice_id, REJECT)
+        return read(external_id)
+
+    monkeypatch.setattr(workflow.accounting, "import_invoice", rejected_meanwhile)
+    with pytest.raises(WorkflowError) as refused:
+        workflow.link_to_purchase_invoice(invoice_id, "PINV-OTHER", "Ana")
+
+    assert refused.value.code == "rejected_by_reviewer"
+    assert store.get_invoice(invoice_id) == judged
 
 
 def test_the_next_action_names_the_reviewer_step_and_not_an_evaluation(rejected):

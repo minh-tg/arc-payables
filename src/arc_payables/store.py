@@ -441,16 +441,21 @@ class SQLiteEvidenceStore:
         invoice: InvoiceRecord,
         event_type: str,
         payload: dict | None = None,
+        *,
+        unless_rejected: bool = False,
     ) -> None:
         """Replace an invoice's stored data, keeping its state and appending an audit event.
 
         Used when linking a captured invoice to an ERPNext payable, where the payable fields
         become those of the accounting record. The decision is left stale on purpose so the
-        caller must re-evaluate against the adopted evidence.
+        caller must re-evaluate against the adopted evidence. `unless_rejected` refuses the write while a
+        reviewer's rejection stands, so the invoice stays the one the reviewer judged.
         """
         with self._connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
             try:
+                if unless_rejected and self._rejection_stands(connection, invoice.id):
+                    raise InvoiceMovedOn("A reviewer rejected the invoice")
                 connection.execute(
                     "UPDATE invoices SET supplier_id=?, invoice_number=?, data_json=?, updated_at=? WHERE id=?",
                     (

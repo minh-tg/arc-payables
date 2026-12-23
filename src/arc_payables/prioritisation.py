@@ -264,7 +264,7 @@ class PaymentPrioritiser:
                 continue
             recommendation = self.fast.recommend(self.workflow._agent_context(invoice, context))
             approval = (
-                approvals.get(invoice.id) if invoice.id in approvals else self.workflow.store.get_approval(invoice.id)
+                approvals.get(invoice.id) if invoice.id in approvals else self.workflow._active_approval(invoice.id)
             )
             decision = self.workflow._decide(invoice, context, recommendation, approval, recorded)
             if decision.action != DecisionAction.PAY_NOW:

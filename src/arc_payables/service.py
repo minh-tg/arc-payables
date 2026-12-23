@@ -579,8 +579,15 @@ class APWorkflow:
         return case_payload(row, items, self.store.case_events(invoice_id), rejected=self.rejected(invoice_id))
 
     def _active_approval(self, invoice_id: str, approvals: list | None = None) -> list | None:
+        """The reviews that still count: none from before the latest rejection, and with individual sign-in
+        none by someone who is no longer an approver. The rejection ends the earlier ones for good, also when
+        the person who made it has left since."""
         approvals = self.store.get_approval(invoice_id) if approvals is None else approvals
-        if not approvals or self.settings.auth_mode != "oidc":
+        if not approvals:
+            return approvals
+        rejections = [index for index, record in enumerate(approvals) if not record.get("approved")]
+        approvals = approvals[rejections[-1] :] if rejections else approvals
+        if self.settings.auth_mode != "oidc":
             return approvals
         active = []
         for record in approvals:
@@ -785,14 +792,18 @@ class APWorkflow:
                     ],
                     "differences": sorted(differences),
                 },
+                unless_rejected=True,
             )
+        except InvoiceMovedOn as exc:
+            raise self._rejected_error() from exc
         except DuplicateInvoiceNumber as exc:
             raise WorkflowError(
                 409,
                 "duplicate_invoice_number",
                 "Another captured invoice already uses this supplier invoice number.",
             ) from exc
-        return self.evaluate(invoice_id)
+        # A rejection that arrives now is about the linked invoice, and the answer shows both.
+        return self.evaluate(invoice_id, keep_rejection=True)
 
     @_refuse_on_replaced_attempt
     def submit_payment(

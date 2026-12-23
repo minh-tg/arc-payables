@@ -552,3 +552,22 @@ def test_an_operator_cannot_reopen_a_rejected_invoice_but_the_approver_can(desk)
     events = checker.get(f"/invoices/{invoice_id}/events").json()
     (event,) = [event for event in events if event["type"] == "HUMAN_REOPENED"]
     assert event["payload"]["reviewer_identity"] == checker.get("/auth/session").json()["identity"]
+
+
+def test_reopening_does_not_bring_back_an_approval_from_before_the_rejection(desk):
+    """The person who rejected has left, so only the older approval is by someone who is still an approver."""
+    invoice_id, body = reviewed_invoice(desk)
+    workflow, store = desk[0].state.workflow, desk[0].state.store
+    checker = signed(desk, "approver")
+    assert checker.post(f"/invoices/{invoice_id}/approval", json=body).json()["state"] == "ELIGIBLE"
+    approval = store.get_approval(invoice_id)[-1]
+    left = {**approval["reviewer_identity"], "subject": "former-approver"}
+    rejection = {**approval, "approved": False, "acknowledged_checks": [], "reviewer_identity": left}
+    store.record_approval(invoice_id, rejection, rejected=store.get_decision(invoice_id))
+    assert workflow.rejected(invoice_id)
+
+    reopened = checker.post(f"/invoices/{invoice_id}/reopen", json={"note": "found it"}).json()
+
+    assert reopened["state"] == "ESCALATED"
+    assert invoice_id not in [entry["invoice_id"] for entry in checker.get("/plan").json()["ordered"]]
+    assert checker.post(f"/invoices/{invoice_id}/approval", json=body).json()["state"] == "ELIGIBLE"
