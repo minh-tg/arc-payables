@@ -151,8 +151,15 @@ def test_two_wallets_paid_before_the_order_was_stored_need_a_person(runtime, wal
     assert workflow.approve(third, review)["state"] == "ELIGIBLE"
 
 
-@pytest.mark.parametrize("changed_since", [False, True])
-def test_the_upgrade_does_not_withhold_a_payment_authorized_before_it(runtime, changed_since):
+@pytest.mark.parametrize(
+    "case,reason",
+    [
+        ("authorized before the upgrade", None),
+        ("and the wallet changed since", "WITHHELD_WALLET_CHANGED"),
+        ("authorized after it, and its review no longer counts", "WITHHELD_CHECKS_FAILED"),
+    ],
+)
+def test_the_upgrade_does_not_withhold_a_payment_authorized_before_it(runtime, case, reason):
     workflow, store, provider = runtime["workflow"], runtime["store"], runtime["payment"]
     live = _payable(runtime, "PINV-LIVE")
     review = _paid_at_two_wallets_before_the_upgrade(runtime, "the second")
@@ -162,11 +169,13 @@ def test_the_upgrade_does_not_withhold_a_payment_authorized_before_it(runtime, c
     provider.submit_authorized = _unreachable
     workflow.submit_payment(live)
     provider.submit_authorized = send
-    # Before the upgrade nobody had to review this wallet, so no approval covers it.
+    if not case.startswith("authorized after"):
+        store.update_payment(live, {"authorized_at": None}, store.get_payment(live)["state"], "TEST_SETUP")
+    # Before the upgrade nobody had to review this wallet. After it, a reviewer's access can be revoked.
     with store._connect() as connection:
         connection.execute("UPDATE invoices SET approval_json=NULL WHERE id=?", (live,))
         connection.commit()
-    if changed_since:
+    if "wallet changed" in case:
         supplier_id = store.get_invoice(live).supplier_id
         supplier = store.get_fixture("supplier", supplier_id)
         store.seed_fixture("supplier", supplier_id, {**supplier, "approved_wallet": "0x" + "ab" * 20})
@@ -174,10 +183,8 @@ def test_the_upgrade_does_not_withhold_a_payment_authorized_before_it(runtime, c
 
     payment = workflow.submit_payment(live)["payment"]
 
-    if changed_since:
-        assert payment["withheld_reason"] == "WITHHELD_WALLET_CHANGED"
-    else:
-        assert (payment["confirmation_status"], payment["withheld_reason"]) == ("CONFIRMED", None)
+    assert payment["withheld_reason"] == reason
+    assert (payment["confirmation_status"] == "CONFIRMED") is (reason is None)
 
 
 def _unreachable(*_args, **_kwargs):

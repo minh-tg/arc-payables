@@ -1206,9 +1206,14 @@ class APWorkflow:
         supplier = context["accounting"].supplier
         wallet = supplier.approved_wallet.lower() if supplier and supplier.approved_wallet else None
         pays_trusted_wallet = wallet == payment["permit"]["recipient"].lower()
-        if pays_trusted_wallet and wallet in last_paid_wallets(invoice_history(recorded, invoice.id), supplier.id):
-            # The check failed only because the order of older payments is not known. The wallet did not
-            # change since this payment was authorized, and nobody can review it while the payment is live.
+        if (
+            not payment.get("authorized_at")
+            and pays_trusted_wallet
+            and wallet in last_paid_wallets(invoice_history(recorded, invoice.id), supplier.id)
+        ):
+            # This payment is from before authorization times were stored, when nobody had to review a wallet
+            # because the order of older payments is not known, and nobody can while the payment is live. A
+            # newer one had its review, and that review has to hold.
             failed.discard("supplier_wallet_changed")
         # These follow from a new wallet: the record changed, and the invoice still names the old address.
         # Anything else is a reason of its own, and a wallet change must not hide it.
