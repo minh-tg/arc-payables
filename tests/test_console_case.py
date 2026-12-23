@@ -263,7 +263,7 @@ const settled = { state: 'CONFIRMED', confirmation_status: 'CONFIRMED' };
 assert.match(text({ state: 'ERP_PENDING', payment: settled }, flagged), /Retry only the ledger writeback/);
 assert.match(text({ state: 'NEEDS_RECONCILIATION', payment: { state: 'SUBMITTED' } }, flagged), /Reconcile the existing attempt/);
 assert.match(text({ state: 'SUBMITTED', payment: { state: 'SUBMITTED' } }, flagged), /already under way/);
-const withheld = { state: 'NEEDS_RECONCILIATION', failure_code: 'WITHHELD_SCREENING' };
+const withheld = { state: 'NEEDS_RECONCILIATION', withheld_reason: 'WITHHELD_SCREENING' };
 assert.equal(text({ state: 'NEEDS_RECONCILIATION', payment: withheld, next_actions: [{ reason: 'Not sent.' }] }, []), 'Not sent.');
 assert.match(text({ state: 'ESCALATED', payment: { state: 'FAILED' } }, flagged), /^Do not pay/);
 assert.match(text({ state: 'ESCALATED', payment: null }, flagged), /^Do not pay/);

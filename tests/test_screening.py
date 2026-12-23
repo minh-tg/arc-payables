@@ -687,44 +687,151 @@ def test_a_case_open_for_something_else_alerts_when_a_match_starts_to_block(open
         assert alerts() == []
 
 
-def test_a_withheld_payment_says_why_and_alerts_once_it_has_closed():
+class _Stopped(BaseException):
+    """The process ends here. Nothing in the service may catch it."""
+
+
+def _stop(*_args, **_kwargs):
+    raise _Stopped
+
+
+def _withheld(tmp):
+    """An authorized, unsent payment whose supplier is now flagged, and that has been withheld for it."""
+    built = _workflow(tmp, _result(ScreeningStatus.CLEAR))
+    settings, store, payment, workflow, invoice_id = built
+    workflow.evaluate(invoice_id)
+    _authorize_without_sending(workflow, payment, invoice_id)
+    workflow.screener = _StubScreener(_result(ScreeningStatus.FLAGGED))
+    held = workflow.submit_payment(invoice_id)
+    assert held["next_actions"][0]["reason"].startswith("Do not pay")
+    return built
+
+
+def _expire(settings, store, invoice_id) -> None:
     import time
 
+    record = store.get_payment(invoice_id)
+    expiry = int(time.time()) - settings.permit_expiry_margin_seconds - 1
+    store.update_payment(invoice_id, {"permit": {**record["permit"], "expiry": expiry}}, record["state"], "TEST_SETUP")
+
+
+def _pass_alerts(workflow) -> list[str]:
     from arc_payables import worker
 
+    report = worker.run_pass(workflow, rescreen=False, alerts_sink=_Sink())
+    return [alert["summary"] for alert in report.alerts if alert["code"] == "exception_case"]
+
+
+def _raise_unreachable(_invoice):
+    raise RuntimeError("accounting system unreachable")
+
+
+@pytest.mark.parametrize("interrupted_by", ["nothing", "an outage", "a stop before the decision", "a stop after it"])
+def test_a_withheld_payment_closes_at_once_and_still_alerts(interrupted_by, monkeypatch):
+    """The expired permit must not hold up other payments, and the reason must reach a person regardless."""
     with TemporaryDirectory() as tmp:
-        settings, store, payment, workflow, invoice_id = _workflow(tmp, _result(ScreeningStatus.CLEAR))
-        workflow.evaluate(invoice_id)
-        sent = _authorize_without_sending(workflow, payment, invoice_id)
-        workflow.screener = _StubScreener(_result(ScreeningStatus.FLAGGED))
-        held = workflow.submit_payment(invoice_id)
-        assert held["next_actions"][0]["reason"].startswith("Do not pay")
+        settings, store, payment, workflow, invoice_id = _withheld(tmp)
+        sent = payment.submission_calls
+        _expire(settings, store, invoice_id)
+        with monkeypatch.context() as patched:
+            if interrupted_by == "an outage":
+                patched.setattr(workflow, "_load_context", _raise_unreachable)
+                assert _pass_alerts(workflow) == []
+            elif interrupted_by != "nothing":
+                broken = "save_evaluation" if interrupted_by.endswith("decision") else "open_case"
+                patched.setattr(store, broken, _stop)
+                with pytest.raises(_Stopped):
+                    workflow.submit_payment(invoice_id)
+            else:
+                workflow.submit_payment(invoice_id)
+            closed = store.get_payment(invoice_id)
+            assert (closed["state"], closed["failure_code"]) == ("FAILED", "WITHHELD_SCREENING")
 
-        record = store.get_payment(invoice_id)
-        expired = int(time.time()) - settings.permit_expiry_margin_seconds - 1
-        store.update_payment(
-            invoice_id, {"permit": {**record["permit"], "expiry": expired}}, record["state"], "TEST_SETUP"
-        )
-        load = workflow._load_context
-
-        def down(_invoice):
-            raise RuntimeError("accounting system unreachable")
-
-        workflow._load_context = down
-        worker.run_pass(workflow, rescreen=False, alerts_sink=_Sink())
-        assert store.get_payment(invoice_id)["state"] == "NEEDS_RECONCILIATION", (
-            "closed only once the reason is on record"
-        )
-        workflow._load_context = load
-        report = worker.run_pass(workflow, rescreen=False, alerts_sink=_Sink())
-
-        closed = store.get_payment(invoice_id)
-        assert (closed["state"], closed["failure_code"]) == ("FAILED", "WITHHELD_SCREENING")
-        (alert,) = [item["summary"] for item in report.alerts if item["code"] == "exception_case"]
+        (alert,) = _pass_alerts(workflow)
         assert "do not pay" in alert
+        assert _pass_alerts(workflow) == [], "told once"
         assert store.case_row(invoice_id)["status"] == "open"
         assert workflow.get_invoice(invoice_id)["decision"]["reason"].startswith("Do not pay")
+        assert not store.get_payment(invoice_id)["needs_evaluation"]
         assert payment.submission_calls == sent
+
+
+def test_an_uncertain_answer_just_before_closing_does_not_lose_the_evaluation():
+    from arc_payables.domain import PaymentStatus, PaymentSubmission
+
+    with TemporaryDirectory() as tmp:
+        settings, store, payment, workflow, invoice_id = _withheld(tmp)
+        inspect = payment.inspect_payment
+        payment.inspect_payment = lambda _payment: PaymentSubmission(
+            PaymentStatus.UNCERTAIN, failure_code="RECEIPT_NOT_OBSERVED"
+        )
+        answered = workflow.submit_payment(invoice_id)
+        assert "uncertain" in answered["next_actions"][0]["reason"], "it can no longer be called not sent"
+        payment.inspect_payment = inspect
+        _expire(settings, store, invoice_id)
+
+        (alert,) = _pass_alerts(workflow)
+
+        assert "do not pay" in alert
+
+
+def test_a_settlement_recorded_while_an_expired_payment_is_closed_is_kept():
+    with TemporaryDirectory() as tmp:
+        settings, store, payment, workflow, invoice_id = _withheld(tmp)
+        _expire(settings, store, invoice_id)
+        inspect = payment.inspect_payment
+
+        def settled_meanwhile(record):
+            answer = inspect(record)
+            store.update_payment(invoice_id, {"confirmation_status": "CONFIRMED"}, "ERP_RECORDED", "TEST_SETTLED")
+            return answer
+
+        payment.inspect_payment = settled_meanwhile
+        workflow.submit_payment(invoice_id)
+
+        assert store.get_payment(invoice_id)["confirmation_status"] == "CONFIRMED"
+        assert store.get_state(invoice_id) == "ERP_RECORDED"
+
+
+def test_a_check_that_ends_after_a_resend_began_does_not_call_it_unsent(monkeypatch):
+    with TemporaryDirectory() as tmp:
+        settings, store, payment, workflow, invoice_id = _withheld(tmp)
+        clear, down = _StubScreener(_result(ScreeningStatus.CLEAR)), _StubScreener(_result(ScreeningStatus.UNAVAILABLE))
+        load = workflow._load_context
+
+        def slow(invoice):
+            # Another request screens the supplier clear, starts sending, and stops after the broadcast.
+            monkeypatch.setattr(workflow, "_load_context", load)
+            monkeypatch.setattr(payment, "submit_authorized", _stop)
+            workflow.screener = clear
+            with pytest.raises(_Stopped):
+                workflow.submit_payment(invoice_id)
+            workflow.screener = down
+            return load(invoice)
+
+        monkeypatch.setattr(workflow, "_load_context", slow)
+        workflow.submit_payment(invoice_id)
+
+        assert store.get_payment(invoice_id)["withheld_reason"] is None
+
+
+@pytest.mark.parametrize("stopped_at", ["replace_case", "case lost before this version"])
+def test_a_recorded_match_whose_case_was_never_updated_still_alerts(stopped_at, monkeypatch):
+    with TemporaryDirectory() as tmp:
+        settings, store, payment, workflow, invoice_id = _reviewable_match(tmp)
+        assert len(_pass_alerts(workflow)) == 1
+        if stopped_at != "replace_case":
+            workflow.approve(invoice_id, ACCEPT_MATCH)
+        settings.screening_positive_match_policy = "block"
+        with monkeypatch.context() as patched:
+            patched.setattr(store, "replace_case", _stop)
+            with pytest.raises(_Stopped):
+                workflow.evaluate(invoice_id)
+
+        (alert,) = _pass_alerts(workflow)
+
+        assert "do not pay" in alert
+        assert _pass_alerts(workflow) == []
 
 
 def test_a_released_payment_is_no_longer_described_as_not_sent():
@@ -737,14 +844,8 @@ def test_a_released_payment_is_no_longer_described_as_not_sent():
         workflow.submit_payment(invoice_id)
         workflow.screener = _StubScreener(_result(ScreeningStatus.CLEAR))
 
-        class Stopped(BaseException):
-            pass
-
-        def broadcast_then_stop(*_args, **_kwargs):
-            raise Stopped
-
-        payment.submit_authorized = broadcast_then_stop
-        with pytest.raises(Stopped):
+        payment.submit_authorized = _stop
+        with pytest.raises(_Stopped):
             workflow.submit_payment(invoice_id)
 
         assert store.get_payment(invoice_id)["failure_code"] is None

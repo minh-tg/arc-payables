@@ -130,7 +130,14 @@ def payment_progress(payment: dict) -> tuple:
     """What changes when a payment is sent, confirmed or recorded in the ledger."""
     return tuple(
         payment.get(key)
-        for key in ("payment_id", "state", "confirmation_status", "provider_transaction_id", "transaction_hash")
+        for key in (
+            "payment_id",
+            "state",
+            "confirmation_status",
+            "provider_transaction_id",
+            "transaction_hash",
+            "resends",
+        )
     )
 
 
@@ -957,6 +964,29 @@ class SQLiteEvidenceStore:
                 connection.rollback()
                 raise
 
+    def failed_payments_to_evaluate(self) -> list[str]:
+        """Invoices whose withheld payment has closed, and that nothing has evaluated since."""
+        with self._connect() as connection:
+            rows = connection.execute(
+                "SELECT invoice_id,record_json FROM payments WHERE state='FAILED' ORDER BY rowid"
+            ).fetchall()
+        return [row["invoice_id"] for row in rows if json.loads(row["record_json"]).get("needs_evaluation")]
+
+    def mark_payment_evaluated(self, invoice_id: str, payment_id: str) -> None:
+        """Drop the marker above. It moves nothing, so it is no event and touches no state."""
+        with self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            row = connection.execute(
+                "SELECT record_json FROM payments WHERE invoice_id=? AND payment_id=?", (invoice_id, payment_id)
+            ).fetchone()
+            if row:
+                record = {**json.loads(row["record_json"]), "needs_evaluation": False}
+                connection.execute(
+                    "UPDATE payments SET record_json=? WHERE invoice_id=? AND payment_id=?",
+                    (canonical_json(record), invoice_id, payment_id),
+                )
+            connection.commit()
+
     def claim_circle_notification(
         self,
         notification_id: str,
@@ -1238,11 +1268,12 @@ class SQLiteEvidenceStore:
             for row in rows
         ]
 
-    def open_case(self, invoice_id: str, fingerprint: str, items: list[dict]) -> bool:
+    def open_case(self, invoice_id: str, fingerprint: str, items: list[dict], *, event: str | None = None) -> bool:
         """Insert a case for this invoice unless one already exists. Returns whether it was created.
 
         INSERT OR IGNORE on the primary key is what keeps two processes evaluating the same invoice
-        at the same moment from opening two cases, and therefore from sending two alerts.
+        at the same moment from opening two cases, and therefore from sending two alerts. The event is
+        written with the case, so a process that stops cannot leave one that nobody is told about.
         """
         now = utcnow().isoformat()
         with self._connect() as connection:
@@ -1256,14 +1287,17 @@ class SQLiteEvidenceStore:
                 created = cursor.rowcount > 0
                 if created:
                     self._replace_case_items(connection, invoice_id, items)
+                    self._add_case_event(connection, invoice_id, event)
                 connection.commit()
             except Exception:
                 connection.rollback()
                 raise
         return created
 
-    def replace_case(self, invoice_id: str, status: str, fingerprint: str, items: list[dict]) -> None:
-        """Rewrite a case's status, evidence fingerprint and items in one transaction.
+    def replace_case(
+        self, invoice_id: str, status: str, fingerprint: str, items: list[dict], *, event: str | None = None
+    ) -> None:
+        """Rewrite a case's status, evidence fingerprint and items, and add its event, in one transaction.
 
         The stored draft is cleared here: it described the items being replaced, so keeping it
         would leave a note pointing at a check the case no longer fails.
@@ -1277,6 +1311,7 @@ class SQLiteEvidenceStore:
                     (status, fingerprint, now, invoice_id),
                 )
                 self._replace_case_items(connection, invoice_id, items)
+                self._add_case_event(connection, invoice_id, event)
                 connection.commit()
             except Exception:
                 connection.rollback()
@@ -1318,12 +1353,19 @@ class SQLiteEvidenceStore:
                 (checked_at or now, now, invoice_id),
             )
 
-    def record_case_event(self, invoice_id: str, event_type: str, detail: str | None = None) -> None:
-        with self._connect() as connection:
+    @staticmethod
+    def _add_case_event(
+        connection: sqlite3.Connection, invoice_id: str, event_type: str | None, detail: str | None = None
+    ) -> None:
+        if event_type is not None:
             connection.execute(
                 "INSERT INTO exception_case_events(invoice_id,event_type,detail,created_at) VALUES(?,?,?,?)",
                 (invoice_id, event_type, detail, utcnow().isoformat()),
             )
+
+    def record_case_event(self, invoice_id: str, event_type: str, detail: str | None = None) -> None:
+        with self._connect() as connection:
+            self._add_case_event(connection, invoice_id, event_type, detail)
 
     def case_row(self, invoice_id: str) -> dict | None:
         with self._connect() as connection:
