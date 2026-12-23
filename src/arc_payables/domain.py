@@ -119,6 +119,20 @@ def utcnow() -> datetime:
     return datetime.now(UTC)
 
 
+def local_day(value: object) -> date | None:
+    """The day a recorded moment fell on in the calendar `date.today()` uses, or None if it is not a date.
+
+    Moments are stored in UTC, and due dates, windows and ledger entries are days on the local calendar.
+    Taking the day straight from the UTC text is wrong for part of every day outside UTC. A value without
+    an offset is already local.
+    """
+    try:
+        moment = datetime.fromisoformat(str(value).strip())
+    except ValueError:
+        return None
+    return (moment.astimezone() if moment.tzinfo else moment).date()
+
+
 def usdc_to_units(value: Decimal | str | int) -> int:
     amount = Decimal(str(value))
     scaled = amount * USDC_SCALE

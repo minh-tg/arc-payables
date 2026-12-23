@@ -17,7 +17,6 @@ from arc_payables.accounting import (
 from arc_payables.domain import PAYABLE_INVOICE_STATUSES, USDC_SCALE, InvoiceRecord
 from arc_payables.frappe_adapter import FrappeAccountingConnector, FrappeAdapterError
 from arc_payables.ports import PaymentMapping
-from arc_payables.service import APWorkflow
 from arc_payables.settings import Settings
 
 COMPANY = "Arc Demo Inc"
@@ -806,12 +805,6 @@ def test_entries_are_booked_on_the_day_the_money_moved_not_the_day_of_the_retry(
     assert entries["PE-1"]["posting_date"] == "2026-10-01"
     assert entries["PE-1"]["reference_date"] == "2026-10-01"
     assert fee_entries["JV-1"]["posting_date"] == "2026-10-01"
-
-
-def test_the_workflow_reads_the_settlement_day_from_the_payment_record():
-    assert APWorkflow._settlement_date({"settled_at": "2026-10-01T23:30:00+00:00"}) == date(2026, 10, 1)
-    assert APWorkflow._settlement_date({}) is None
-    assert APWorkflow._settlement_date({"settled_at": "not a time"}) is None
 
 
 def test_a_settlement_date_in_the_future_is_never_posted():

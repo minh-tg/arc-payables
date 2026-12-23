@@ -44,6 +44,10 @@ a release renames that section to the new version.
 
 ### Fixed
 
+- Outside UTC, a payment could be dated a day off. West of UTC, evening payments were left out of the
+  unusual-amount check until midnight. East of UTC, morning payments were booked to the day before,
+  which at the start of a month is the wrong period. Both now use the server's local day (`TZ`), like
+  due dates. A server that runs in UTC, as the container does by default, sees no change.
 - The queue, the Exceptions screen and `next_actions` told a reviewer to acknowledge and approve an
   invoice that also had a check no approval can clear. They now point at what blocks it, and
   `next_actions` answers `resolve_blocking_evidence` with only the blocking checks.

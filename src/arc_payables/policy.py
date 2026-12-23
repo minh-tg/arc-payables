@@ -26,6 +26,7 @@ from .domain import (
     TreasurySnapshot,
     WorkflowState,
     is_evm_address,
+    local_day,
     units_to_usdc,
 )
 from .ports import AgentRecommendation, CurrencyConverter
@@ -340,20 +341,7 @@ def _supplier_record_changed_on(value: str | None) -> date | None:
     record, and a plain label in fixtures. An unparseable label is not an age, so a version string
     can never produce a "changed recently" claim.
     """
-    text = str(value or "").strip()
-    if not text:
-        return None
-    try:
-        return datetime.fromisoformat(text.replace("Z", "+00:00")).date()
-    except ValueError:
-        return None
-
-
-def _settled_date(payment: dict) -> date | None:
-    try:
-        return datetime.fromisoformat(str(payment["settled_at"])).date()
-    except (KeyError, TypeError, ValueError):
-        return None
+    return local_day(value)
 
 
 def _settled_amount_units(payment: dict) -> int | None:
@@ -388,7 +376,7 @@ def read_recorded_invoices(store, converter: CurrencyConverter) -> tuple[Recorde
 
 
 def _settled_payment(invoice: InvoiceRecord, payment: dict, converter: CurrencyConverter) -> SettledPayment | None:
-    settled_on = _settled_date(payment)
+    settled_on = local_day(payment.get("settled_at"))
     amount_units = _settled_amount_units(payment)
     if amount_units is None:
         amount_units = converter.settlement_amount_usdc(invoice.amount_units, invoice.currency)
@@ -1133,8 +1121,6 @@ class DeterministicPolicy:
         )
         if reserve_breach and not _human_ack(current_approval, "cash_reserve"):
             missing.append("Human review of the configured cash-reserve breach.")
-
-        from datetime import datetime
 
         age_seconds = (datetime.now(UTC) - treasury.captured_at).total_seconds()
         fresh = 0 <= age_seconds <= self.settings.max_treasury_snapshot_age_seconds
