@@ -104,6 +104,37 @@ def test_a_second_rejection_while_the_checks_run_is_not_taken_back(rejected, mon
     assert workflow.rejected(invoice_id)
 
 
+@pytest.mark.parametrize("fails", [False, True])
+def test_an_evaluation_from_before_the_rejection_does_not_replace_the_reopened_result(runtime, monkeypatch, fails):
+    """It decides to pay, and before it is stored a reviewer rejects the invoice and reopens it."""
+    settings, workflow, invoice_id = runtime["settings"], runtime["workflow"], runtime["legitimate_id"]
+    settings.max_invoice_usdc = Decimal("1")
+    assert workflow.evaluate(invoice_id)["state"] == "ESCALATED"
+    settings.max_invoice_usdc = Decimal("100000")
+    decide = workflow._decide_now
+
+    def slow(invoice, context):
+        decision = decide(invoice, context)
+        assert decision.action == "PAY_NOW"
+        monkeypatch.setattr(workflow, "_decide_now", decide)
+        settings.max_invoice_usdc = Decimal("1")
+        workflow.approve(invoice_id, REJECT)
+        assert workflow.reopen(invoice_id, REOPEN)["state"] == "ESCALATED"
+        if fails:
+            raise RuntimeError("the planner did not answer")
+        return decision
+
+    monkeypatch.setattr(workflow, "_decide_now", slow)
+    if fails:
+        with pytest.raises(WorkflowError):
+            workflow.evaluate(invoice_id)
+    else:
+        workflow.evaluate(invoice_id)
+
+    assert workflow.get_invoice(invoice_id)["state"] == "ESCALATED"
+    assert runtime["store"].get_decision(invoice_id)["action"] == "ESCALATE"
+
+
 def test_linking_does_not_take_a_rejection_back(rejected):
     store, invoice_id = rejected["store"], rejected["legitimate_id"]
     linked = store.get_invoice(invoice_id)

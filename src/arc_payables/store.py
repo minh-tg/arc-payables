@@ -690,6 +690,10 @@ class SQLiteEvidenceStore:
         """Hold a rejected invoice again after an evaluation took its place in the state."""
         with self._connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
+            checking = self._state(connection, invoice_id) == WorkflowState.EVIDENCE_CHECKING.value
+            if not checking or not self._rejection_stands(connection, invoice_id):
+                connection.rollback()
+                return
             state = self._held_state(connection, invoice_id)
             connection.execute(
                 "UPDATE invoices SET state=?, updated_at=? WHERE id=?", (state, utcnow().isoformat(), invoice_id)
