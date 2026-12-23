@@ -260,6 +260,8 @@ def main() -> None:
     from .runtime import build_workflow
 
     store = build_workflow(settings, store=SQLiteEvidenceStore(args.db or settings.database_path)).store
+    if not store.verify_audit_chain()["ok"]:
+        parser.error("This database has history that is not from a mock deployment. Use a new one with --db.")
     legitimate_id, suspicious_id = seed_demo(
         store,
         invoice_currency=settings.frappe_invoice_currency or "USD",

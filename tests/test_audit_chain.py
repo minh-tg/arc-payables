@@ -353,3 +353,26 @@ def test_the_seed_command_refuses_a_live_deployment(tmp_path, monkeypatch, capsy
         seed.main()
     assert "only for a mock deployment" in capsys.readouterr().err
     assert not path.exists()
+
+
+def test_a_backup_with_an_edited_entry_is_detected(tmp_path):
+    store, _, _ = _runtime(tmp_path)
+    target = _chain_rows(store)[1]["id"]
+    with store._connect() as connection:
+        connection.execute("UPDATE audit_events SET payload_json='{}' WHERE id=?", (target,))
+    report = verify_database(Path(store.path))
+    assert (report["ok"], report["audit"]["first_broken_id"]) == (False, target)
+    assert report["audit"]["reason"] == "entry_contents_do_not_match_its_hash"
+
+
+def test_the_seed_command_refuses_a_database_signed_by_another_key(tmp_path, monkeypatch, capsys):
+    from arc_payables import seed
+
+    store, _, _ = _runtime(tmp_path)
+    before = _chain_rows(store)
+    monkeypatch.setattr(seed, "get_settings", lambda: Settings(_env_file=None))
+    monkeypatch.setattr("sys.argv", ["arc-payables-seed", "--db", str(store.path)])
+    with pytest.raises(SystemExit):
+        seed.main()
+    assert "not from a mock deployment" in capsys.readouterr().err
+    assert _chain_rows(store) == before
