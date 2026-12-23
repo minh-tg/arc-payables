@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import time
+from types import SimpleNamespace
 
+import pytest
 from eth_account import Account
 
 from arc_payables.domain import PaymentPermit
-from arc_payables.security import EIP712PermitSigner
+from arc_payables.security import EIP712PermitSigner, SignerBackendUnavailable, build_permit_signer
 
 
 def _permit(**changes) -> PaymentPermit:
@@ -47,3 +49,16 @@ def test_eip712_invalid_signature_is_rejected():
     permit = _permit()
     assert not signer.verify(permit, other.sign(permit))
     assert not signer.verify(permit, "not-a-signature")
+
+
+@pytest.mark.parametrize("backend", ["kms", "vault"])
+def test_an_unknown_signing_backend_never_falls_back_to_the_local_key(backend):
+    settings = SimpleNamespace(signer_backend=backend, permit_signing_private_key="0x" + "42".zfill(64))
+    with pytest.raises(SignerBackendUnavailable, match=backend):
+        build_permit_signer(settings)
+
+
+@pytest.mark.parametrize("length", [0, 31, 33])
+def test_only_a_whole_digest_is_signed(length):
+    with pytest.raises(ValueError, match="32-byte"):
+        EIP712PermitSigner("0x" + "42".zfill(64)).sign_digest(b"x" * length)

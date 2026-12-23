@@ -181,6 +181,8 @@ def test_a_flagged_wallet_stays_flagged(empty):
         (f'A,Northwind,"1250,00",{TODAY},,', "amount"),
         ("A,Northwind,1.00,31/01/2027,,", "due_date"),
         ("A,Northwind,1.00,2027-02-30,,", "due_date"),
+        ("A,Northwind,1.00,20270131,,", "due_date"),
+        ("A,Northwind,1.00,2027-W04-7,,", "due_date"),
         ("A,Northwind,1.00,,,", "due_date"),
         (f"A,Northwind,1.00,{TODAY},0x123,", "supplier_wallet"),
         (f"A,Northwind,1.00,{TODAY},0x{'0' * 40},", "supplier_wallet"),
@@ -251,6 +253,13 @@ def test_a_file_that_cannot_be_read_says_why(empty, content, said):
     response = empty["client"].post("/invoices/csv", json={"content": content})
     assert (response.status_code, response.json()["error"]["code"]) == (422, "csv_unreadable")
     assert said in response.json()["error"]["message"]
+
+
+def test_a_file_at_its_limits_is_read(empty):
+    longest = f"{'A' * 140},Northwind,1.00,{TODAY},,\n"
+    rows = "".join(f"INV-{number},Northwind,1.00,{TODAY},,\n" for number in range(199))
+    checked = _check(empty, HEADER + longest + rows)
+    assert (checked["ready"], checked["new"]) == (True, 200)
 
 
 def test_a_problem_has_the_line_it_has_in_the_file(empty):
@@ -590,6 +599,14 @@ def test_two_old_invoices_are_compared_as_the_duplicate_check_does_it(empty):
     for invoice_id in result["invoice_ids"]:
         checks = empty["store"].get_decision(invoice_id)["policy_checks"]
         assert "duplicate_number_same_supplier" not in {check["code"] for check in checks if not check["passed"]}
+
+
+def test_the_last_day_of_the_duplicate_window_still_counts(empty):
+    header = "invoice_number,supplier,amount,due_date,invoice_date\n"
+    last = date.today() - timedelta(days=empty["settings"].risk_duplicate_window_days)
+    older = "A1,N,2.00,2022-02-01,2022-01-01\n"
+    assert _problems(empty, header + f"A-1,N,1.00,{TODAY},{last}\n" + older) == [(3, "invoice_number")]
+    assert _problems(empty, header + f"A-1,N,1.00,{TODAY},{last - timedelta(days=1)}\n" + older) == []
 
 
 def test_only_what_the_check_showed_is_imported(empty):

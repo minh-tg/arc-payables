@@ -5,10 +5,12 @@ import importlib.metadata
 import uuid
 from datetime import date
 
+import pytest
 from fastapi.testclient import TestClient
 
 from arc_payables.api import create_app
 from arc_payables.domain import DecisionAction
+from arc_payables.mock_adapters import MockPaymentProvider
 from arc_payables.seed import SUPPLIER_ID, seed_demo
 from arc_payables.settings import Settings
 from arc_payables.store import SQLiteEvidenceStore
@@ -200,3 +202,47 @@ def test_an_invoice_names_the_wallet_its_payment_went_to(runtime):
     assert (
         payment["recipient"].lower() == runtime["store"].get_supplier_fixture("SUP-ACME-001")["approved_wallet"].lower()
     )
+
+
+def test_a_shared_key_deployment_without_a_key_answers_nobody(tmp_path):
+    """Without this refusal the missing key would leave every route open."""
+    settings = Settings(
+        _env_file=None, database_path=tmp_path / "keyless.sqlite3", auth_mode="testnet_tokens", api_key=None
+    )
+    client = _client(tmp_path, settings)
+    for response in (client.get("/invoices"), client.get("/invoices", headers={"X-API-Key": "anything"})):
+        assert (response.status_code, response.json()["detail"]["code"]) == (503, "api_auth_not_configured")
+
+
+@pytest.mark.parametrize(
+    ("path", "field", "value"),
+    [
+        ("/invoices", "invoice_payee_address", "0x1234"),
+        ("/invoices", "currency", "US1"),
+        ("/invoices", "source_document_hash", "not-a-hash"),
+        ("/invoices/upload", "invoice_payee_address", "0x1234"),
+        ("/invoices/upload", "currency", "US1"),
+    ],
+)
+def test_a_malformed_invoice_field_is_refused_and_not_stored(runtime, path, field, value):
+    payload = {
+        "supplier_id": SUPPLIER_ID,
+        "invoice_number": "MALFORMED-1",
+        "invoice_date": date.today().isoformat(),
+        "due_date": date.today().isoformat(),
+        "amount": "250.00",
+        "currency": "USDC",
+        **({"document_content": "INVOICE"} if path.endswith("upload") else {}),
+        field: value,
+    }
+    response = runtime["client"].post(path, headers={"Idempotency-Key": str(uuid.uuid4())}, json=payload)
+    assert response.status_code == 422
+    assert field in response.text
+    assert runtime["store"].find_invoice_by_number(SUPPLIER_ID, "MALFORMED-1") is None
+
+
+@pytest.mark.parametrize("action", ["pause", "unpause"])
+def test_a_provider_without_an_emergency_stop_says_so(runtime, monkeypatch, action):
+    monkeypatch.delattr(MockPaymentProvider, "set_guard_paused")
+    response = runtime["client"].post(f"/guard/{action}")
+    assert (response.status_code, response.json()["detail"]["code"]) == (501, "guard_pause_unsupported")

@@ -35,6 +35,7 @@ from arc_payables.reconcile import (
     SETTLEMENT_WITHOUT_EVIDENCE,
     UNRESOLVED_UNCERTAINTY,
     WRONG_CHAIN,
+    ReconciliationUnavailable,
     reconcile,
 )
 from arc_payables.security import EIP712PermitSigner
@@ -478,6 +479,17 @@ def test_failed_log_query_is_not_read_as_an_empty_chain(tmp_path):
     assert SETTLEMENT_WITHOUT_EVIDENCE not in _kinds(report)
 
 
+def test_a_node_that_answers_a_log_query_with_nothing_ends_the_report(tmp_path):
+    workflow, store, invoice_id = _workflow(tmp_path)
+    _settle(workflow, invoice_id)
+    rpc = StubRpc()
+    answer = rpc.call
+    rpc.call = lambda method, params: None if method == "eth_getLogs" else answer(method, params)
+
+    with pytest.raises(ReconciliationUnavailable, match="returned nothing for blocks 0-10"):
+        reconcile(store, _settings(tmp_path), rpc=rpc)
+
+
 def test_a_wrong_chain_is_refused_outright(tmp_path):
     workflow, store, invoice_id = _workflow(tmp_path)
     _settle(workflow, invoice_id)
@@ -522,6 +534,24 @@ def test_a_range_wider_than_the_cap_is_scanned_from_the_newest_end_and_reported(
     assert RANGE_TRUNCATED in _kinds(report)
     assert report.coverage["from_block"] == 10_000 - 100 + 1
     assert report.ok is True  # truncation is a caveat about coverage, not a funds fault
+
+
+def test_a_range_of_exactly_the_cap_is_searched_completely(tmp_path, monkeypatch):
+    workflow, store, invoice_id = _workflow(tmp_path)
+    payment = _settle(workflow, invoice_id)
+    monkeypatch.setattr(reconcile_module, "MAX_SCAN_BLOCKS", 100)
+
+    report = reconcile(store, _settings(tmp_path), rpc=StubRpc(logs=[_log(payment, block=0)], latest=99))
+    assert RANGE_TRUNCATED not in _kinds(report)
+    assert (report.coverage["from_block"], report.observations) == (0, 1)
+
+
+def test_a_range_of_one_block_is_searched(tmp_path):
+    workflow, store, invoice_id = _workflow(tmp_path)
+    payment = _settle(workflow, invoice_id)
+
+    rpc = StubRpc(logs=[_log(payment, block=5)])
+    assert reconcile(store, _settings(tmp_path), rpc=rpc, from_block=5, to_block=5).observations == 1
 
 
 def test_logs_are_chunked_without_losing_an_event_on_a_chunk_boundary(tmp_path, monkeypatch):

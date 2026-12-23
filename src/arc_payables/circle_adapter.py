@@ -323,12 +323,7 @@ class CircleDeveloperControlledWalletProvider(PaymentProvider):
             "feeLevel": "MEDIUM",
             "refId": payment_id,
         }
-        try:
-            payload = self._api_request("POST", CONTRACT_EXECUTION_PATH, json_body=body)
-        except CircleAdapterError as exc:
-            if exc.uncertain:
-                raise
-            raise
+        payload = self._api_request("POST", CONTRACT_EXECUTION_PATH, json_body=body)
         data = payload.get("data", {})
         tx_id = data.get("id") or (data.get("transaction") or {}).get("id")
         if not tx_id:

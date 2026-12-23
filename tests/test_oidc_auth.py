@@ -107,6 +107,17 @@ def test_a_capacity_failure_is_reported_cleanly_rather_than_as_a_500(desk, monke
     assert "session limit" in response.json()["detail"]["message"]
 
 
+def test_too_many_pending_sign_ins_are_reported_cleanly_rather_than_as_a_500(desk):
+    store = desk[0].state.store
+    for number in range(1000):
+        store.auth_save_login(str(number), "nonce", "verifier", "browser", int(time.time()))
+    client = TestClient(desk[0], base_url="https://console.example", raise_server_exceptions=False)
+    response = client.get("/auth/login", follow_redirects=False)
+    assert response.status_code == 503
+    assert response.json()["detail"]["code"] == "login_capacity"
+    assert "a few minutes" in response.json()["detail"]["message"]
+
+
 def test_live_setup_checks_require_an_operational_role(desk):
     """The probes reach the chain and the accounting system, so a reader cannot trigger them.
 
@@ -465,6 +476,7 @@ def test_revocation_invalidates_sessions_future_logins_and_prior_approvals(desk)
     checker = signed(desk, "approver")
     assert checker.post(f"/invoices/{invoice_id}/approval", json=body).status_code == 200
     admin = signed(desk, "admin")
+    assert admin.post("/auth/revoke", json={"subject": "nobody"}).status_code == 404
     assert admin.post("/auth/revoke", json={"subject": "approver"}).status_code == 200
     assert checker.get("/invoices").status_code == 401
     assert sign_in(desk, "approver")[1].status_code == 403
