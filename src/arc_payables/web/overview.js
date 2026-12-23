@@ -1,5 +1,5 @@
 // Business questions first; operational detail remains available without dominating the landing page.
-import { api, apiPage, badge, concept, h, lede, logPanel, panel, registerView, sectionHeading, statGrid, table, workerHealth, formatDate, money } from './app.js';
+import { api, apiPage, badge, concept, h, lede, logPanel, panel, registerView, sectionHeading, statGrid, table, workerHealth, formatDate, formatPeriod, money } from './app.js';
 import { demoJourney } from './journey.js';
 
 const optional = (path) => api(path).catch(() => null);
@@ -33,7 +33,7 @@ function activityLines(status) {
 function contractLimits(caps, deployment) {
   let text;
   if (caps) {
-    const period = `${caps.epoch_days} ${caps.epoch_days === 1 ? 'day' : 'days'}`;
+    const period = formatPeriod(caps.epoch_seconds);
     text = [
       caps.per_payment ? `${money(caps.per_payment)} per payment` : null,
       caps.epoch ? `${money(caps.epoch)} every ${period}` : null,

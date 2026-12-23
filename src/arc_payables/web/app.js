@@ -211,6 +211,13 @@ export function money(value) {
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 // A date written 2026-10-22 reads as 22 Oct 2026, so day and month cannot be swapped by a reader.
+// "7 days", "36 hours" or "5 minutes": the largest unit that states the length exactly. One is just "day".
+export function formatPeriod(seconds) {
+  const [size, unit] = [[86400, 'day'], [3600, 'hour'], [60, 'minute'], [1, 'second']].find(([length]) => seconds % length === 0);
+  const count = seconds / size;
+  return count === 1 ? unit : `${count} ${unit}s`;
+}
+
 export function formatDate(value) {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(value ?? ''));
   if (!match) return value ? String(value) : '—';

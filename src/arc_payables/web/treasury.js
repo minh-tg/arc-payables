@@ -1,7 +1,7 @@
 // Treasury visibility: forward coverage against what is coming, and the counterparty risk that
 // constrains it. Both are read-only except for re-screening.
 
-import { actionButton, api, badge, can, concept, formatTimestamp, h, humanizeCode, lede, panel, plainWords, refresh, registerView, sectionHeading, statGrid, table, formatDate, money } from './app.js';
+import { actionButton, api, badge, can, concept, formatTimestamp, h, humanizeCode, lede, panel, plainWords, refresh, registerView, sectionHeading, statGrid, table, formatDate, formatPeriod, money } from './app.js';
 
 // Expected inflows as the forecast counts them. Syncing reads open sales invoices from the accounting
 // system; marking one collected stops counting it. Neither authorizes or moves anything.
@@ -91,6 +91,7 @@ async function renderTreasury(root) {
         h('i', { style: `width:${share}%` }),
       );
     };
+    const limit = (cap) => (cap ? money(cap) : 'No limit');
     const epochSpent = Number(caps.epoch_spent ?? 0);
     root.append(
       panel(
@@ -102,12 +103,12 @@ async function renderTreasury(root) {
         table(
           ['Budget', 'Cap', 'Used', ''],
           [
-            h('tr', {}, h('td', {}, 'Per payment'), h('td', { class: 'num' }, money(caps.per_payment)), h('td', { class: 'muted' }, 'applies to each payment'), h('td', {}, bar(0, caps.per_payment))),
-            h('tr', {}, h('td', {}, 'Epoch total'), h('td', { class: 'num' }, money(caps.epoch)), h('td', { class: 'num' }, money(epochSpent)), h('td', {}, bar(epochSpent, caps.epoch))),
-            h('tr', {}, h('td', {}, 'Per recipient'), h('td', { class: 'num' }, money(caps.recipient_epoch)), h('td', { class: 'muted' }, 'counted in the contract'), h('td', {}, null)),
+            h('tr', {}, h('td', {}, 'Per payment'), h('td', { class: 'num' }, limit(caps.per_payment)), h('td', { class: 'muted' }, 'applies to each payment'), h('td', {}, bar(0, caps.per_payment))),
+            h('tr', {}, h('td', {}, 'Epoch total'), h('td', { class: 'num' }, limit(caps.epoch)), h('td', { class: 'num' }, money(epochSpent)), h('td', {}, bar(epochSpent, caps.epoch))),
+            h('tr', {}, h('td', {}, 'Per recipient'), h('td', { class: 'num' }, limit(caps.recipient_epoch)), h('td', { class: 'muted' }, 'counted in the contract'), h('td', {}, null)),
           ],
         ),
-        h('p', { class: 'muted' }, caps.paused ? 'The guard is paused: no payment can settle.' : `The budget starts again every ${caps.epoch_days} ${caps.epoch_days === 1 ? 'day' : 'days'}.`),
+        h('p', { class: 'muted' }, caps.paused ? 'The guard is paused: no payment can settle.' : `The budget starts again every ${formatPeriod(caps.epoch_seconds)}.`),
       ),
     );
   }

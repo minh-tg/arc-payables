@@ -343,7 +343,7 @@ def assert_contract_limits(page: Page) -> None:
 
     page.route("**/forecast?*", forecast)
     page.route("**/setup", setup)
-    week = {"epoch_days": 7, "epoch_spent": 0, "paused": False}
+    week = {"epoch_seconds": 7 * 86400, "epoch_spent": 0, "paused": False}
     cases = [
         (
             "local",
@@ -357,6 +357,11 @@ def assert_contract_limits(page: Page) -> None:
         ),
         ("local", {"per_payment": 0, "epoch": 0, "recipient_epoch": 0, **week}, "None are switched on"),
         ("local", {"per_payment": 50, "epoch": 0, "recipient_epoch": 0, **week, "paused": True}, "Payments paused"),
+        (
+            "local",
+            {"per_payment": 0, "epoch": 200, "recipient_epoch": 0, **week, "epoch_seconds": 300},
+            "200.00 USDC every 5 minutes",
+        ),
         ("local", None, "could not be read"),
         ("circle", None, "Not shown here for Circle yet"),
     ]

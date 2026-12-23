@@ -898,6 +898,7 @@ def create_app(
                 "epoch": guard.get("epoch_cap", 0) / 10**6,
                 "recipient_epoch": guard.get("recipient_epoch_cap", 0) / 10**6,
                 "epoch_days": round(guard.get("epoch_length", 0) / 86400, 2),
+                "epoch_seconds": guard.get("epoch_length", 0),
                 "epoch_spent": epoch_spent / 10**6,
                 "paused": bool(guard.get("paused", 0)),
             }

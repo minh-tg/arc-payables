@@ -154,3 +154,16 @@ def test_the_forecast_endpoint_requires_a_key_and_reports_coverage(tmp_path):
     assert body["horizon_days"] == 45
     assert {"balance_usdc", "due_within_horizon_usdc", "shortfall", "obligations", "rationale"} <= set(body)
     assert Decimal(body["coverable_usdc"]) <= Decimal(body["balance_usdc"])
+
+
+def test_the_forecast_reports_a_short_guard_period_exactly(tmp_path):
+    from fastapi.testclient import TestClient
+
+    from arc_payables.api import create_app
+
+    app = create_app(settings=Settings(_env_file=None, database_path=tmp_path / "caps.sqlite3", api_key="k"))
+    app.state.workflow.payment_provider.guard_limits = lambda: {"epoch_cap": 200 * USDC_SCALE, "epoch_length": 300}
+    caps = TestClient(app).get("/forecast", headers={"X-API-Key": "k"}).json()["guard_caps_usdc"]
+    # Rounded to days, five minutes is 0.
+    assert caps["epoch_seconds"] == 300
+    assert caps["epoch"] == 200
