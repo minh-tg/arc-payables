@@ -139,7 +139,7 @@ def test_the_wallet_paid_last_is_the_one_authorized_last(runtime, first_is_confi
 
 @pytest.mark.parametrize("wallet", ["the first", "the second"])
 def test_two_wallets_paid_before_the_order_was_stored_need_a_person(runtime, wallet):
-    workflow, store = runtime["workflow"], runtime["store"]
+    workflow = runtime["workflow"]
     review = _paid_at_two_wallets_before_the_upgrade(runtime, wallet)
     third = _payable(runtime, "PINV-THIRD")
 
