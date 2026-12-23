@@ -490,7 +490,8 @@ def _intake(workflow: APWorkflow, remaining: int) -> StepReport:
             continue
         try:
             invoice, _is_new = workflow.import_invoice(str(external_id), _intake_key(str(external_id)))
-            workflow.evaluate(invoice.id)
+            # The import returns an invoice it already knows, for example one relinked to another payable.
+            workflow.evaluate(invoice.id, keep_rejection=True)
             known.add(str(external_id))
             remaining -= 1
             step.acted += 1

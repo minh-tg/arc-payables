@@ -1112,6 +1112,44 @@ def test_rejected_cases_do_not_use_up_the_pass_before_other_open_cases():
         assert store.case_row(other.id)["last_checked_at"] != before
 
 
+def test_an_unreachable_provider_does_not_end_do_not_pay():
+    with TemporaryDirectory() as tmp:
+        settings, store, payment, workflow, invoice_id = _withheld(tmp)
+        inspect = payment.inspect_payment
+        payment.inspect_payment = _raise_unreachable
+
+        during = workflow.submit_payment(invoice_id)
+
+        assert during["payment"]["confirmation_status"] == "UNAVAILABLE"
+        assert during["next_actions"][0]["reason"].startswith("Do not pay")
+        payment.inspect_payment = inspect
+        _expire(settings, store, invoice_id)
+        assert workflow.submit_payment(invoice_id)["payment"]["failure_code"] == "WITHHELD_SCREENING"
+
+
+def test_intake_does_not_evaluate_a_rejection_away():
+    """The invoice was relinked, so intake finds its old payable open and imports the same invoice again."""
+    from dataclasses import replace
+
+    from arc_payables import worker
+
+    with TemporaryDirectory() as tmp:
+        settings, store, payment, workflow, first_id = _reviewable_match(tmp)
+        first = store.get_invoice(first_id)
+        payable = store.get_fixture("erp_payable", first.purchase_invoice_id)
+        for name in ("PINV-A", "PINV-B"):
+            store.seed_fixture("erp_payable", name, {**payable, "invoice_id": name, "invoice_number": name})
+        worker.run_pass(workflow, rescreen=False, intake=True)
+        (imported,) = [i for i, _state in store.list_invoices() if i.purchase_invoice_id == "PINV-A"]
+        store.update_invoice_record(replace(imported, purchase_invoice_id="PINV-B"), "TEST_RELINKED")
+        assert workflow.approve(imported.id, REJECTION)["rejected"] is True
+
+        worker.run_pass(workflow, rescreen=False, intake=True)
+
+        assert workflow.rejected(imported.id)
+        assert store.get_state(imported.id) == "HELD"
+
+
 def test_a_slow_recheck_does_not_replace_a_newer_decision(monkeypatch):
     """Both end escalated and nobody reviewed anything, so only the decision itself tells them apart."""
     with TemporaryDirectory() as tmp:

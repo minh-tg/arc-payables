@@ -228,8 +228,7 @@ class APWorkflow:
     def evaluate(self, invoice_id: str, *, keep_rejection: bool = False) -> dict[str, Any]:
         """Evaluate an invoice on fresh evidence.
 
-        A person who asks for it ends an earlier rejection. The worker passes `keep_rejection`, because
-        only a person may do that.
+        Asking for it ends an earlier rejection. The worker passes `keep_rejection`, because nobody asked.
         """
         invoice = self._invoice_or_404(invoice_id)
         # Read before the state is touched, so a rejection made from here on is seen as a new one.
@@ -1025,7 +1024,8 @@ class APWorkflow:
             self._update_payment(
                 invoice.id,
                 payment,
-                {"confirmation_status": "UNAVAILABLE"},
+                # No answer came, so whatever withheld the payment still does.
+                {"confirmation_status": "UNAVAILABLE", "withheld_reason": payment.get("withheld_reason")},
                 WorkflowState.NEEDS_RECONCILIATION.value,
                 "PAYMENT_RECONCILIATION_UNAVAILABLE",
                 {"error_type": type(exc).__name__},
