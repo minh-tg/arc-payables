@@ -1127,6 +1127,54 @@ def test_an_unreachable_provider_does_not_end_do_not_pay():
         assert workflow.submit_payment(invoice_id)["payment"]["failure_code"] == "WITHHELD_SCREENING"
 
 
+@pytest.mark.parametrize("outage", ["screening", "accounting"])
+def test_an_outage_during_a_later_check_does_not_end_do_not_pay(outage, monkeypatch):
+    with TemporaryDirectory() as tmp:
+        settings, store, payment, workflow, invoice_id = _withheld(tmp)
+        if outage == "screening":
+            workflow.screener = _StubScreener(_result(ScreeningStatus.UNAVAILABLE))
+        else:
+            monkeypatch.setattr(workflow, "_load_context", _raise_unreachable)
+
+        during = workflow.submit_payment(invoice_id)
+
+        assert during["payment"]["withheld_reason"] == "WITHHELD_SCREENING"
+        assert during["next_actions"][0]["reason"].startswith("Do not pay")
+
+
+def test_a_rejected_invoice_with_a_live_payment_can_still_be_reconciled():
+    with TemporaryDirectory() as tmp:
+        settings, store, payment, workflow, invoice_id = _withheld_then_rejected(tmp)
+
+        served = workflow.get_invoice(invoice_id)
+
+        assert served["rejected"] is True
+        assert served["state"] == "NEEDS_RECONCILIATION"
+        assert "do not pay it another way" in served["next_actions"][0]["reason"]
+
+
+def test_a_rejection_does_not_erase_a_match_recorded_while_it_was_made(monkeypatch):
+    with TemporaryDirectory() as tmp:
+        settings, store, payment, workflow, invoice_id = _workflow(tmp, _result(ScreeningStatus.CLEAR))
+        settings.min_reserve_usdc = Decimal("1000000")
+        assert workflow.evaluate(invoice_id)["state"] == "ESCALATED"
+        record = store.record_approval
+
+        def flagged_meanwhile(*args, **kwargs):
+            monkeypatch.setattr(store, "record_approval", record)
+            workflow.screener = _StubScreener(_result(ScreeningStatus.FLAGGED))
+            workflow.recheck_case(invoice_id)
+            return record(*args, **kwargs)
+
+        monkeypatch.setattr(store, "record_approval", flagged_meanwhile)
+        rejected = workflow.approve(invoice_id, REJECTION)
+
+        assert rejected["state"] == "HELD" and rejected["rejected"] is True
+        assert rejected["decision"]["reason"].startswith("Do not pay")
+        assert "screening_flagged" in [item["check_code"] for item in store.case_items(invoice_id)]
+        assert len(store.get_approval(invoice_id)) == 1, "one rejection on record"
+
+
 def test_intake_does_not_evaluate_a_rejection_away():
     """The invoice was relinked, so intake finds its old payable open and imports the same invoice again."""
     from dataclasses import replace

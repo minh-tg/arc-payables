@@ -603,12 +603,22 @@ class SQLiteEvidenceStore:
         ).fetchone():
             raise ReviewerRevoked("Reviewer identity was revoked")
 
-    def record_approval(self, invoice_id: str, approval: dict, *, rejected: dict | None = None) -> None:
+    def record_approval(
+        self,
+        invoice_id: str,
+        approval: dict,
+        *,
+        rejected: dict | None = None,
+        unchanged_since: ReviewPosition | None = None,
+    ) -> None:
         """Append a review. `rejected` is the decision a rejection is about: it becomes the stored one, and
-        the invoice is held, in the same transaction, so no stop in between leaves it payable."""
+        the invoice is held, in the same transaction, so no stop in between leaves it payable. With
+        `unchanged_since`, the position that decision was read at, a newer decision is never overwritten."""
         with self._connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
             try:
+                if unchanged_since is not None and self._review_position(connection, invoice_id) != unchanged_since:
+                    raise InvoiceMovedOn("The invoice changed while the review was being recorded")
                 row = connection.execute("SELECT approval_json FROM invoices WHERE id=?", (invoice_id,)).fetchone()
                 prior = json.loads(row["approval_json"]) if row and row["approval_json"] else []
                 if approval.get("reviewer_identity"):
@@ -629,7 +639,7 @@ class SQLiteEvidenceStore:
                     connection, invoice_id, "HUMAN_APPROVAL_RECORDED", self._state(connection, invoice_id), payload
                 )
                 if rejected is not None:
-                    held = WorkflowState.HELD.value
+                    held = self._held_state(connection, invoice_id)
                     connection.execute(
                         "UPDATE invoices SET decision_json=?, state=? WHERE id=?",
                         (canonical_json(rejected), held, invoice_id),
@@ -649,6 +659,26 @@ class SQLiteEvidenceStore:
             except Exception:
                 connection.rollback()
                 raise
+
+    @staticmethod
+    def _held_state(connection: sqlite3.Connection, invoice_id: str) -> str:
+        """The state of a rejected invoice. A payment that can still settle keeps its own state on it, as it
+        does for a decision, because that is what offers to reconcile the payment."""
+        payment = connection.execute("SELECT state FROM payments WHERE invoice_id=?", (invoice_id,)).fetchone()
+        if payment and payment["state"] != WorkflowState.FAILED.value:
+            return payment["state"]
+        return WorkflowState.HELD.value
+
+    def restore_rejection(self, invoice_id: str) -> None:
+        """Hold a rejected invoice again after an evaluation took its place in the state."""
+        with self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            state = self._held_state(connection, invoice_id)
+            connection.execute(
+                "UPDATE invoices SET state=?, updated_at=? WHERE id=?", (state, utcnow().isoformat(), invoice_id)
+            )
+            self._append_event(connection, invoice_id, "REJECTION_KEPT", state, {})
+            connection.commit()
 
     def rejection_stands(self, invoice_id: str) -> bool:
         """Whether a reviewer rejected this invoice and no decision has been recorded since.

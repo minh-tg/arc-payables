@@ -305,7 +305,7 @@ class APWorkflow:
             return False
         if now.state == WorkflowState.EVIDENCE_CHECKING.value:
             # An evaluation started between the rejection and now, and took its place in the state.
-            self.store.set_state(invoice_id, WorkflowState.HELD.value, "REJECTION_KEPT", {})
+            self.store.restore_rejection(invoice_id)
         return True
 
     def _evaluation_failed(self, invoice_id: str, event: str, error: Exception, position: ReviewPosition) -> None:
@@ -570,6 +570,7 @@ class APWorkflow:
 
     def approve(self, invoice_id: str, approval: dict[str, Any]) -> dict[str, Any]:
         self._invoice_or_404(invoice_id)
+        position = self.store.review_position(invoice_id)
         decision = self._effective_decision(self.store.get_decision(invoice_id), self.store.get_payment(invoice_id))
         if not decision or decision.get("action") != DecisionAction.ESCALATE.value:
             raise WorkflowError(409, "not_escalated", "Only an escalated invoice can receive human review.")
@@ -623,7 +624,13 @@ class APWorkflow:
         if approval.get("reviewer_identity"):
             record["reviewer_identity"] = approval["reviewer_identity"]
         try:
-            self.store.record_approval(invoice_id, record, rejected=None if record["approved"] else decision)
+            if record["approved"]:
+                self.store.record_approval(invoice_id, record)
+            else:
+                self.store.record_approval(invoice_id, record, rejected=decision, unchanged_since=position)
+        except InvoiceMovedOn:
+            # A newer decision can hold a sanctions match this one lacks. The rejection is about that one now.
+            return self.approve(invoice_id, approval)
         except ReviewerRevoked as exc:
             raise WorkflowError(
                 403, "reviewer_revoked", "Reviewer access changed before approval was recorded."
@@ -1120,6 +1127,9 @@ class APWorkflow:
         if self.rejected(invoice.id):
             # Asked last, because the checks take a few requests and a reviewer can decide while they run.
             withhold = WITHHELD_REJECTED
+        elif withhold == WITHHELD_CHECK_UNAVAILABLE and payment.get("withheld_reason") != WITHHELD_REJECTED:
+            # An outage takes back nothing that an earlier check found.
+            withhold = payment.get("withheld_reason") or withhold
         decisions = int(payment.get("resume_decisions") or 0) + 1
         try:
             if withhold is not None:
