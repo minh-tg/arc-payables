@@ -119,6 +119,30 @@ def utcnow() -> datetime:
     return datetime.now(UTC)
 
 
+def recorded_moment(value: object) -> datetime | None:
+    """A recorded time, or None if the text is not one or does not say which zone it is in."""
+    try:
+        moment = datetime.fromisoformat(str(value).strip())
+    except ValueError:
+        return None
+    return moment if moment.tzinfo else None
+
+
+def local_day(value: object) -> date | None:
+    """The day a recorded moment fell on in the calendar `date.today()` uses, or None if it is not a date.
+
+    Moments are stored in UTC, and due dates, windows and ledger entries are days on the local calendar.
+    Taking the day straight from the UTC text is wrong for part of every day outside UTC. A value without
+    an offset is already local.
+    """
+    try:
+        moment = datetime.fromisoformat(str(value).strip())
+        return (moment.astimezone() if moment.tzinfo else moment).date()
+    except (ValueError, OverflowError):
+        # The first and last representable days have no neighbour to move to in another time zone.
+        return None
+
+
 def usdc_to_units(value: Decimal | str | int) -> int:
     amount = Decimal(str(value))
     scaled = amount * USDC_SCALE
@@ -294,6 +318,9 @@ class SettledPayment:
     amount_units: int
     settled_on: date
     recipient: str | None = None
+    #: When it was authorized, which orders payments. The time they settled cannot: a confirmation found late
+    #: is recorded late. None on payments made before this was stored.
+    authorized_at: datetime | None = None
 
 
 @dataclass(frozen=True)

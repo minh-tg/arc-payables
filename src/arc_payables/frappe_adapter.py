@@ -1,9 +1,10 @@
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 from typing import Any
 from urllib.parse import quote
+from zoneinfo import ZoneInfo
 
 import httpx
 
@@ -129,7 +130,12 @@ class FrappeAccountingConnector:
 
     def record_payment(self, invoice: InvoiceRecord, settlement) -> ERPWriteResult:
         return self.create_payment_entry(
-            invoice, settlement.transaction_hash, self.mapping(), settlement.settled_on, chain_id=settlement.chain_id
+            invoice,
+            settlement.transaction_hash,
+            self.mapping(),
+            settlement.settled_on,
+            chain_id=settlement.chain_id,
+            settled_at=settlement.settled_at,
         )
 
     def record_fee(self, invoice: InvoiceRecord, settlement) -> ERPWriteResult | None:
@@ -140,6 +146,7 @@ class FrappeAccountingConnector:
             self.mapping(),
             settlement.settled_on,
             chain_id=settlement.chain_id,
+            settled_at=settlement.settled_at,
         )
 
     def fee_source(self) -> str:
@@ -420,6 +427,7 @@ class FrappeAccountingConnector:
         posting_date: date | None = None,
         *,
         chain_id: int | None = None,
+        settled_at: datetime | None = None,
     ) -> ERPWriteResult:
         reference = self.payment_reference(tx_hash, chain_id)
         existing = self.find_payment_entry(reference)
@@ -437,7 +445,7 @@ class FrappeAccountingConnector:
         self._verify_account_mapping(invoice, mapping)
         self._require_full_balance(invoice)
 
-        booked_on = self._booking_date(posting_date)
+        booked_on = self._ledger_day(posting_date, settled_at)
         amount_usdc = Decimal(invoice.amount_units) / Decimal(USDC_SCALE)
         try:
             amounts = compute_payment_entry_amounts(
@@ -490,6 +498,7 @@ class FrappeAccountingConnector:
         posting_date: date | None = None,
         *,
         chain_id: int | None = None,
+        settled_at: datetime | None = None,
     ) -> ERPWriteResult | None:
         """Book the Arc network fee as our own expense, keyed to the transaction.
 
@@ -512,7 +521,7 @@ class FrappeAccountingConnector:
             raise FrappeAdapterError(None, "account/currency/exchange-rate/fee mapping is incomplete")
         self._verify_account_mapping(invoice, mapping)
 
-        booked_on = self._booking_date(posting_date)
+        booked_on = self._ledger_day(posting_date, settled_at)
         try:
             amounts = compute_fee_expense(
                 fee_units,
@@ -543,13 +552,24 @@ class FrappeAccountingConnector:
         self._submit_document(created, "Journal Entry")
         return ERPWriteResult(name, 1)
 
+    def _ledger_day(self, settled_on: date | None, settled_at: datetime | None) -> str:
+        """The booking date on the ERPNext site's calendar, which can be on another day than this server's.
+
+        FRAPPE_TIME_ZONE states the site's zone. It is not looked up: the REST API answers with the API user's
+        own zone where that user has one, and only a System Manager can read the site's.
+        """
+        if settled_at is None or not self.settings.frappe_time_zone:
+            return self._booking_date(settled_on)
+        zone = ZoneInfo(self.settings.frappe_time_zone)
+        return self._booking_date(settled_at.astimezone(zone).date(), datetime.now(zone).date())
+
     @staticmethod
-    def _booking_date(settled_on: date | None) -> str:
+    def _booking_date(settled_on: date | None, today: date | None = None) -> str:
         """The day the money moved, so a late retry does not move the entry into a later period.
 
         Never later than today: a clock-skewed or malformed settlement time cannot post to the future.
         """
-        today = date.today()
+        today = today or date.today()
         return min(settled_on, today).isoformat() if settled_on else today.isoformat()
 
     def find_fee_expense(self, reference: str) -> dict | None:

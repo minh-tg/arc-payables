@@ -5,6 +5,7 @@ from decimal import Decimal
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
+from zoneinfo import ZoneInfo
 
 from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, PydanticBaseSettingsSource, SettingsConfigDict
@@ -275,6 +276,18 @@ class Settings(BaseSettings):
                 raise ValueError("Approver credentials must be separate from operator, payer and admin credentials.")
         return self
 
+    @field_validator("frappe_time_zone")
+    @classmethod
+    def known_time_zone(cls, value: str | None) -> str | None:
+        name = (value or "").strip()
+        if not name:
+            return None
+        try:
+            ZoneInfo(name)
+        except (ValueError, OSError, LookupError):
+            raise ValueError(f"FRAPPE_TIME_ZONE={name!r} is not a time zone, such as Europe/Berlin.") from None
+        return name
+
     @field_validator("accounting_provider")
     @classmethod
     def known_accounting_connector(cls, value: str) -> str:
@@ -481,6 +494,8 @@ class Settings(BaseSettings):
     frappe_fee_account: str | None = None
     frappe_cost_center: str | None = None
     frappe_fee_currency: str | None = None
+    # The time zone in ERPNext's System Settings. Unset, entries use this server's calendar day.
+    frappe_time_zone: str | None = None
 
     @property
     def settlement_currency(self) -> str:

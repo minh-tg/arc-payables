@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 from typing import Protocol
 
@@ -81,8 +81,13 @@ class Settlement:
     """The network fee this deployment absorbed, in USDC units; 0 when none was measured."""
 
     settled_on: date | None
+    """The day it was confirmed, on this server's calendar."""
+
     simulated: bool
     """True when no transaction exists on chain (the mock payment provider)."""
+
+    settled_at: datetime | None = None
+    """The moment it was confirmed, for a ledger whose calendar follows another time zone."""
 
 
 @dataclass(frozen=True)

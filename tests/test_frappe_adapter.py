@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import json
-from datetime import date
+from datetime import UTC, date, datetime
 from decimal import Decimal
+from importlib.metadata import requires
 from urllib.parse import unquote
+from zoneinfo import ZoneInfo
 
 import httpx
 import pytest
@@ -16,8 +18,7 @@ from arc_payables.accounting import (
 )
 from arc_payables.domain import PAYABLE_INVOICE_STATUSES, USDC_SCALE, InvoiceRecord
 from arc_payables.frappe_adapter import FrappeAccountingConnector, FrappeAdapterError
-from arc_payables.ports import PaymentMapping
-from arc_payables.service import APWorkflow
+from arc_payables.ports import PaymentMapping, Settlement
 from arc_payables.settings import Settings
 
 COMPANY = "Arc Demo Inc"
@@ -808,10 +809,60 @@ def test_entries_are_booked_on_the_day_the_money_moved_not_the_day_of_the_retry(
     assert fee_entries["JV-1"]["posting_date"] == "2026-10-01"
 
 
-def test_the_workflow_reads_the_settlement_day_from_the_payment_record():
-    assert APWorkflow._settlement_date({"settled_at": "2026-10-01T23:30:00+00:00"}) == date(2026, 10, 1)
-    assert APWorkflow._settlement_date({}) is None
-    assert APWorkflow._settlement_date({"settled_at": "not a time"}) is None
+@pytest.mark.parametrize(
+    "zone,booked",
+    [("Asia/Tokyo", "2026-11-01"), ("US/Eastern", "2026-10-31"), (" ", "2026-10-30"), (None, "2026-10-30")],
+)
+def test_entries_are_booked_on_the_day_in_the_configured_time_zone(zone, booked):
+    """The site's day decides the period. Without the setting this server's day, `settled_on`, is used."""
+    entries: dict[str, dict] = {}
+    fee_entries: dict[str, dict] = {}
+    counters = {"create": 0, "submit": 0, "fee_create": 0}
+    handler = _payment_handler(entries, counters, fee_entries=fee_entries)
+    connector = FrappeAccountingConnector(
+        _settings(frappe_time_zone=zone), httpx.Client(transport=httpx.MockTransport(handler))
+    )
+    settlement = Settlement(
+        payment_id="0x" + "01" * 32,
+        transaction_hash="0x" + "ab" * 32,
+        chain_id=5042002,
+        amount_units=250 * USDC_SCALE,
+        fee_units=10_247,
+        settled_on=date(2026, 10, 30),
+        simulated=False,
+        settled_at=datetime(2026, 10, 31, 20, tzinfo=UTC),
+    )
+
+    connector.record_payment(_invoice(), settlement)
+    connector.record_fee(_invoice(), settlement)
+
+    assert entries["PE-1"]["posting_date"] == booked
+    assert fee_entries["JV-1"]["posting_date"] == booked
+
+
+@pytest.mark.parametrize("name", ["Etc/GMT+12", "Etc/GMT-14"])
+def test_the_sites_own_today_is_the_latest_booking_day(name):
+    connector = FrappeAccountingConnector(_settings(frappe_time_zone=name))
+    today = datetime.now(ZoneInfo(name)).date().isoformat()
+    assert connector._ledger_day(None, datetime(2999, 1, 1, tzinfo=UTC)) == today
+
+
+@pytest.mark.parametrize("name", ["Not/AZone", "../etc/passwd", "Berlin"])
+def test_an_unknown_time_zone_stops_the_start_instead_of_an_entry(name):
+    with pytest.raises(ValueError, match="FRAPPE_TIME_ZONE"):
+        _settings(frappe_time_zone=name)
+
+
+def test_old_zone_names_resolve_without_the_systems_zone_files():
+    """The container's system files leave out names such as US/Eastern, which ERPNext sites still use."""
+    import zoneinfo
+
+    assert any(line.startswith("tzdata") for line in requires("arc-payables") or [])
+    zoneinfo.reset_tzpath(to=[])
+    try:
+        assert zoneinfo.ZoneInfo.no_cache("US/Eastern").key == "US/Eastern"
+    finally:
+        zoneinfo.reset_tzpath()
 
 
 def test_a_settlement_date_in_the_future_is_never_posted():

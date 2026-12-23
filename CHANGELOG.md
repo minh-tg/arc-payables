@@ -44,6 +44,19 @@ a release renames that section to the new version.
 
 ### Fixed
 
+- Outside UTC, a payment could be dated a day off. West of UTC, evening payments were left out of the
+  unusual-amount check until midnight. East of UTC, morning payments were booked to the day before,
+  which at the start of a month is the wrong period. The check now uses the server's local day (`TZ`),
+  like due dates, and so do ERPNext entries. If ERPNext runs in another time zone than this server, set
+  the new `FRAPPE_TIME_ZONE` to the one in its System Settings, and entries use that calendar's day.
+- With `RISK_SUPPLIER_RECORD_REVIEW_DAYS` set, a supplier edited minutes ago was not held for review when
+  the accounting system's time zone was already on the next day. The window also reaches one day further
+  back, for an accounting system that is behind.
+- A supplier paid at two wallets on one day could be switched back to the first one without a review. The
+  wallet is now compared with the payment authorized last. For payments made before this version the
+  order is not known, so a supplier paid at more than one wallet needs one review after the upgrade.
+  A payment to such a supplier that was authorized but not sent when you upgrade is held until its permit
+  expires, about seven minutes with the default settings, and its invoice then waits for that review.
 - The queue, the Exceptions screen and `next_actions` told a reviewer to acknowledge and approve an
   invoice that also had a check no approval can clear. They now point at what blocks it, and
   `next_actions` answers `resolve_blocking_evidence` with only the blocking checks.

@@ -23,6 +23,8 @@ from .domain import (
     ScreeningStatus,
     TreasurySnapshot,
     WorkflowState,
+    local_day,
+    recorded_moment,
     retry_backoff_seconds,
     units_to_usdc,
     utcnow,
@@ -898,6 +900,7 @@ class APWorkflow:
             "erp_next_attempt_at": None,
             "erp_status": "PENDING",
             "decision_evidence_hash": fresh_decision.evidence_hash,
+            "authorized_at": utcnow().isoformat(),
             # Who or what authorized this payment: the signed-in person, the credential mode, the
             # worker, or the operator who ran the command. Recorded on the payment and its event.
             "authorized_by": (
@@ -1440,7 +1443,8 @@ class APWorkflow:
             chain_id=int(payment["permit"]["chain_id"]),
             amount_units=int(payment["permit"]["amount_units"]),
             fee_units=fee_units,
-            settled_on=self._settlement_date(payment),
+            settled_on=local_day(payment.get("settled_at")),
+            settled_at=recorded_moment(payment.get("settled_at")),
             simulated=self.settings.payment_provider == "mock",
         )
 
@@ -1563,14 +1567,6 @@ class APWorkflow:
             },
         )
         return "UNCERTAIN" if uncertain else "FAILED"
-
-    @staticmethod
-    def _settlement_date(payment: dict) -> date | None:
-        """The calendar day the payment was confirmed, if the record carries one."""
-        try:
-            return datetime.fromisoformat(str(payment["settled_at"])).date()
-        except (KeyError, ValueError):
-            return None
 
     def _next_writeback_attempt(self, attempts: int) -> str:
         delay = retry_backoff_seconds(

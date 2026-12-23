@@ -26,6 +26,8 @@ from .domain import (
     TreasurySnapshot,
     WorkflowState,
     is_evm_address,
+    local_day,
+    recorded_moment,
     units_to_usdc,
 )
 from .ports import AgentRecommendation, CurrencyConverter
@@ -340,20 +342,7 @@ def _supplier_record_changed_on(value: str | None) -> date | None:
     record, and a plain label in fixtures. An unparseable label is not an age, so a version string
     can never produce a "changed recently" claim.
     """
-    text = str(value or "").strip()
-    if not text:
-        return None
-    try:
-        return datetime.fromisoformat(text.replace("Z", "+00:00")).date()
-    except ValueError:
-        return None
-
-
-def _settled_date(payment: dict) -> date | None:
-    try:
-        return datetime.fromisoformat(str(payment["settled_at"])).date()
-    except (KeyError, TypeError, ValueError):
-        return None
+    return local_day(value)
 
 
 def _settled_amount_units(payment: dict) -> int | None:
@@ -388,14 +377,15 @@ def read_recorded_invoices(store, converter: CurrencyConverter) -> tuple[Recorde
 
 
 def _settled_payment(invoice: InvoiceRecord, payment: dict, converter: CurrencyConverter) -> SettledPayment | None:
-    settled_on = _settled_date(payment)
+    settled_on = local_day(payment.get("settled_at"))
     amount_units = _settled_amount_units(payment)
     if amount_units is None:
         amount_units = converter.settlement_amount_usdc(invoice.amount_units, invoice.currency)
     if settled_on is None or amount_units is None or amount_units <= 0:
         return None
     recipient = (payment.get("permit") or {}).get("recipient")
-    return SettledPayment(invoice.id, invoice.supplier_id, amount_units, settled_on, recipient)
+    authorized_at = recorded_moment(payment.get("authorized_at"))
+    return SettledPayment(invoice.id, invoice.supplier_id, amount_units, settled_on, recipient, authorized_at)
 
 
 def invoice_history(recorded: Iterable[RecordedInvoice], invoice_id: str) -> InvoiceHistory:
@@ -623,9 +613,11 @@ def _supplier_record_changed_check(
     if changed_on is None:
         return None
     age = (today - changed_on).days
-    if age < 0 or age > window:
+    # The accounting system states the time in its own zone, without naming it, so the date can be a day off
+    # either way. An edit made just now must not look like tomorrow's, nor a recent one like an old one.
+    if age < -1 or age > window + 1:
         return None
-    when = "today" if age == 0 else f"{age} day{'s' if age != 1 else ''} ago"
+    when = "today" if age <= 0 else f"{age} day{'s' if age != 1 else ''} ago"
     acknowledged = _human_ack(approval, "supplier_record_changed")
     return PolicyCheck(
         "supplier_record_changed",
@@ -639,12 +631,17 @@ def _supplier_record_changed_check(
 
 
 def _last_paid_wallets(history: InvoiceHistory, supplier_id: str) -> set[str]:
-    """Recipients of this supplier's most recent settled payments (all of that day), lower-cased."""
+    """The recipient of the settled payment to this supplier that was authorized last, lower-cased.
+
+    Payments made before that time was stored are older than any that has it. Among those alone it is every
+    recipient: a confirmation found late is recorded late, so their settlement days do not give the order.
+    """
     paid = [payment for payment in history.settled_payments if payment.supplier_id == supplier_id and payment.recipient]
     if not paid:
         return set()
-    latest = max(payment.settled_on for payment in paid)
-    return {(payment.recipient or "").lower() for payment in paid if payment.settled_on == latest}
+    authorized = [payment.authorized_at for payment in paid if payment.authorized_at is not None]
+    last = [payment for payment in paid if payment.authorized_at == max(authorized)] if authorized else paid
+    return {(payment.recipient or "").lower() for payment in last}
 
 
 def _supplier_wallet_changed_check(supplier, history: InvoiceHistory, approval, wallet_ref: str) -> PolicyCheck | None:
@@ -658,7 +655,7 @@ def _supplier_wallet_changed_check(supplier, history: InvoiceHistory, approval, 
     if not previous:
         return None
     current = (supplier.approved_wallet or "").lower()
-    if current in previous:
+    if previous == {current}:
         return PolicyCheck(
             "supplier_wallet_changed",
             True,
@@ -669,6 +666,9 @@ def _supplier_wallet_changed_check(supplier, history: InvoiceHistory, approval, 
     detail = (
         "A reviewer confirmed the supplier's new wallet."
         if acknowledged
+        else "This supplier was paid at more than one wallet, and which payment came last is not recorded. "
+        "Confirm the wallet with the supplier through a channel you already trust."
+        if current in previous
         else "The trusted wallet differs from the one this supplier was last paid at. Confirm the change "
         "with the supplier through a channel you already trust."
     )
@@ -1133,8 +1133,6 @@ class DeterministicPolicy:
         )
         if reserve_breach and not _human_ack(current_approval, "cash_reserve"):
             missing.append("Human review of the configured cash-reserve breach.")
-
-        from datetime import datetime
 
         age_seconds = (datetime.now(UTC) - treasury.captured_at).total_seconds()
         fresh = 0 <= age_seconds <= self.settings.max_treasury_snapshot_age_seconds
