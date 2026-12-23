@@ -570,7 +570,11 @@ def test_a_number_used_again_years_later_is_accepted_once_the_old_invoice_is_pai
     workflow.approve(invoice_id, {"reviewer": "Ana", "approved": True, "note": "x", "acknowledged_checks": failing})
     workflow.submit_payment(invoice_id)
 
+    growing = _check(empty, header + old + new)
+    assert (growing["ready"], growing["new"], growing["already_imported"]) == (True, 1, 1)
+    assert _check(empty, header + new + old)["ready"]
     assert _import(empty, header + new)["states"] == {"ESCALATED": 1}
+    assert _check(empty, header + old + new)["already_imported"] == 2
     assert _problems(empty, header + new.replace("A1,", "A 1,")) == [(2, "invoice_number")]
 
 
@@ -628,3 +632,13 @@ def test_two_spellings_of_a_number_are_refused_with_a_future_invoice_date_too(em
     assert _problems(empty, header + "".join(rows)) == [(3, "invoice_number")]
     _import(empty, header + rows[0])
     assert _problems(empty, header + rows[1]) == [(2, "invoice_number")]
+
+
+def test_a_list_with_two_spellings_that_are_both_on_record_is_still_accepted(empty):
+    """The second one can get there another way, and refusing the list would not undo that."""
+    rows = [f"{number},N,1.00,{TODAY},,\n" for number in ("A-1", "A1")]
+    store, accounting = empty["store"], empty["workflow"].accounting
+    for row in rows:
+        plan = csv_import.plan_import(store, accounting, HEADER + row, duplicate_window_days=-1)
+        csv_import.run_import(empty["workflow"], accounting, plan)
+    assert _check(empty, HEADER + "".join(rows))["already_imported"] == 2

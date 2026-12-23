@@ -144,12 +144,20 @@ class _Similar:
     number: str
     recent: bool
     paid: bool = False
+    imported: bool = False
     line: int = 0
 
 
-def _clash(is_recent: bool, others: list[_Similar]) -> _Similar | None:
-    """The invoice that this one cannot be payable next to, because the duplicate check would hold one of them."""
-    return next((other for other in others if other.recent or (is_recent and not other.paid)), None)
+def _clash(this: _Similar, others: list[_Similar]) -> _Similar | None:
+    """The invoice that this one cannot be payable next to, because the duplicate check would hold one of them.
+
+    It holds an unpaid invoice when the other one is recent. Two that are both imported are past refusing.
+    """
+    for other in others:
+        held = (other.recent and not this.paid) or (this.recent and not other.paid)
+        if held and not (this.imported and other.imported):
+            return other
+    return None
 
 
 def _digest(*parts: str) -> str:
@@ -298,11 +306,17 @@ def plan_import(
     # Unpaid and paid invoices by number, whatever its spelling, as the duplicate check compares them. The check
     # holds an invoice for good when the other one is recent, so of two unpaid ones it can be the older.
     similar: dict[tuple[str, str], list[_Similar]] = {}
-    for known_invoice, state, payment in captured:
+    paid_ids = {
+        known_invoice.id
+        for known_invoice, _state, payment in captured
+        if payment is not None and payment.get("state") != WorkflowState.FAILED.value
+    }
+    for known_invoice, state, _payment in captured:
         if state.upper() in DUPLICATE_LIVE_STATES:
-            paid = payment is not None and payment.get("state") != WorkflowState.FAILED.value
             similar.setdefault(_invoice_key(known_invoice.supplier_id, known_invoice.invoice_number), []).append(
-                _Similar(known_invoice.invoice_number, recent(known_invoice.invoice_date), paid)
+                _Similar(
+                    known_invoice.invoice_number, recent(known_invoice.invoice_date), paid=known_invoice.id in paid_ids
+                )
             )
     imported = {known_invoice.purchase_invoice_id for known_invoice, _state, _payment in captured}
     for item in payables:
@@ -371,22 +385,28 @@ def plan_import(
         lines[supplier_id, number] = line
         key = _invoice_key(supplier_id, number)
         payable = accounting.payable(external_id)
-        is_recent = recent(date.fromisoformat(payable["invoice_date"]) if payable else invoice_date or min(today, due))
-        same_number = spellings.setdefault(key, [])
-        clash = _clash(is_recent, same_number)
-        same_number.append(_Similar(number, is_recent, line=line))
-        if clash:
-            problem("invoice_number", f"Line {clash.line} has this number as {clash.number}. {LEAVE_ONE_OUT}")
-            continue
         # An earlier import can have another number by now, because linking it adopts the number of the payable.
         earlier = store.invoice_created_with(intake_key(external_id))
         invoice = earlier or store.find_invoice_by_number(supplier_id, number)
+        this = _Similar(
+            number,
+            recent(date.fromisoformat(payable["invoice_date"]) if payable else invoice_date or min(today, due)),
+            paid=invoice is not None and invoice.id in paid_ids,
+            imported=invoice is not None,
+            line=line,
+        )
+        same_number = spellings.setdefault(key, [])
+        clash = _clash(this, same_number)
+        same_number.append(this)
+        if clash:
+            problem("invoice_number", f"Line {clash.line} has this number as {clash.number}. {LEAVE_ONE_OUT}")
+            continue
         other_id = in_ledger.get((supplier_id, number), external_id)
         if payable is None and other_id != external_id:
             problem("invoice_number", f"The simulated accounting system already has this invoice, as {other_id}.")
         elif invoice and invoice is not earlier and invoice.purchase_invoice_id != external_id:
             problem("invoice_number", "This supplier already has an invoice with this number.")
-        elif invoice is None and payable is None and (existing := _clash(is_recent, similar.get(key, []))):
+        elif invoice is None and payable is None and (existing := _clash(this, similar.get(key, []))):
             problem("invoice_number", f"This supplier already has this number, as {existing.number}. {LEAVE_ONE_OUT}")
         if payable and payable["currency"] != plan.currency:
             problem("amount", f"This invoice was imported before in {payable['currency']}, not in {plan.currency}.")
