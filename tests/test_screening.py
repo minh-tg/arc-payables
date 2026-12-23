@@ -941,6 +941,95 @@ def test_a_rejection_that_arrives_during_a_recheck_stands(monkeypatch):
         assert store.get_state(invoice_id) == "HELD"
 
 
+REJECTION = {**ACCEPT_MATCH, "approved": False, "acknowledged_checks": []}
+
+
+@pytest.mark.parametrize("afterwards", ["supplier clears", "match stands", "policy relaxed"])
+def test_a_rejected_invoice_is_not_paid_or_reopened_by_a_payment_request(afterwards):
+    with TemporaryDirectory() as tmp:
+        settings, store, payment, workflow, invoice_id = _reviewable_match(tmp)
+        workflow.approve(invoice_id, ACCEPT_MATCH)
+        settings.screening_positive_match_policy = "block"
+        workflow.approve(invoice_id, REJECTION)
+        if afterwards == "supplier clears":
+            workflow.screener = _StubScreener(_result(ScreeningStatus.CLEAR))
+        elif afterwards == "policy relaxed":
+            settings.screening_positive_match_policy = "review"
+
+        for _ in range(2):
+            with pytest.raises(WorkflowError) as refused:
+                workflow.submit_payment(invoice_id)
+            assert refused.value.code == "payment_not_eligible"
+            _pass_alerts(workflow)
+
+        assert store.get_state(invoice_id) == "HELD"
+        assert store.get_payment(invoice_id) is None
+        assert store.get_decision(invoice_id)["action"] == "ESCALATE", "what the reviewer rejected"
+
+
+def test_the_worker_leaves_a_rejected_invoice_alone_until_a_person_evaluates_it_again():
+    with TemporaryDirectory() as tmp:
+        settings, store, payment, workflow, invoice_id = _reviewable_match(tmp)
+        workflow.approve(invoice_id, REJECTION)
+        workflow.screener = _StubScreener(_result(ScreeningStatus.CLEAR))
+
+        for _ in range(2):
+            _pass_alerts(workflow)
+        assert store.get_state(invoice_id) == "HELD"
+        assert store.case_row(invoice_id)["status"] == "open"
+
+        assert workflow.evaluate(invoice_id)["state"] == "ELIGIBLE"
+        workflow.submit_payment(invoice_id)
+        assert payment.submission_calls == 1
+
+
+@pytest.mark.parametrize("running", ["evaluate", "submit_payment"])
+def test_a_rejection_that_arrives_during_an_evaluation_or_payment_check_stands(running, monkeypatch):
+    with TemporaryDirectory() as tmp:
+        settings, store, payment, workflow, invoice_id = _reviewable_match(tmp)
+        workflow.approve(invoice_id, ACCEPT_MATCH)
+        settings.screening_positive_match_policy = "block"
+        load = workflow._load_context
+
+        def rejected_meanwhile(invoice):
+            monkeypatch.setattr(workflow, "_load_context", load)
+            workflow.approve(invoice_id, REJECTION)
+            workflow.screener = _StubScreener(_result(ScreeningStatus.CLEAR))
+            return load(invoice)
+
+        monkeypatch.setattr(workflow, "_load_context", rejected_meanwhile)
+        if running == "evaluate":
+            workflow.evaluate(invoice_id)
+        else:
+            with pytest.raises(WorkflowError):
+                workflow.submit_payment(invoice_id)
+
+        assert store.get_state(invoice_id) == "HELD"
+        assert store.get_payment(invoice_id) is None
+
+
+def test_the_do_not_pay_alert_is_not_dropped_as_a_repeat_of_an_earlier_one():
+    from arc_payables import worker
+    from arc_payables.alerting import WebhookSink
+
+    with TemporaryDirectory() as tmp:
+        settings, store, payment, workflow, invoice_id = _workflow(tmp, _result(ScreeningStatus.INCONCLUSIVE))
+        posted: list[str] = []
+        sink = WebhookSink(
+            "https://alerts.example.test",
+            poster=lambda _url, body: posted.extend(a["summary"] for a in body["alerts"] if "is held" in a["summary"]),
+        )
+        workflow.evaluate(invoice_id)
+        worker.run_pass(workflow, rescreen=False, alerts_sink=sink)
+        assert len(posted) == 1 and "do not pay" not in posted[0]
+
+        workflow.screener = _StubScreener(_result(ScreeningStatus.FLAGGED))
+        for _ in range(2):
+            worker.run_pass(workflow, rescreen=False, alerts_sink=sink)
+
+        assert len(posted) == 2 and "do not pay" in posted[1]
+
+
 @pytest.mark.parametrize("stopped_at", ["replace_case", "case lost before this version"])
 def test_a_recorded_match_whose_case_was_never_updated_still_alerts(stopped_at, monkeypatch):
     with TemporaryDirectory() as tmp:

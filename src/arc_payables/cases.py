@@ -345,7 +345,8 @@ def case_alert(case: dict[str, Any], items: list[dict[str, Any]], invoice_number
             "invoice_number": invoice_number,
             "items": [{"check_code": item["check_code"], "source_id": item["source_id"]} for item in items],
         },
-        key=f"exception_case:{case['invoice_id']}",
+        # Its own key, or a sink that sends each key once an hour drops it as a repeat of the last request.
+        key=f"exception_case:{case['invoice_id']}" + (":do_not_pay" if matches else ""),
     )
 
 

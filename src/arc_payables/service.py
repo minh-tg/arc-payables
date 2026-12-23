@@ -224,6 +224,7 @@ class APWorkflow:
     def evaluate(self, invoice_id: str) -> dict[str, Any]:
         invoice = self._invoice_or_404(invoice_id)
         self.store.set_state(invoice_id, WorkflowState.EVIDENCE_CHECKING.value, "EVIDENCE_CHECKING_STARTED", {})
+        position = self.store.review_position(invoice_id)
         try:
             context = self._load_context(invoice)
             decision = self._decide_now(invoice, context)
@@ -241,7 +242,7 @@ class APWorkflow:
                 "evidence_unavailable",
                 "Required accounting or treasury evidence is unavailable; payment remains blocked.",
             ) from exc
-        self._record_decision(invoice, decision, context)
+        self._record_unless_rejected(invoice, decision, context, position)
         return self.get_invoice(invoice_id)
 
     def _decide_now(self, invoice: InvoiceRecord, context: dict[str, Any]) -> Decision:
@@ -265,6 +266,22 @@ class APWorkflow:
         payment = self.store.get_payment(invoice.id)
         if payment and payment.get("needs_evaluation") and payment.get("state") == WorkflowState.FAILED.value:
             self.store.mark_payment_evaluated(invoice.id, payment["payment_id"])
+
+    def _record_unless_rejected(
+        self, invoice: InvoiceRecord, decision: Any, context: dict[str, Any], position: tuple[str | None, str | None]
+    ) -> None:
+        """Store a decision, unless a reviewer rejected the invoice after `position` was read."""
+        try:
+            self._record_decision(invoice, decision, context, unchanged_since=position)
+        except InvoiceMovedOn:
+            if not self._rejected(invoice.id):
+                self._record_decision(invoice, decision, context)
+
+    def _rejected(self, invoice_id: str) -> bool:
+        """Whether a reviewer's rejection is the last word on this invoice. Evaluating it again ends that."""
+        approvals = self.store.get_approval(invoice_id) or []
+        held = self.store.get_state(invoice_id) == WorkflowState.HELD.value
+        return bool(held and approvals and not approvals[-1].get("approved"))
 
     def _sync_case(self, invoice: InvoiceRecord, decision: dict[str, Any]) -> None:
         """Keep the invoice's case file in step with the decision that was just recorded.
@@ -377,6 +394,8 @@ class APWorkflow:
         payment = self.store.get_payment(invoice_id)
         if payment is not None and payment.get("state") != WorkflowState.FAILED.value:
             return False
+        if self._rejected(invoice_id):
+            return False
         case = self.store.case_row(invoice_id)
         return case is None or case["status"] != OPEN or not _forbids_payment(self.store.case_items(invoice_id))
 
@@ -393,9 +412,7 @@ class APWorkflow:
         if not self._match_withdrawn(invoice_id, decision):
             return False
         # A rejected invoice is not going to be paid. Evaluating it would put it back in front of a reviewer.
-        approvals = self.store.get_approval(invoice_id) or []
-        held = self.store.get_state(invoice_id) == WorkflowState.HELD.value
-        return not (held and approvals and not approvals[-1].get("approved"))
+        return not self._rejected(invoice_id)
 
     def recheck_case(self, invoice_id: str) -> dict[str, Any]:
         """Re-read the evidence behind an open case, and re-evaluate only when it changed.
@@ -417,6 +434,12 @@ class APWorkflow:
         # Read first. The evidence takes a few requests, and a reviewer can decide while they run.
         position = self.store.review_position(invoice_id)
         case = self.store.case_row(invoice_id)
+        if self._rejected(invoice_id):
+            # Only a person asking to evaluate it again reopens a rejection. Doing it here could make the
+            # invoice payable, and an automatic payment would follow without anyone having agreed to it.
+            if case is not None and case["status"] == OPEN:
+                self.store.set_case_checked(invoice_id)
+            return {"changed": False, "status": case["status"] if case else None, "action": None}
         stored = self.store.get_decision(invoice_id)
         payment = self.store.get_payment(invoice_id) or {}
         due = self._behind_screening_policy(invoice_id, stored) or (
@@ -571,6 +594,16 @@ class APWorkflow:
                 403, "reviewer_revoked", "Reviewer access changed before approval was recorded."
             ) from exc
         if not record["approved"]:
+            if decision != self.store.get_decision(invoice_id):
+                # The stored decision still said to pay. Left in place, it would let the invoice be paid
+                # once the match clears, so it is replaced by the one the reviewer saw and rejected.
+                self.store.save_evaluation(
+                    invoice_id,
+                    decision,
+                    WorkflowState.HELD.value,
+                    self.store.get_evidence_snapshot(invoice_id) or {},
+                )
+                self._sync_case(self._invoice_or_404(invoice_id), decision)
             self.store.set_state(
                 invoice_id, WorkflowState.HELD.value, "HUMAN_REJECTED", {"reviewer": record["reviewer"]}
             )
@@ -723,6 +756,11 @@ class APWorkflow:
         # Read before external evidence. The atomic authorization write checks this revision
         # so concurrent requests cannot spend two obligations against the same old balance.
         authorization_revision = self.store.payment_authorization_revision()
+        position = self.store.review_position(invoice_id)
+        if self._rejected(invoice_id):
+            raise WorkflowError(
+                409, "payment_not_eligible", "A reviewer rejected this invoice. Evaluate it again before paying it."
+            )
         prior_decision = self.store.get_decision(invoice_id)
         prior_snapshot = self.store.get_evidence_snapshot(invoice_id)
         if not prior_decision or not prior_snapshot:
@@ -755,7 +793,7 @@ class APWorkflow:
             concurrent = self._raced_payment(invoice, replaces)
             if concurrent is not None:
                 return concurrent
-            self._record_decision(invoice, fresh_decision, context)
+            self._record_unless_rejected(invoice, fresh_decision, context, position)
             raise WorkflowError(
                 409,
                 "invoice_changed_after_evaluation",
@@ -768,14 +806,14 @@ class APWorkflow:
             concurrent = self._raced_payment(invoice, replaces)
             if concurrent is not None:
                 return concurrent
-            self._record_decision(invoice, fresh_decision, context)
+            self._record_unless_rejected(invoice, fresh_decision, context, position)
             raise WorkflowError(
                 409,
                 "evidence_changed_after_evaluation",
                 "Material evidence changed after evaluation; review the updated decision before payment.",
             )
         if fresh_decision.action != DecisionAction.PAY_NOW:
-            self._record_decision(invoice, fresh_decision, context)
+            self._record_unless_rejected(invoice, fresh_decision, context, position)
             raise WorkflowError(409, "payment_not_eligible", "Fresh deterministic policy checks do not permit payment.")
 
         supplier = context["accounting"].supplier

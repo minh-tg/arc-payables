@@ -57,6 +57,9 @@ a release renames that section to the new version.
   reopens their cases and sends the alert.
 - A payment that was refused because the evidence had changed left the invoice without an exception
   case, so no alert was sent. It now opens one, as an evaluation does.
+- A rejected invoice stays rejected until a person evaluates it again. The worker used to evaluate it
+  as soon as its evidence changed, which could make it payable again and, with automatic payments on,
+  pay it.
 - An authorized payment with no transaction on record was sent again without a new check, even if
   its supplier had been flagged or put on hold, or the invoice paid by hand, in the meantime. It now
   has to pass the policy again, apart from timing and the cash reserve. If it does not, it is withheld,
