@@ -38,6 +38,7 @@ EXCLUDED_NOT_ELIGIBLE = "not_payable_now"
 EXCLUDED_BELOW_RESERVE = "would_breach_the_reserve_floor"
 EXCLUDED_EVIDENCE_UNAVAILABLE = "evidence_unavailable"
 EXCLUDED_RETRY_REQUIRES_PERSON = "retry_requires_person"
+EXCLUDED_REJECTED = "rejected_by_reviewer"
 
 DISCOUNT_RANK_WINDOW_DAYS = 3
 DUE_IMMINENT_DAYS = 1
@@ -234,6 +235,17 @@ class PaymentPrioritiser:
                 prior = self.workflow.store.get_decision(invoice.id) or {}
                 if state != WorkflowState.ELIGIBLE.value or prior.get("action") != DecisionAction.PAY_NOW.value:
                     continue
+            if invoice.id not in approvals and self.workflow.rejected(invoice.id):
+                # Whatever the evidence says now, nothing pays it until a person takes the rejection back.
+                if not self.worker_only:
+                    blocked.append(
+                        _blocked(
+                            invoice,
+                            EXCLUDED_REJECTED,
+                            "A reviewer rejected this invoice. A person has to evaluate it again before it can be paid.",
+                        )
+                    )
+                continue
             try:
                 context = self.workflow._load_context(invoice)
             except WorkflowError as exc:

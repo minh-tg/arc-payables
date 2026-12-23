@@ -992,9 +992,11 @@ class SQLiteEvidenceStore:
         *,
         expected_payment_id: str | None = None,
         unchanged_since: dict | None = None,
+        reviewed_as: tuple[str | None, str | None] | None = None,
     ) -> None:
         """Merge `updates` into the invoice's payment. `unchanged_since` is the payment as the caller read
-        it: the write is refused if another request has moved that payment on in the meantime."""
+        it: the write is refused if another request has moved that payment on in the meantime. `reviewed_as`
+        is a review_position() read earlier, and refuses the write if a reviewer has decided since."""
         with self._connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
             try:
@@ -1009,6 +1011,8 @@ class SQLiteEvidenceStore:
                 record = json.loads(row["record_json"])
                 if unchanged_since is not None and payment_progress(record) != payment_progress(unchanged_since):
                     raise PaymentAttemptChanged("Another request moved this payment on before this update")
+                if reviewed_as is not None and self._review_position(connection, invoice_id)[1] != reviewed_as[1]:
+                    raise PaymentAttemptChanged("A reviewer decided on the invoice before this update")
                 record.update(updates)
                 record["state"] = state
                 connection.execute(

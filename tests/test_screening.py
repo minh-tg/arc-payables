@@ -1023,6 +1023,57 @@ def test_an_unsent_payment_does_not_go_out_after_its_invoice_was_rejected():
         assert store.get_payment(invoice_id)["withheld_reason"] == "WITHHELD_REJECTED"
 
 
+def test_a_rejection_that_lands_just_before_the_resend_stops_it(monkeypatch):
+    with TemporaryDirectory() as tmp:
+        settings, store, payment, workflow, invoice_id = _withheld(tmp)
+        settings.screening_positive_match_policy = "review"
+        workflow.evaluate(invoice_id)
+        workflow.screener = _StubScreener(_result(ScreeningStatus.CLEAR))
+        sent = payment.submission_calls
+        update = store.update_payment
+
+        def rejected_first(*args, **kwargs):
+            monkeypatch.setattr(store, "update_payment", update)
+            assert args[3] == "PERMIT_RESEND_STARTED"
+            workflow.approve(invoice_id, REJECTION)
+            return update(*args, **kwargs)
+
+        monkeypatch.setattr(store, "update_payment", rejected_first)
+        workflow.submit_payment(invoice_id)
+        workflow.submit_payment(invoice_id)
+
+        assert payment.submission_calls == sent
+        assert store.get_payment(invoice_id)["withheld_reason"] == "WITHHELD_REJECTED"
+
+
+def test_a_rejection_taken_back_before_the_payment_closes_still_gets_its_case():
+    with TemporaryDirectory() as tmp:
+        settings, store, payment, workflow, invoice_id = _withheld_then_rejected(tmp)
+        workflow.evaluate(invoice_id)
+        _expire(settings, store, invoice_id)
+
+        assert len(_pass_alerts(workflow)) == 1
+        assert store.get_payment(invoice_id)["state"] == "FAILED"
+        assert store.case_row(invoice_id)["status"] == "open"
+
+
+def test_a_rejected_invoice_is_not_planned_or_forecast_as_payable():
+    from arc_payables.prioritisation import PaymentPrioritiser
+
+    with TemporaryDirectory() as tmp:
+        settings, store, payment, workflow, invoice_id = _reviewable_match(tmp)
+        workflow.approve(invoice_id, REJECTION)
+        workflow.screener = _StubScreener(_result(ScreeningStatus.CLEAR))
+
+        plan = PaymentPrioritiser(workflow).plan()
+        assert invoice_id not in [entry.invoice_id for entry in plan.ordered]
+        (entry,) = [entry for entry in plan.excluded if entry.invoice_id == invoice_id]
+        assert "rejected_by_reviewer" in entry.reasons and "evaluate it again" in entry.reason
+
+        workflow.evaluate(invoice_id)
+        assert invoice_id in [entry.invoice_id for entry in PaymentPrioritiser(workflow).plan().ordered]
+
+
 def test_a_rejected_invoice_whose_payment_closed_takes_no_action_from_every_pass():
     with TemporaryDirectory() as tmp:
         settings, store, payment, workflow, invoice_id = _withheld_then_rejected(tmp)
