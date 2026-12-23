@@ -52,6 +52,9 @@ a release renames that section to the new version.
 
 ### Fixed
 
+- A supplier wallet that is the deployment's own paying wallet, payment guard or token address is refused
+  before the payment is authorized, with 409 `payee_is_own_address`. The payment used to be authorized
+  first and then stayed in reconciliation.
 - The duplicate check skipped invoices dated in the future, so one bill recorded under two spellings of its
   number, such as `INV-1` and `INV-001`, could be paid twice. Both are now held.
 - Outside UTC, a payment could be dated a day off. West of UTC, evening payments were left out of the

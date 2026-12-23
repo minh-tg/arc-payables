@@ -728,6 +728,12 @@ class APWorkflow:
             return self.get_invoice(invoice_id)
         return self.evaluate(invoice_id)
 
+    def own_addresses(self) -> frozenset[str]:
+        """Addresses that can never be a supplier's: the paying wallet, the guard and the token, in lower case."""
+        provider = self.payment_provider
+        found = (getattr(provider, "wallet_address", None), getattr(provider, "guard_address", None))
+        return frozenset(address.lower() for address in (*found, self.settings.network.usdc) if address)
+
     def link_to_purchase_invoice(self, invoice_id: str, purchase_invoice_id: str, reviewer: str) -> dict[str, Any]:
         """Match a captured invoice to an ERPNext payable record.
 
@@ -947,6 +953,14 @@ class APWorkflow:
         if not payer or not guard:
             raise WorkflowError(
                 503, "payment_provider_not_configured", "Payment provider is not configured for an authorized payment."
+            )
+        if supplier.approved_wallet.lower() in self.own_addresses():
+            # The provider refuses it too, but only after the authorization, which would leave the payment stuck.
+            raise WorkflowError(
+                409,
+                "payee_is_own_address",
+                "The supplier's wallet is this deployment's own paying wallet, payment guard or token address. "
+                "Correct it in the accounting system, then evaluate the invoice again.",
             )
         # 32 bytes: the permit field and the guard's replay mapping are bytes32. A shorter id
         # would be implicitly padded by the ABI encoder, which hides a layout mistake.
