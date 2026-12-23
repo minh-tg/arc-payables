@@ -191,6 +191,55 @@ def test_an_approval_right_before_an_evaluation_starts_does_not_leave_it_checkin
     assert store.get_state(invoice_id) == ("NEEDS_RECONCILIATION" if fails else "ELIGIBLE")
 
 
+def test_a_late_evaluation_leaves_a_paid_invoice_paid_when_the_evidence_cannot_be_read(escalated, monkeypatch):
+    workflow, store, invoice_id = escalated["workflow"], escalated["store"], escalated["legitimate_id"]
+    decide = workflow._decide_now
+
+    def unreachable(*_args):
+        raise RuntimeError("ERPNext does not answer")
+
+    def slow(invoice, context):
+        decision = decide(invoice, context)
+        monkeypatch.setattr(workflow, "_decide_now", decide)
+        assert workflow.approve(invoice_id, escalated["approval"])["state"] == "ELIGIBLE"
+        workflow.submit_payment(invoice_id)
+        assert store.get_state(invoice_id) == "ERP_RECORDED"
+        monkeypatch.setattr(workflow, "_load_context", unreachable)
+        return decision
+
+    monkeypatch.setattr(workflow, "_decide_now", slow)
+    with pytest.raises(WorkflowError) as failed:
+        workflow.evaluate(invoice_id)
+
+    assert failed.value.code == "evidence_unavailable"
+    assert store.get_state(invoice_id) == "ERP_RECORDED"
+
+
+def test_a_payment_request_records_the_problem_it_found_although_a_review_overtook_it(escalated, monkeypatch):
+    workflow, store, invoice_id = escalated["workflow"], escalated["store"], escalated["legitimate_id"]
+    escalated["settings"].max_invoice_usdc = Decimal("100000")
+    assert workflow.evaluate(invoice_id)["state"] == "ELIGIBLE"
+    load = workflow._load_context
+
+    def overtaken(invoice):
+        monkeypatch.setattr(workflow, "_load_context", load)
+        escalated["settings"].max_invoice_usdc = Decimal("1")
+        assert workflow.evaluate(invoice_id)["state"] == "ESCALATED"
+        assert workflow.approve(invoice_id, escalated["approval"])["state"] == "ELIGIBLE"
+        supplier = store.get_supplier_fixture(invoice.supplier_id)
+        store.seed_fixture("supplier", invoice.supplier_id, {**supplier, "wallet_verified": False})
+        return load(invoice)
+
+    monkeypatch.setattr(workflow, "_load_context", overtaken)
+    with pytest.raises(WorkflowError) as refused:
+        workflow.submit_payment(invoice_id)
+
+    assert refused.value.status_code == 409
+    assert store.get_payment(invoice_id) is None
+    assert store.get_state(invoice_id) == "HELD"
+    assert store.case_row(invoice_id)["status"] == "open"
+
+
 def test_linking_does_not_take_a_rejection_back(rejected):
     store, invoice_id = rejected["store"], rejected["legitimate_id"]
     linked = store.get_invoice(invoice_id)

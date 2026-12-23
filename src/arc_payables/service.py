@@ -254,10 +254,7 @@ class APWorkflow:
                 "evidence_unavailable",
                 "Required accounting or treasury evidence is unavailable; payment remains blocked.",
             ) from exc
-        if not self._record_unless_reviewed(invoice, decision, context, position):
-            # Decide again with that review. The evaluation it brought may have failed, or have finished
-            # before the state was set above. A rejected invoice comes back as it is.
-            return self.evaluate(invoice_id, keep_rejection=True)
+        self._record_with_reviews(invoice, decision, context, position)
         return self.get_invoice(invoice_id)
 
     def _decide_now(self, invoice: InvoiceRecord, context: dict[str, Any]) -> Decision:
@@ -288,20 +285,40 @@ class APWorkflow:
         if payment and payment.get("needs_evaluation") and payment.get("state") == WorkflowState.FAILED.value:
             self.store.mark_payment_evaluated(invoice.id, payment["payment_id"])
 
-    def _record_unless_reviewed(
+    def _record_with_reviews(
         self, invoice: InvoiceRecord, decision: Any, context: dict[str, Any], position: ReviewPosition
-    ) -> bool:
-        """Store a decision, unless a person reviewed the invoice after `position` was read."""
-        reviews = position.reviews
+    ) -> None:
+        """Store a decision made since `position` was read.
+
+        A person can review the invoice in that time. If that rejected it, the rejection stands and nothing is
+        stored. After any other review the decision is out of date, so it is made again on fresh evidence.
+        The state is left alone meanwhile, because the invoice can be payable or paid by then.
+        """
+        started = position
         while True:
             try:
                 self._record_decision(invoice, decision, context, unchanged_since=position)
-                return True
+                return
             except InvoiceMovedOn:
-                # Read again before asking, so a review that lands after the answer refuses the next write.
-                position = self.store.review_position(invoice.id)
-                if self._reviewed_since(invoice.id, reviews):
-                    return False
+                reviews, position = position.reviews, self.store.review_position(invoice.id)
+            if position.reviews == reviews:
+                continue
+            if self.rejected(invoice.id):
+                self.store.restore_rejection(invoice.id)
+                return
+            invoice = self._invoice_or_404(invoice.id)
+            try:
+                context = self._load_context(invoice)
+                decision = self._decide_now(invoice, context)
+            except WorkflowError:
+                raise
+            except Exception as exc:
+                self._evaluation_failed(invoice.id, "EVIDENCE_CHECKING_FAILED", exc, started)
+                raise WorkflowError(
+                    503,
+                    "evidence_unavailable",
+                    "A review changed this invoice, and the evidence to evaluate it again is unavailable.",
+                ) from exc
 
     def rejected(self, invoice_id: str) -> bool:
         """Whether a reviewer's rejection is the last word on this invoice.
@@ -353,22 +370,12 @@ class APWorkflow:
             ) from exc
         return self.get_invoice(invoice_id)
 
-    def _reviewed_since(self, invoice_id: str, reviews: str | None) -> bool:
-        """Whether a person reviewed the invoice after `reviews` was read. What was decided before that no
-        longer counts. If the review is a rejection that still stands, the invoice is held again."""
-        now = self.store.review_position(invoice_id)
-        if now.reviews == reviews:
-            return False
-        if now.state == WorkflowState.EVIDENCE_CHECKING.value:
-            # An evaluation started before the rejection was recorded can have taken its place in the state.
-            self.store.restore_rejection(invoice_id)
-        return True
-
     def _evaluation_failed(self, invoice_id: str, event: str, error: Exception, position: ReviewPosition) -> None:
         """Mark an invoice whose evidence could not be read, unless a review has given it another result."""
-        reviewed = self._reviewed_since(invoice_id, position.reviews)
-        if reviewed and self.store.get_state(invoice_id) != WorkflowState.EVIDENCE_CHECKING.value:
-            return
+        if self.store.review_position(invoice_id).reviews != position.reviews:
+            self.store.restore_rejection(invoice_id)
+            if self.store.get_state(invoice_id) != WorkflowState.EVIDENCE_CHECKING.value:
+                return
         self.store.set_state(
             invoice_id, WorkflowState.NEEDS_RECONCILIATION.value, event, {"error_type": type(error).__name__}
         )
@@ -889,7 +896,7 @@ class APWorkflow:
             concurrent = self._raced_payment(invoice, replaces)
             if concurrent is not None:
                 return concurrent
-            self._record_unless_reviewed(invoice, fresh_decision, context, position)
+            self._record_with_reviews(invoice, fresh_decision, context, position)
             raise WorkflowError(
                 409,
                 "invoice_changed_after_evaluation",
@@ -902,14 +909,14 @@ class APWorkflow:
             concurrent = self._raced_payment(invoice, replaces)
             if concurrent is not None:
                 return concurrent
-            self._record_unless_reviewed(invoice, fresh_decision, context, position)
+            self._record_with_reviews(invoice, fresh_decision, context, position)
             raise WorkflowError(
                 409,
                 "evidence_changed_after_evaluation",
                 "Material evidence changed after evaluation; review the updated decision before payment.",
             )
         if fresh_decision.action != DecisionAction.PAY_NOW:
-            self._record_unless_reviewed(invoice, fresh_decision, context, position)
+            self._record_with_reviews(invoice, fresh_decision, context, position)
             raise WorkflowError(409, "payment_not_eligible", "Fresh deterministic policy checks do not permit payment.")
 
         supplier = context["accounting"].supplier

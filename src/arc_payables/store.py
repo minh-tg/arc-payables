@@ -687,7 +687,7 @@ class SQLiteEvidenceStore:
         return WorkflowState.HELD.value
 
     def restore_rejection(self, invoice_id: str) -> None:
-        """Hold a rejected invoice again after an evaluation took its place in the state."""
+        """Hold a rejected invoice again if an evaluation took its place in the state. Otherwise do nothing."""
         with self._connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
             checking = self._state(connection, invoice_id) == WorkflowState.EVIDENCE_CHECKING.value
