@@ -51,7 +51,8 @@ from .store import (
     invoice_to_dict,
 )
 
-#: Why an authorized payment that never went out is not sent now, by the failure code it is stored with.
+#: Why an authorized payment with no transaction on record is not sent again, by its `withheld_reason`.
+#: A send that timed out can still settle, so none of these may claim that it was never sent.
 WITHHELD_SCREENING = "WITHHELD_SCREENING"
 WITHHELD_WALLET_CHANGED = "WITHHELD_WALLET_CHANGED"
 WITHHELD_CHECK_UNAVAILABLE = "WITHHELD_CHECK_UNAVAILABLE"
@@ -59,16 +60,25 @@ WITHHELD_CHECKS_FAILED = "WITHHELD_CHECKS_FAILED"
 #: Checks an unsent payment does not have to pass again. When to pay was settled when it was authorized,
 #: and so was the reserve, with this payment's amount counted.
 NOT_ASKED_BEFORE_A_RESEND = {"payment_timing", "cash_reserve", "treasury_fresh"}
+_WITHHELD_OUTLOOK = (
+    " No transaction has been seen for it, but one sent earlier can still settle, so do not pay it another way "
+    "until this payment closes. That happens when its authorization expires."
+)
 WITHHELD_REASONS = {
-    WITHHELD_SCREENING: "Do not pay. This payment was authorized but not sent, because its supplier no longer passes "
-    "screening. It closes when its authorization expires.",
-    WITHHELD_WALLET_CHANGED: "This payment was authorized but not sent, because the supplier's wallet has changed since. "
-    "It closes when its authorization expires, and can then be authorized again for the new wallet.",
-    WITHHELD_CHECKS_FAILED: "Do not pay. This payment was authorized but not sent, because the invoice or its supplier no "
-    "longer passes a check it passed then. It closes when its authorization expires, and the invoice then says which.",
-    WITHHELD_CHECK_UNAVAILABLE: "This payment was authorized but not sent, because the supplier could not be screened "
-    "again. It is retried until its authorization expires. Check the accounting and screening connections.",
+    WITHHELD_SCREENING: "Do not pay. This payment is on hold, because its supplier no longer passes screening."
+    + _WITHHELD_OUTLOOK,
+    WITHHELD_WALLET_CHANGED: "This payment is on hold, because the supplier's wallet has changed since it was "
+    "authorized." + _WITHHELD_OUTLOOK + " It can then be authorized again for the new wallet.",
+    WITHHELD_CHECKS_FAILED: "Do not pay. This payment is on hold, because the invoice or its supplier no longer "
+    "passes a check it passed when it was authorized." + _WITHHELD_OUTLOOK + " The invoice then says which check.",
+    WITHHELD_CHECK_UNAVAILABLE: "This payment is on hold, because the invoice and its supplier could not be checked again. "
+    "It is retried until its authorization expires. Check the accounting and screening connections."
+    + _WITHHELD_OUTLOOK,
 }
+
+
+#: States an unpaid invoice reaches without needing anyone. A match that starts to block ends them.
+UNDECIDED_BY_A_PERSON = {WorkflowState.ELIGIBLE.value, WorkflowState.WAITING.value}
 
 
 class WorkflowError(RuntimeError):
@@ -872,7 +882,7 @@ class APWorkflow:
 
         Answers from the provider can arrive late. A failed attempt can be replaced in the meantime,
         and an answer about the old one must never land on the new one. Any answer also ends the claim
-        that the payment was withheld and not sent, unless the caller repeats it.
+        that the payment is withheld, unless the caller repeats it.
         """
         updates = {"withheld_reason": None, **updates}
         self.store.update_payment(
@@ -1051,7 +1061,7 @@ class APWorkflow:
                     unchanged_since=payment,
                 )
                 return self.get_invoice(invoice.id)
-            # Recorded before it is sent. If the process stops in between, "not sent" would be a guess.
+            # Recorded before it is sent, so that a process that stops in between leaves no reason behind.
             self.store.update_payment(
                 invoice.id,
                 {
@@ -1484,10 +1494,12 @@ class APWorkflow:
         if not decision or (payment is not None and payment.get("state") != WorkflowState.FAILED.value):
             return decision
         effective = {**decision, "policy_checks": _current_checks(decision, self.settings)}
-        if effective.get("action") == DecisionAction.PAY_NOW.value and _match_stands(effective["policy_checks"]):
-            # An accepted match that no longer counts. The worker evaluates the invoice again; until then
-            # nobody must see an instruction to pay next to the check that forbids it.
-            effective |= {"action": DecisionAction.ESCALATE.value, "reason": FLAGGED_REASON}
+        if _match_stands(effective["policy_checks"]) and not _match_stands(decision["policy_checks"]):
+            # A match that was accepted, or offered for review, and no longer may be. The worker evaluates
+            # the invoice again; until then nobody must read anything but "do not pay" next to that check.
+            held = decision.get("action") == DecisionAction.HOLD.value
+            action = DecisionAction.HOLD.value if held else DecisionAction.ESCALATE.value
+            effective |= {"action": action, "reason": FLAGGED_REASON}
         return effective
 
     def get_invoice(self, invoice_id: str) -> dict[str, Any]:
@@ -1497,7 +1509,7 @@ class APWorkflow:
         payment = self.store.get_payment(invoice_id)
         effective = self._effective_decision(decision, payment)
         if effective is not None and decision is not None and effective["action"] != decision["action"]:
-            state = WorkflowState.ESCALATED.value if state == WorkflowState.ELIGIBLE.value else state
+            state = WorkflowState.ESCALATED.value if state in UNDECIDED_BY_A_PERSON else state
         decision = effective
         return {
             "invoice": {

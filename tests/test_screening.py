@@ -332,6 +332,7 @@ def test_tightening_the_screening_policy_applies_to_invoices_evaluated_before_it
         settings.screening_positive_match_policy = "block"
 
         served = workflow.get_invoice(invoice_id)
+        assert served["decision"]["reason"].startswith("Do not pay")
         check = next(item for item in served["decision"]["policy_checks"] if item["code"] == "screening_flagged")
         assert check["overridable"] is False
         (action,) = served["next_actions"]
@@ -574,7 +575,7 @@ def test_an_unsent_payment_is_withheld_when_its_supplier_no_longer_screens_clear
         assert payment.submission_calls == sent
         assert store.get_payment(invoice_id)["failure_code"] == code
         reason = workflow.get_invoice(invoice_id)["next_actions"][0]["reason"]
-        assert "not sent" in reason
+        assert "one sent earlier can still settle" in reason, "a send that timed out may have gone through"
         assert ("no longer passes screening" in reason) is (code == "WITHHELD_SCREENING"), "an outage is not a match"
 
         workflow.screener = _StubScreener(_result(ScreeningStatus.CLEAR))
@@ -766,7 +767,7 @@ def test_an_uncertain_answer_just_before_closing_does_not_lose_the_evaluation():
             PaymentStatus.UNCERTAIN, failure_code="RECEIPT_NOT_OBSERVED"
         )
         answered = workflow.submit_payment(invoice_id)
-        assert "uncertain" in answered["next_actions"][0]["reason"], "it can no longer be called not sent"
+        assert "uncertain" in answered["next_actions"][0]["reason"]
         payment.inspect_payment = inspect
         _expire(settings, store, invoice_id)
 
@@ -856,7 +857,7 @@ def test_an_unsent_payment_is_withheld_when_the_accounting_record_no_longer_allo
 
         assert payment.submission_calls == sent
         assert held["payment"]["withheld_reason"] == "WITHHELD_CHECKS_FAILED"
-        assert "not sent" in held["next_actions"][0]["reason"]
+        assert "do not pay it another way" in held["next_actions"][0]["reason"]
 
 
 def test_an_unsent_payment_still_goes_out_when_only_the_reserve_or_the_timing_changed():
@@ -889,6 +890,30 @@ def test_a_rejection_stands_although_the_closed_payment_was_never_evaluated(monk
         _pass_alerts(workflow)
 
         assert store.get_state(invoice_id) == "HELD"
+
+
+def test_an_accepted_match_on_an_invoice_that_is_not_due_yet_is_withdrawn_too():
+    from dataclasses import replace
+    from datetime import date, timedelta
+
+    from arc_payables.attention import build_attention
+
+    with TemporaryDirectory() as tmp:
+        settings, store, payment, workflow, invoice_id = _reviewable_match(tmp)
+        invoice = store.get_invoice(invoice_id)
+        due = date.today() + timedelta(days=60)
+        store.update_invoice_record(replace(invoice, due_date=due), "TEST_NOT_DUE")
+        workflow.evaluate(invoice_id)
+        assert workflow.approve(invoice_id, ACCEPT_MATCH)["state"] == "WAITING"
+
+        settings.screening_positive_match_policy = "block"
+
+        served = workflow.get_invoice(invoice_id)
+        assert (served["state"], served["decision"]["action"]) == ("ESCALATED", "ESCALATE")
+        assert served["decision"]["reason"].startswith("Do not pay")
+        assert "invoice_escalated" in [item["code"] for item in build_attention(workflow)["items"]]
+        rejected = workflow.approve(invoice_id, {**ACCEPT_MATCH, "approved": False, "acknowledged_checks": []})
+        assert rejected["state"] == "HELD"
 
 
 @pytest.mark.parametrize("stopped_at", ["replace_case", "case lost before this version"])
