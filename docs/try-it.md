@@ -50,7 +50,7 @@ semicolons and tabs all work as separators.
 
 - You see every row before anything is imported. One problem in the file and nothing is imported.
 - The same file twice adds nothing twice. A second file can add a wallet or its verification to a
-  supplier. It cannot change the amount or a date of an invoice that was imported before.
+  supplier, and that supplier's unpaid invoices are checked again. It cannot change the amount or a date of an invoice that was imported before.
 - An invoice without a verified wallet is checked but cannot be paid.
 - Most invoices wait for a reviewer, because a list has no purchase orders or receipts to check
   against. To approve them, set `APPROVAL_TOKEN`.
@@ -58,7 +58,7 @@ semicolons and tabs all work as separators.
 - Wallets from a file count as screened and clear with the default simulated screening.
 
 The upload is off on the hosted demo, where every visitor sees the same records, and wherever
-accounting or payments are real. With an API, send `{"content": "<the file>"}` to
+accounting, payments or screening are real or an external planner is set up. With an API, send `{"content": "<the file>"}` to
 `POST /invoices/csv` to check a file, and add `"confirm": true` to import it.
 
 ## Send what you found

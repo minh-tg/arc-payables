@@ -25,7 +25,7 @@ a release renames that section to the new version.
 - Upload a CSV list of your own invoices under "Add a payable", to try the product without an
   accounting system. The console shows every row and every problem before anything is imported, and
   each invoice then takes the normal checks, review and simulated payment. It works only where
-  accounting and payments are both simulated, and not on the hosted demo. The API is
+  accounting, payments and screening are simulated, and not on the hosted demo. The API is
   `POST /invoices/csv`. See [docs/try-it.md](docs/try-it.md).
 - `GET /invoices` pages when you pass `limit` (1 to 500), and `cursor` for the next page, newest
   first by creation, so an invoice that changes while you page keeps its place. The
