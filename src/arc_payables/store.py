@@ -593,7 +593,9 @@ class SQLiteEvidenceStore:
         ).fetchone():
             raise ReviewerRevoked("Reviewer identity was revoked")
 
-    def record_approval(self, invoice_id: str, approval: dict) -> None:
+    def record_approval(self, invoice_id: str, approval: dict, *, rejected: dict | None = None) -> None:
+        """Append a review. `rejected` is the decision a rejection is about: it becomes the stored one, and
+        the invoice is held, in the same transaction, so no stop in between leaves it payable."""
         with self._connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
             try:
@@ -616,10 +618,41 @@ class SQLiteEvidenceStore:
                 self._append_event(
                     connection, invoice_id, "HUMAN_APPROVAL_RECORDED", self._state(connection, invoice_id), payload
                 )
+                if rejected is not None:
+                    held = WorkflowState.HELD.value
+                    connection.execute(
+                        "UPDATE invoices SET decision_json=?, state=? WHERE id=?",
+                        (canonical_json(rejected), held, invoice_id),
+                    )
+                    self._append_event(
+                        connection,
+                        invoice_id,
+                        "HUMAN_REJECTED",
+                        held,
+                        {
+                            "reviewer": approval["reviewer"],
+                            "action": rejected["action"],
+                            "evidence_hash": rejected["evidence_hash"],
+                        },
+                    )
                 connection.commit()
             except Exception:
                 connection.rollback()
                 raise
+
+    def rejection_stands(self, invoice_id: str) -> bool:
+        """Whether a reviewer rejected this invoice and no decision has been recorded since.
+
+        Read from the events, because the state cannot tell: a decision to hold leaves the same state as a
+        rejection, and an evaluation that fails replaces it.
+        """
+        with self._connect() as connection:
+            row = connection.execute(
+                "SELECT event_type FROM audit_events WHERE invoice_id=? "
+                "AND event_type IN ('HUMAN_REJECTED','DECISION_RECORDED') ORDER BY id DESC LIMIT 1",
+                (invoice_id,),
+            ).fetchone()
+        return bool(row) and row["event_type"] == "HUMAN_REJECTED"
 
     def get_approval(self, invoice_id: str) -> list | None:
         with self._connect() as connection:

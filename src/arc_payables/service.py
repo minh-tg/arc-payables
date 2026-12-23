@@ -231,12 +231,7 @@ class APWorkflow:
         except WorkflowError:
             raise
         except Exception as exc:
-            self.store.set_state(
-                invoice_id,
-                WorkflowState.NEEDS_RECONCILIATION.value,
-                "EVIDENCE_CHECKING_FAILED",
-                {"error_type": type(exc).__name__},
-            )
+            self._evaluation_failed(invoice_id, "EVIDENCE_CHECKING_FAILED", exc, position)
             raise WorkflowError(
                 503,
                 "evidence_unavailable",
@@ -274,14 +269,23 @@ class APWorkflow:
         try:
             self._record_decision(invoice, decision, context, unchanged_since=position)
         except InvoiceMovedOn:
-            if not self._rejected(invoice.id):
+            reviewed = self.store.review_position(invoice.id)[1] != position[1]
+            if not (reviewed and self._rejected(invoice.id)):
                 self._record_decision(invoice, decision, context)
 
     def _rejected(self, invoice_id: str) -> bool:
         """Whether a reviewer's rejection is the last word on this invoice. Evaluating it again ends that."""
-        approvals = self.store.get_approval(invoice_id) or []
-        held = self.store.get_state(invoice_id) == WorkflowState.HELD.value
-        return bool(held and approvals and not approvals[-1].get("approved"))
+        return self.store.rejection_stands(invoice_id)
+
+    def _evaluation_failed(
+        self, invoice_id: str, event: str, error: Exception, position: tuple[str | None, str | None]
+    ) -> None:
+        """Mark an invoice whose evidence could not be read, unless a reviewer rejected it meanwhile."""
+        if self._rejected(invoice_id) and self.store.review_position(invoice_id)[1] != position[1]:
+            return
+        self.store.set_state(
+            invoice_id, WorkflowState.NEEDS_RECONCILIATION.value, event, {"error_type": type(error).__name__}
+        )
 
     def _sync_case(self, invoice: InvoiceRecord, decision: dict[str, Any]) -> None:
         """Keep the invoice's case file in step with the decision that was just recorded.
@@ -588,25 +592,15 @@ class APWorkflow:
         if approval.get("reviewer_identity"):
             record["reviewer_identity"] = approval["reviewer_identity"]
         try:
-            self.store.record_approval(invoice_id, record)
+            self.store.record_approval(invoice_id, record, rejected=None if record["approved"] else decision)
         except ReviewerRevoked as exc:
             raise WorkflowError(
                 403, "reviewer_revoked", "Reviewer access changed before approval was recorded."
             ) from exc
         if not record["approved"]:
-            if decision != self.store.get_decision(invoice_id):
-                # The stored decision still said to pay. Left in place, it would let the invoice be paid
-                # once the match clears, so it is replaced by the one the reviewer saw and rejected.
-                self.store.save_evaluation(
-                    invoice_id,
-                    decision,
-                    WorkflowState.HELD.value,
-                    self.store.get_evidence_snapshot(invoice_id) or {},
-                )
-                self._sync_case(self._invoice_or_404(invoice_id), decision)
-            self.store.set_state(
-                invoice_id, WorkflowState.HELD.value, "HUMAN_REJECTED", {"reviewer": record["reviewer"]}
-            )
+            # The stored decision may still have said to pay. It is now the one the reviewer saw and
+            # rejected, and its case has to list the same checks.
+            self._sync_case(self._invoice_or_404(invoice_id), decision)
             payment = self.store.get_payment(invoice_id)
             if payment and payment.get("needs_evaluation"):
                 # A person has decided. Evaluating it later would put it back in front of a reviewer.
@@ -777,12 +771,7 @@ class APWorkflow:
         except WorkflowError:
             raise
         except Exception as exc:
-            self.store.set_state(
-                invoice_id,
-                WorkflowState.NEEDS_RECONCILIATION.value,
-                "PAYMENT_PRECHECK_FAILED",
-                {"error_type": type(exc).__name__},
-            )
+            self._evaluation_failed(invoice_id, "PAYMENT_PRECHECK_FAILED", exc, position)
             raise WorkflowError(
                 503,
                 "prepayment_evidence_unavailable",

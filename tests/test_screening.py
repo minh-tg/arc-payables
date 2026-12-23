@@ -983,8 +983,43 @@ def test_the_worker_leaves_a_rejected_invoice_alone_until_a_person_evaluates_it_
         assert payment.submission_calls == 1
 
 
+def test_an_invoice_held_by_a_new_evaluation_is_no_longer_treated_as_rejected():
+    """A decision to hold leaves the same state as a rejection, but the worker has to follow it up."""
+    with TemporaryDirectory() as tmp:
+        settings, store, payment, workflow, invoice_id = _reviewable_match(tmp)
+        workflow.approve(invoice_id, REJECTION)
+        workflow.screener = _StubScreener(_result(ScreeningStatus.CLEAR))
+        supplier_id = store.get_invoice(invoice_id).supplier_id
+        supplier = store.get_supplier_fixture(supplier_id)
+        store.seed_fixture("supplier", supplier_id, {**supplier, "payment_blocked": True})
+        assert workflow.evaluate(invoice_id)["state"] == "HELD"
+
+        store.seed_fixture("supplier", supplier_id, supplier)
+        _pass_alerts(workflow)
+
+        assert store.get_state(invoice_id) == "ELIGIBLE"
+
+
+def test_an_evaluation_that_fails_does_not_end_a_rejection(monkeypatch):
+    with TemporaryDirectory() as tmp:
+        settings, store, payment, workflow, invoice_id = _reviewable_match(tmp)
+        workflow.approve(invoice_id, REJECTION)
+        with monkeypatch.context() as patched:
+            patched.setattr(workflow, "_load_context", _raise_unreachable)
+            with pytest.raises(WorkflowError):
+                workflow.evaluate(invoice_id)
+        workflow.screener = _StubScreener(_result(ScreeningStatus.CLEAR))
+
+        _pass_alerts(workflow)
+
+        assert store.get_decision(invoice_id)["action"] == "ESCALATE"
+        with pytest.raises(WorkflowError):
+            workflow.submit_payment(invoice_id)
+
+
+@pytest.mark.parametrize("then_fails", [False, True])
 @pytest.mark.parametrize("running", ["evaluate", "submit_payment"])
-def test_a_rejection_that_arrives_during_an_evaluation_or_payment_check_stands(running, monkeypatch):
+def test_a_rejection_that_arrives_during_an_evaluation_or_payment_check_stands(running, then_fails, monkeypatch):
     with TemporaryDirectory() as tmp:
         settings, store, payment, workflow, invoice_id = _reviewable_match(tmp)
         workflow.approve(invoice_id, ACCEPT_MATCH)
@@ -995,14 +1030,14 @@ def test_a_rejection_that_arrives_during_an_evaluation_or_payment_check_stands(r
             monkeypatch.setattr(workflow, "_load_context", load)
             workflow.approve(invoice_id, REJECTION)
             workflow.screener = _StubScreener(_result(ScreeningStatus.CLEAR))
-            return load(invoice)
+            return _raise_unreachable(invoice) if then_fails else load(invoice)
 
         monkeypatch.setattr(workflow, "_load_context", rejected_meanwhile)
-        if running == "evaluate":
+        if running == "evaluate" and not then_fails:
             workflow.evaluate(invoice_id)
         else:
             with pytest.raises(WorkflowError):
-                workflow.submit_payment(invoice_id)
+                getattr(workflow, running)(invoice_id)
 
         assert store.get_state(invoice_id) == "HELD"
         assert store.get_payment(invoice_id) is None
