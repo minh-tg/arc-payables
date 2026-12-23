@@ -145,6 +145,29 @@ export class ApiError extends Error {
   }
 }
 
+// A page and the frame around it often ask for the same thing at the same moment. They share one request,
+// and each parses its own copy. A write ends the sharing, so a read after it never gets an older answer.
+// Only a request from the last second is shared: one that never answers must not hold up the next attempt.
+const SHARED_FOR_MS = 1000;
+const reading = new Map();
+function send(path, options) {
+  const request = async () => {
+    const response = await fetch(path, options);
+    return { response, text: await response.text() };
+  };
+  if (options.method !== 'GET') {
+    reading.clear();
+    return request().finally(() => reading.clear());
+  }
+  const key = JSON.stringify([path, options.headers]);
+  const current = reading.get(key);
+  if (current && performance.now() - current.at < SHARED_FOR_MS) return current.pending;
+  const entry = { at: performance.now() };
+  entry.pending = request().finally(() => { if (reading.get(key) === entry) reading.delete(key); });
+  reading.set(key, entry);
+  return entry.pending;
+}
+
 export async function api(path, { method = 'GET', body = null, approval = false, withHeaders = false } = {}) {
   if (!['demo', 'testnet_tokens', 'oidc'].includes(staffSession.mode)) throw new ApiError(503, { code: 'identity_required', message: 'Authentication is unavailable or must be configured. No shared-token fallback is allowed.' });
   const headers = { Accept: 'application/json' };
@@ -168,8 +191,7 @@ export async function api(path, { method = 'GET', body = null, approval = false,
     options.body = JSON.stringify(body);
   }
   if (method === 'POST') headers['Idempotency-Key'] = uuid4();
-  const response = await fetch(path, options);
-  const text = await response.text();
+  const { response, text } = await send(path, options);
   let payload = null;
   try {
     payload = text ? JSON.parse(text) : null;
