@@ -40,6 +40,7 @@ MUTATIONS = {
     "evaluate": "operate",
     "link_invoice": "operate",
     "approve": "approve",
+    "reopen": "approve",
     "submit_payment": "pay",
     # Reconcile never signs a new permit, but resuming can resend an existing one, so it needs a payer.
     "reconcile_payment": "pay",

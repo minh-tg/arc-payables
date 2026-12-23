@@ -242,7 +242,7 @@ class PaymentPrioritiser:
                         _blocked(
                             invoice,
                             EXCLUDED_REJECTED,
-                            "A reviewer rejected this invoice. A person has to evaluate it again before it can be paid.",
+                            "A reviewer rejected this invoice. A reviewer has to reopen it before it can be paid.",
                         )
                     )
                 continue
@@ -264,7 +264,7 @@ class PaymentPrioritiser:
                 continue
             recommendation = self.fast.recommend(self.workflow._agent_context(invoice, context))
             approval = (
-                approvals.get(invoice.id) if invoice.id in approvals else self.workflow.store.get_approval(invoice.id)
+                approvals.get(invoice.id) if invoice.id in approvals else self.workflow._active_approval(invoice.id)
             )
             decision = self.workflow._decide(invoice, context, recommendation, approval, recorded)
             if decision.action != DecisionAction.PAY_NOW:

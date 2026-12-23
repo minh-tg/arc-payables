@@ -23,6 +23,7 @@ from dataclasses import dataclass, field
 
 from .api import create_app
 from .domain import units_to_usdc
+from .service import WorkflowError
 from .settings import Settings, get_settings
 from .verify_arc import RpcClient, provider_view, verify
 
@@ -158,7 +159,11 @@ def run(args, settings: Settings | None = None) -> int:
 
     # Re-evaluate at the moment of payment: the policy and the evidence hash are recomputed,
     # so an approval or evaluation that went stale cannot be reused.
-    evaluated = workflow.evaluate(args.invoice)
+    try:
+        evaluated = workflow.evaluate(args.invoice)
+    except WorkflowError as exc:
+        print(f"Refusing to pay: {exc}")
+        return 1
     if evaluated["state"] != "ELIGIBLE":
         print(
             f"Refusing to pay: the fresh evaluation returned {evaluated['state']} ({evaluated['decision']['reason']})"

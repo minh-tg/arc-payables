@@ -113,7 +113,7 @@ async function renderQueue(root) {
     if (window.location.hash === view) window.scrollTo(0, y);
   };
 
-  const invoiceRow = ({ invoice, state, payment }) =>
+  const invoiceRow = ({ invoice, state, payment, rejected }) =>
     h(
       'tr',
       {},
@@ -132,6 +132,8 @@ async function renderQueue(root) {
         {},
         payment
           ? h('a', { class: 'btn', href: `#/invoice/${encodeURIComponent(invoice.id)}` }, 'View payment')
+          : rejected
+          ? h('a', { class: 'btn', href: `#/invoice/${encodeURIComponent(invoice.id)}` }, 'Open rejected')
           : can('operate')
             ? actionButton('Evaluate', () => evaluate(invoice.id), feedback)
             : h('span', { class: 'muted' }, 'Operator role required'),

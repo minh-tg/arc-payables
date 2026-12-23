@@ -136,7 +136,7 @@ const words = (rejected) => collect(caseCard({
 }, true)).texts.join(' ');
 assert.ok(words(false).includes('The worker rechecks on its next pass'));
 assert.ok(!words(true).includes('rechecks on its next pass') && !words(true).includes('by the worker yet'));
-assert.ok(words(true).includes('a person has to re-evaluate the evidence'));
+assert.ok(words(true).includes('a reviewer has to reopen it'));
 """),
     )
 
@@ -151,9 +151,9 @@ def test_a_rejected_invoice_offers_approval_only_where_the_form_is_shown(tmp_pat
         + """
 const text = (approve, approval) => nextActionText(
   { state: 'HELD', rejected: true, payment: null, decision: { reason: 'x' } }, { blocking: approve ? [] : [{ code: 'receipt_match' }], approve }, false, approval);
-assert.ok(text(true, 'token').includes('or approves it below'));
-assert.ok(text(false, 'token').endsWith('re-evaluates the evidence.'));
-assert.ok(text(true, 'off').endsWith('re-evaluates the evidence.'));
+assert.ok(text(true, 'token').endsWith('until a reviewer reopens it or approves it.'));
+assert.ok(text(false, 'token').endsWith('until a reviewer reopens it.'));
+assert.ok(text(true, 'off').endsWith('until a reviewer reopens it.'));
 """,
     )
 

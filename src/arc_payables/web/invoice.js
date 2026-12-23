@@ -60,7 +60,7 @@ function caseCard(caseFile, blocked, approvalOn = true, approvable = true) {
   const lead = open && flagged
     ? 'Do not pay this supplier while the match stands. No approval can clear it. Investigate the match first.'
     : open && caseFile.rejected
-    ? 'A reviewer rejected this invoice, so the worker does not check it again. After a correction, a person has to re-evaluate the evidence.'
+    ? 'A reviewer rejected this invoice, so the worker does not check it again. After a correction, a reviewer has to reopen it.'
     : open
     ? allReview && !reviewOnly
       ? 'Each check below is one a reviewer can accept, but this invoice is held for another reason first. Your next action above says what clears it.'
@@ -151,7 +151,7 @@ function nextActionText(detail, actions, flagged, approval) {
   if (actions.reconcile) return 'The payment outcome is uncertain. Reconcile the existing attempt before doing anything else.';
   if (detail.payment && detail.payment.state !== 'FAILED') return 'A payment for this invoice is already under way. The settlement below shows where it stands.';
   if (flagged) return 'Do not pay. Screening flagged this supplier. Investigate the match against the original list; approval cannot override it.';
-  if (detail.rejected) return `A reviewer rejected this invoice. It stays rejected until a person re-evaluates the evidence${actions.approve && approval !== 'off' ? ' or approves it below' : ''}.`;
+  if (detail.rejected) return `A reviewer rejected this invoice. It stays rejected until a reviewer reopens it${actions.approve && approval !== 'off' ? ' or approves it' : ''}.`;
   if (actions.blocking.some((check) => check.code === 'erp_link_required')) return 'Link this invoice to its payable in the accounting system, then evaluate it again. Until then nothing can be paid, and approval cannot replace the link.';
   if (actions.blocking.length) return 'Correct the conflicting or missing evidence before payment. Human approval cannot override these blocks.';
   if (actions.pay) return 'Checks passed. Review the exact amount and trusted destination before confirming.';
@@ -229,8 +229,9 @@ async function renderInvoice(root, [invoiceId]) {
   ));
 
   let linkPanel = null;
-  // While the supplier is flagged, linking is not the next step, so the form is not offered.
-  if (!invoice.purchase_invoice_id && !detail.payment && !flagged && can('operate')) {
+  // While the supplier is flagged, linking is not the next step, so the form is not offered. A rejected invoice
+  // has to be reopened first.
+  if (!invoice.purchase_invoice_id && !detail.payment && !detail.rejected && !flagged && can('operate')) {
     const payable = field('ERPNext Purchase Invoice', 'linked-payable', 'Purchase Invoice name');
     const reviewer = usesOIDC() ? null : field('Reviewer', 'link-reviewer', 'Your name');
     linkPanel = panel('Link independent accounting evidence',
@@ -248,7 +249,7 @@ async function renderInvoice(root, [invoiceId]) {
     h('p', {}, nextActionText(detail, actions, flagged, setup?.deployment?.approval)),
   );
   const controls = h('div', { class: 'action-row' });
-  if (actions.evaluate && can('operate')) controls.append(actionButton(decision ? 'Re-evaluate evidence' : 'Evaluate invoice', () => mutate(`${base}/evaluate`), feedback, { class: !decision ? 'btn-primary' : '', 'data-action': 'evaluate' }));
+  if (actions.evaluate && !detail.rejected && can('operate')) controls.append(actionButton(decision ? 'Re-evaluate evidence' : 'Evaluate invoice', () => mutate(`${base}/evaluate`), feedback, { class: !decision ? 'btn-primary' : '', 'data-action': 'evaluate' }));
   if (actions.pay && can('pay')) controls.append(actionButton(setup?.deployment?.payment_provider === 'mock' ? 'Review simulated payment' : 'Review payment', async () => {
     // Re-read the mode at the moment of confirmation. Unknown/missing metadata must fail closed.
     const deployment = await deploymentContext();
@@ -323,7 +324,7 @@ async function renderInvoice(root, [invoiceId]) {
       const reviewFeedback = h('div', { role: 'status', 'aria-live': 'polite' });
       placeReview(panel('Acknowledge reviewable exceptions',
         h('p', { class: 'muted' }, usesOIDC() ? 'Your verified approver identity will be recorded. Acknowledge every listed exception; amount and destination cannot change.' : 'A separate approval token is required. Acknowledge every listed exception and explain your judgement. Amount and destination cannot change.'),
-        !usesOIDC() && !approvalToken() ? h('p', { class: 'warn-text' }, 'Add your approval token in the navigation credentials section. Do not paste it into a decision note.') : null,
+        !usesOIDC() && !approvalToken() ? h('p', { class: 'warn-text' }, 'Add your approval token under Access keys in the sidebar. Do not paste it into a decision note.') : null,
         h('div', { class: 'checks' }, boxes), h('div', { class: 'review-fields' }, reviewer?.node, note.node),
         actionButton('Record approval & re-evaluate', async () => {
           if ((reviewer && !reviewer.input.reportValidity()) || !note.input.reportValidity()) return;
@@ -331,6 +332,20 @@ async function renderInvoice(root, [invoiceId]) {
           if (acknowledged.length !== boxes.length) throw new Error('Acknowledge every listed exception before recording approval.');
           await mutate(`${base}/approval`, { approval: true, body: { ...(reviewer ? { reviewer: reviewer.input.value.trim() } : {}), approved: true, note: note.input.value.trim(), acknowledged_checks: acknowledged } });
         }, reviewFeedback, { 'data-action': 'record-approval' }), reviewFeedback,
+      ));
+    }
+    if (detail.rejected && actions.evaluate && setup?.deployment?.approval !== 'off' && can('approve')) {
+      const reviewer = usesOIDC() ? null : field('Reviewer', 'reopen-reviewer', 'Your name');
+      const note = field('Reason', 'reopen-note', 'What changed since it was rejected');
+      const reopenFeedback = h('div', { role: 'status', 'aria-live': 'polite' });
+      placeReview(panel('Reopen this invoice',
+        h('p', { class: 'muted' }, 'This takes the rejection back and runs every check again. It accepts no exception, but if every check passes the invoice can be paid, also by automatic payments.'),
+        !usesOIDC() && !approvalToken() ? h('p', { class: 'warn-text' }, 'Add your approval token under Access keys in the sidebar first.') : null,
+        h('div', { class: 'review-fields' }, reviewer?.node, note.node),
+        actionButton('Reopen & re-evaluate', async () => {
+          if ((reviewer && !reviewer.input.reportValidity()) || !note.input.reportValidity()) return;
+          await mutate(`${base}/reopen`, { approval: true, body: { ...(reviewer ? { reviewer: reviewer.input.value.trim() } : {}), note: note.input.value.trim() } });
+        }, reopenFeedback, { 'data-action': 'reopen' }), reopenFeedback,
       ));
     }
     root.append(h('details', { class: 'card' }, h('summary', {}, 'Automated decision evaluation'),

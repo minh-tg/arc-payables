@@ -441,16 +441,21 @@ class SQLiteEvidenceStore:
         invoice: InvoiceRecord,
         event_type: str,
         payload: dict | None = None,
+        *,
+        unless_rejected: bool = False,
     ) -> None:
         """Replace an invoice's stored data, keeping its state and appending an audit event.
 
         Used when linking a captured invoice to an ERPNext payable, where the payable fields
         become those of the accounting record. The decision is left stale on purpose so the
-        caller must re-evaluate against the adopted evidence.
+        caller must re-evaluate against the adopted evidence. `unless_rejected` refuses the write while a
+        reviewer's rejection stands, so the invoice stays the one the reviewer judged.
         """
         with self._connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
             try:
+                if unless_rejected and self._rejection_stands(connection, invoice.id):
+                    raise InvoiceMovedOn("A reviewer rejected the invoice")
                 connection.execute(
                     "UPDATE invoices SET supplier_id=?, invoice_number=?, data_json=?, updated_at=? WHERE id=?",
                     (
@@ -533,14 +538,26 @@ class SQLiteEvidenceStore:
         evidence_snapshot: dict,
         *,
         unchanged_since: ReviewPosition | None = None,
+        reopening: dict | None = None,
     ) -> None:
         """Store a decision. With `unchanged_since`, a review_position() read earlier, the write is refused
-        if a person or another request has moved the invoice since."""
+        if a person or another request has moved the invoice since. `reopening` is the review that takes a
+        rejection back: it is stored with the decision or not at all."""
         with self._connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
             try:
                 if unchanged_since is not None and self._review_position(connection, invoice_id) != unchanged_since:
                     raise InvoiceMovedOn("The invoice changed while it was being evaluated")
+                if reopening is not None:
+                    if not self._rejection_stands(connection, invoice_id):
+                        raise InvoiceMovedOn("The rejection was taken back already")
+                    payload = {"reviewer": reopening["reviewer"], "note": reopening["note"]}
+                    if reopening.get("reviewer_identity"):
+                        self._auth_assert_not_revoked(connection, reopening["reviewer_identity"])
+                        payload["reviewer_identity"] = reopening["reviewer_identity"]
+                    self._append_event(
+                        connection, invoice_id, "HUMAN_REOPENED", self._state(connection, invoice_id), payload
+                    )
                 existing_payment = connection.execute(
                     "SELECT state FROM payments WHERE invoice_id=?", (invoice_id,)
                 ).fetchone()
@@ -670,9 +687,13 @@ class SQLiteEvidenceStore:
         return WorkflowState.HELD.value
 
     def restore_rejection(self, invoice_id: str) -> None:
-        """Hold a rejected invoice again after an evaluation took its place in the state."""
+        """Hold a rejected invoice again if an evaluation took its place in the state. Otherwise do nothing."""
         with self._connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
+            checking = self._state(connection, invoice_id) == WorkflowState.EVIDENCE_CHECKING.value
+            if not checking or not self._rejection_stands(connection, invoice_id):
+                connection.rollback()
+                return
             state = self._held_state(connection, invoice_id)
             connection.execute(
                 "UPDATE invoices SET state=?, updated_at=? WHERE id=?", (state, utcnow().isoformat(), invoice_id)
@@ -681,17 +702,26 @@ class SQLiteEvidenceStore:
             connection.commit()
 
     def rejection_stands(self, invoice_id: str) -> bool:
-        """Whether a reviewer rejected this invoice and no decision has been recorded since.
+        """Whether a reviewer rejected this invoice, and nobody has reopened or approved it since.
 
         Read from the events, because the state cannot tell: a decision to hold leaves the same state as a
-        rejection, and an evaluation that fails replaces it.
+        rejection, and an evaluation that fails replaces it. A later decision ends it as well. None can be
+        recorded over a rejection now, but before reopening existed that is how one was taken back.
         """
         with self._connect() as connection:
-            row = connection.execute(
-                "SELECT event_type FROM audit_events WHERE invoice_id=? "
-                "AND event_type IN ('HUMAN_REJECTED','DECISION_RECORDED') ORDER BY id DESC LIMIT 1",
-                (invoice_id,),
-            ).fetchone()
+            return self._rejection_stands(connection, invoice_id)
+
+    @staticmethod
+    def _rejection_stands(connection: sqlite3.Connection, invoice_id: str) -> bool:
+        invoice = connection.execute("SELECT approval_json FROM invoices WHERE id=?", (invoice_id,)).fetchone()
+        reviews = json.loads(invoice["approval_json"]) if invoice and invoice["approval_json"] else []
+        if not reviews or reviews[-1].get("approved"):
+            return False
+        row = connection.execute(
+            "SELECT event_type FROM audit_events WHERE invoice_id=? "
+            "AND event_type IN ('HUMAN_REJECTED','HUMAN_REOPENED','DECISION_RECORDED') ORDER BY id DESC LIMIT 1",
+            (invoice_id,),
+        ).fetchone()
         return bool(row) and row["event_type"] == "HUMAN_REJECTED"
 
     def get_approval(self, invoice_id: str) -> list | None:
