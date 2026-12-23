@@ -274,7 +274,7 @@ def test_subject_revocation_wins_approval_recording(desk, monkeypatch):
 
     def revoke_then_record(*args, **kwargs):
         store.auth_revoke_subject(desk[1].oidc_issuer, "approver", "admin", int(time.time()))
-        return original(*args)
+        return original(*args, **kwargs)
 
     monkeypatch.setattr(store, "record_approval", revoke_then_record)
     response = checker.post(f"/invoices/{invoice_id}/approval", json=body)
