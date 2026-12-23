@@ -23,8 +23,6 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
-from eth_account import Account
-
 from .domain import (
     USDC_SCALE,
     AccountingEvidence,
@@ -42,7 +40,7 @@ from .domain import (
 )
 from .policy import compute_evidence_hash
 from .screening import ScreeningMatch, ScreeningResult
-from .security import permit_typed_message
+from .security import recover_permit_signer
 from .store import GENESIS_HASH, SQLiteEvidenceStore, canonical_json
 from .verify_arc import short_hash
 
@@ -386,9 +384,10 @@ def build_document(store: SQLiteEvidenceStore, settings: Any, invoice: InvoiceRe
 
 def _recovered_signer(permit_raw: dict, signature: str) -> str | None:
     try:
-        return Account.recover_message(permit_typed_message(PaymentPermit(**permit_raw)), signature=signature)
+        permit = PaymentPermit(**permit_raw)
     except (ValueError, TypeError):
         return None
+    return recover_permit_signer(permit, signature)
 
 
 def _audit_prefix(store: SQLiteEvidenceStore, invoice_id: str, reference: str) -> list[dict[str, Any]]:

@@ -22,7 +22,7 @@ from eth_hash.auto import keccak
 from eth_keys import keys
 
 from .domain import PaymentPermit
-from .security import SignerBackendUnavailable, permit_typed_message
+from .security import SignerBackendUnavailable, permit_typed_message, recover_permit_signer
 
 SECP256K1_N = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141
 
@@ -472,13 +472,7 @@ class PKCS11PermitSigner:
         return self._sign_digest(_eip712_digest(permit), True)
 
     def verify(self, permit: PaymentPermit, signature: str) -> bool:
-        try:
-            from eth_account import Account
-
-            recovered = Account.recover_message(permit_typed_message(permit), signature=signature)
-            return recovered.lower() == self.address.lower()
-        except (ValueError, TypeError):
-            return False
+        return (recover_permit_signer(permit, signature) or "").lower() == self.address.lower()
 
     def sign_digest(self, digest: bytes) -> str:
         """Sign a 32-byte audit digest with the same non-exportable key."""

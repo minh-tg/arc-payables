@@ -1,12 +1,15 @@
 from __future__ import annotations
 
 import time
+from dataclasses import asdict
 from types import SimpleNamespace
 
 import pytest
 from eth_account import Account
 
 from arc_payables.domain import PaymentPermit
+from arc_payables.dossier import _recovered_signer
+from arc_payables.pkcs11_signer import PKCS11PermitSigner
 from arc_payables.security import EIP712PermitSigner, SignerBackendUnavailable, build_permit_signer
 
 
@@ -49,6 +52,20 @@ def test_eip712_invalid_signature_is_rejected():
     permit = _permit()
     assert not signer.verify(permit, other.sign(permit))
     assert not signer.verify(permit, "not-a-signature")
+
+
+@pytest.mark.parametrize("garbage", ["0x" + "00" * 65, "0x" + "ff" * 65, "0x" + "11" * 64 + "63", "0x1234", "0x", None])
+def test_a_garbage_permit_signature_is_invalid_for_every_check(garbage):
+    """The libraries raise five kinds of errors for these, and only some are ValueErrors."""
+    signer = EIP712PermitSigner("0x" + "42".zfill(64))
+    token_signer = object.__new__(PKCS11PermitSigner)  # verifying needs its address, not the token
+    token_signer.address = signer.address
+    permit = _permit()
+    assert signer.verify(permit, garbage) is False
+    assert token_signer.verify(permit, garbage) is False
+    assert token_signer.verify(permit, signer.sign(permit)) is True
+    assert _recovered_signer(asdict(permit), garbage) is None
+    assert _recovered_signer(asdict(permit), signer.sign(permit)) == signer.address
 
 
 @pytest.mark.parametrize("backend", ["kms", "vault"])

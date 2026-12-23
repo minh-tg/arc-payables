@@ -63,11 +63,7 @@ class EIP712PermitSigner:
         return "0x" + bytes(signed.signature).hex()
 
     def verify(self, permit: PaymentPermit, signature: str) -> bool:
-        try:
-            recovered = Account.recover_message(permit_typed_message(permit), signature=signature)
-            return recovered.lower() == self.address.lower()
-        except (ValueError, TypeError):
-            return False
+        return (recover_permit_signer(permit, signature) or "").lower() == self.address.lower()
 
     def sign_digest(self, digest: bytes) -> str:
         """Sign a 32-byte digest, used to anchor the audit chain to this key.
@@ -91,6 +87,16 @@ def _check_pinned_address(settings, address: str) -> None:
         )
 
 
+def recover_permit_signer(permit: PaymentPermit, signature: str) -> str | None:
+    """Address that signed a permit, or None when the signature is unusable."""
+    try:
+        return Account.recover_message(permit_typed_message(permit), signature=signature)
+    except Exception:
+        # Garbage makes the libraries raise ValueError, TypeError, IndexError, BadSignature or ValidationError,
+        # depending on its bytes. Whatever the reason, nobody signed this.
+        return None
+
+
 @lru_cache(maxsize=100_000)
 def recover_digest_signer(digest: bytes, signature: str) -> str | None:
     """Address that signed a 32-byte digest, or None when the signature is unusable.
@@ -100,7 +106,7 @@ def recover_digest_signer(digest: bytes, signature: str) -> str | None:
     """
     try:
         return Account.recover_message(encode_defunct(primitive=digest), signature=signature)
-    except (ValueError, TypeError):
+    except Exception:  # as in recover_permit_signer
         return None
 
 
