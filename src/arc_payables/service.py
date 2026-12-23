@@ -24,6 +24,7 @@ from .domain import (
     TreasurySnapshot,
     WorkflowState,
     local_day,
+    recorded_moment,
     retry_backoff_seconds,
     units_to_usdc,
     utcnow,
@@ -1442,6 +1443,7 @@ class APWorkflow:
             amount_units=int(payment["permit"]["amount_units"]),
             fee_units=fee_units,
             settled_on=local_day(payment.get("settled_at")),
+            settled_at=recorded_moment(payment.get("settled_at")),
             simulated=self.settings.payment_provider == "mock",
         )
 

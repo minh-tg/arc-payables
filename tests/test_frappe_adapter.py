@@ -1,9 +1,10 @@
 from __future__ import annotations
 
 import json
-from datetime import date
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from urllib.parse import unquote
+from zoneinfo import ZoneInfo
 
 import httpx
 import pytest
@@ -16,7 +17,7 @@ from arc_payables.accounting import (
 )
 from arc_payables.domain import PAYABLE_INVOICE_STATUSES, USDC_SCALE, InvoiceRecord
 from arc_payables.frappe_adapter import FrappeAccountingConnector, FrappeAdapterError
-from arc_payables.ports import PaymentMapping
+from arc_payables.ports import PaymentMapping, Settlement
 from arc_payables.settings import Settings
 
 COMPANY = "Arc Demo Inc"
@@ -807,7 +808,54 @@ def test_entries_are_booked_on_the_day_the_money_moved_not_the_day_of_the_retry(
     assert fee_entries["JV-1"]["posting_date"] == "2026-10-01"
 
 
+@pytest.mark.parametrize(
+    "answer,booked",
+    [
+        ({"message": {"time_zone": "Asia/Tokyo"}}, "2026-11-01"),
+        ({"message": {"time_zone": "America/New_York"}}, "2026-10-31"),
+        ({"message": {"time_zone": "Not/AZone"}}, "2026-10-30"),
+        (None, "2026-10-30"),
+    ],
+)
+def test_entries_are_booked_on_the_sites_calendar_whatever_this_server_uses(answer, booked):
+    """The site's day decides the period. This server's day stands in only when the site states no zone."""
+    entries: dict[str, dict] = {}
+    fee_entries: dict[str, dict] = {}
+    counters = {"create": 0, "submit": 0, "fee_create": 0}
+    ledger = _payment_handler(entries, counters, fee_entries=fee_entries)
+    asked = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if _path(request) == "/api/method/frappe.client.get_time_zone":
+            asked.append(1)
+            return httpx.Response(200, json=answer) if answer else httpx.Response(403, json={})
+        return ledger(request)
+
+    connector = FrappeAccountingConnector(_settings(), httpx.Client(transport=httpx.MockTransport(handler)))
+    settlement = Settlement(
+        payment_id="0x" + "01" * 32,
+        transaction_hash="0x" + "ab" * 32,
+        chain_id=5042002,
+        amount_units=250 * USDC_SCALE,
+        fee_units=10_247,
+        settled_on=date(2026, 10, 30),
+        simulated=False,
+        settled_at=datetime(2026, 10, 31, 20, tzinfo=UTC),
+    )
+
+    connector.record_payment(_invoice(), settlement)
+    connector.record_fee(_invoice(), settlement)
+
+    assert entries["PE-1"]["posting_date"] == booked
+    assert fee_entries["JV-1"]["posting_date"] == booked
+    assert len(asked) == 1
+
+
 def test_a_settlement_date_in_the_future_is_never_posted():
+    connector = FrappeAccountingConnector(_settings(), httpx.Client(transport=httpx.MockTransport(lambda _r: None)))
+    connector._zone, connector._zone_known = ZoneInfo("Etc/GMT+12"), True
+    site_today = datetime.now(ZoneInfo("Etc/GMT+12")).date()
+    assert connector._ledger_day(None, datetime(2999, 1, 1, tzinfo=UTC)) == site_today.isoformat()
     assert FrappeAccountingConnector._booking_date(date(2999, 1, 1)) == date.today().isoformat()
     assert FrappeAccountingConnector._booking_date(None) == date.today().isoformat()
 

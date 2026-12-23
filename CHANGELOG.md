@@ -46,12 +46,13 @@ a release renames that section to the new version.
 
 - Outside UTC, a payment could be dated a day off. West of UTC, evening payments were left out of the
   unusual-amount check until midnight. East of UTC, morning payments were booked to the day before,
-  which at the start of a month is the wrong period. Both now use the server's local day (`TZ`), like
-  due dates. A server that runs in UTC, as the container does by default, sees no change.
+  which at the start of a month is the wrong period. The check now uses the server's local day (`TZ`),
+  like due dates, and ERPNext entries use the day in the ERPNext site's own time zone. Nothing changes
+  where the server and ERPNext both run in UTC.
 - With `RISK_SUPPLIER_RECORD_REVIEW_DAYS` set, a supplier edited minutes ago was not held for review when
   the accounting system's time zone was already on the next day.
 - A supplier paid at two wallets on one day could be switched back to the first one without a review. The
-  wallet is now compared with the very last payment.
+  wallet is now compared with the payment authorized last.
 - The queue, the Exceptions screen and `next_actions` told a reviewer to acknowledge and approve an
   invoice that also had a check no approval can clear. They now point at what blocks it, and
   `next_actions` answers `resolve_blocking_evidence` with only the blocking checks.
