@@ -272,14 +272,13 @@ def plan_import(
         def problem(column: str, message: str, line: int = line) -> None:
             plan.problems.append(Problem(line, column, message))
 
-        # Spreadsheets can end a row with more separators than the header has. That is fine, unless a separator
-        # inside a text moved the amount one cell on.
-        column = names.index("amount")
-        moved = (
-            len(values) > len(names) and not AMOUNT.fullmatch(values[column]) and AMOUNT.fullmatch(values[column + 1])
-        )
-        if moved or any(values[len(names) :]):
-            problem("", "This row has more cells than the header. Put quotes around text with a separator in it.")
+        # Also when the extra cells are empty: 1,250.00 without quotes could otherwise be read as 1.
+        if len(values) > len(names):
+            problem(
+                "",
+                "This row has more cells than the header. Put quotes around text or numbers with a separator in "
+                "them, or remove extra separators at the end of the row.",
+            )
             continue
         cells = dict.fromkeys(known, "") | dict(zip(names, values, strict=False))
         before = len(plan.problems)
@@ -298,7 +297,7 @@ def plan_import(
         if len(plan.problems) > before or due is None:
             continue
 
-        supplier_id = record["id"] if record else f"CSV-{_slug(name)}-{_digest(_name_key(name))}"
+        supplier_id = record["id"] if record else f"CSV-{_slug(_name_key(name))}-{_digest(_name_key(name))}"
         seen = suppliers.setdefault(supplier_id, _SupplierCells(record, str(record["name"]) if record else name))
         if wallet and seen.wallet and wallet.lower() != seen.wallet.lower():
             problem("supplier_wallet", "An earlier row gives this supplier another wallet.")
@@ -418,6 +417,10 @@ def _settle_suppliers(plan: ImportPlan, suppliers: dict[str, _SupplierCells]) ->
         ]
 
 
+def _severity(result: dict[str, Any]) -> int:
+    return {"CLEAR": 0, "FLAGGED": 2}.get(str(result.get("status")).upper(), 1)
+
+
 def _records(
     workflow: APWorkflow, accounting: MockAccountingConnector, plan: ImportPlan, actor: dict[str, Any] | None
 ) -> list[tuple[str, str, dict[str, Any]]]:
@@ -425,14 +428,18 @@ def _records(
     records: list[tuple[str, str, dict[str, Any]]] = [
         ("supplier", key, supplier) for key, supplier in plan.suppliers.items()
     ]
+    # Screening is simulated here as well. A new wallet counts as clear, but a result that is not clear stays
+    # on its wallet and follows a supplier to the next one, whoever else uses that.
+    screening: dict[str, dict[str, Any]] = {}
     for supplier in plan.suppliers.values():
         wallet = (supplier["approved_wallet"] or "").lower()
-        # Screening is simulated here as well. A result already on record stays, and one that is not clear
-        # follows the supplier to a new wallet.
-        if wallet and store.get_fixture("screening", wallet) is None:
-            before = (store.get_supplier_fixture(supplier["id"]) or {}).get("approved_wallet") or ""
-            result = store.get_fixture("screening", str(before).lower()) if before else None
-            records.append(("screening", wallet, result or {"status": "CLEAR"}))
+        if not wallet:
+            continue
+        before = str((store.get_supplier_fixture(supplier["id"]) or {}).get("approved_wallet") or "").lower()
+        results = [screening.get(wallet), store.get_fixture("screening", wallet)]
+        results.append(store.get_fixture("screening", before) if before else None)
+        screening[wallet] = max((result for result in results if result), key=_severity, default={"status": "CLEAR"})
+    records += [("screening", wallet, result) for wallet, result in screening.items()]
     for row in plan.rows:
         if accounting.payable(row.external_id):
             continue

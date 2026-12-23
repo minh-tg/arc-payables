@@ -460,8 +460,8 @@ def test_an_approval_after_a_rejection_makes_the_invoice_count_again(empty):
     assert _check(empty, content)["to_recheck"] == 1
 
 
-def test_empty_cells_past_the_header_and_non_breaking_spaces_are_no_problem(empty):
-    checked = _check(empty, HEADER + f"A,Contoso\u00a0Ltd,1.00,{TODAY},,,,\nB,Contoso Ltd,1.00,{TODAY},,,\n")
+def test_a_non_breaking_space_is_read_as_a_space(empty):
+    checked = _check(empty, HEADER + f"A,Contoso\u00a0Ltd,1.00,{TODAY},,\nB,Contoso Ltd,1.00,{TODAY},,\n")
     assert (checked["ready"], {row["supplier"] for row in checked["rows"]}) == (True, {"Contoso Ltd"})
 
 
@@ -504,3 +504,26 @@ def test_a_person_whose_access_ended_meanwhile_imports_nothing(empty, monkeypatc
         csv_import.run_import(empty["workflow"], empty["workflow"].accounting, plan, {"issuer": "i", "subject": "s"})
     assert refused.value.code == "access_revoked"
     assert _written(empty) == (0, [], [], [])
+
+
+def test_an_amount_split_by_its_separator_is_never_read_as_a_smaller_one(empty):
+    header = "invoice_number,supplier,due_date,amount,notes\n"
+    assert _problems(empty, header + f"1,N,{TODAY},1,250.00,\n") == [(2, "")]
+    assert _check(empty, header + f'1,N,{TODAY},"1250.00",\n')["rows"][0]["amount"] == "1250"
+
+
+@pytest.mark.parametrize("rows", [("Northwind", "New Ltd"), ("New Ltd", "Northwind")])
+@pytest.mark.parametrize("already_clear", [False, True])
+def test_a_flag_is_not_cleared_by_another_supplier_with_the_same_wallet(empty, rows, already_clear):
+    store = empty["store"]
+    _import(empty, GOOD)
+    store.seed_fixture("screening", WALLET, {"status": "FLAGGED"})
+    if already_clear:
+        store.seed_fixture("screening", OTHER_WALLET, {"status": "CLEAR"})
+    _import(empty, HEADER + "".join(f"N-{name[:3]},{name},5.00,{TODAY},{OTHER_WALLET},yes\n" for name in rows))
+    assert store.get_fixture("screening", OTHER_WALLET)["status"] == "FLAGGED"
+
+
+def test_a_name_typed_with_compatibility_characters_is_one_supplier_in_one_file(empty):
+    content = HEADER + f"1,Acme\u2122,1.00,{TODAY},,\n1,AcmeTM,1.00,{TODAY},,\n"
+    assert _problems(empty, content) == [(3, "invoice_number")]
