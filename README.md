@@ -3,42 +3,34 @@
 [![CI](https://github.com/minh-tg/arc-payables/actions/workflows/ci.yml/badge.svg)](https://github.com/minh-tg/arc-payables/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-A self-hosted accounts payable agent that pays supplier invoices in USDC on
-[Arc](https://arc.io). It reads a bill from your accounting system, checks it against the purchase
-order, the receipt and the supplier record, pays it through a contract whose spending caps are fixed
-at deployment, and books the payment back into the ledger.
+An accounts payable agent that can propose a payment but has no say in where the money goes or how much
+it may spend. It reads bills from ERPNext, checks them against the purchase order, the receipt and the
+supplier record, and pays suppliers in USDC on [Arc](https://arc.io). You host it yourself.
 
-![Overview screen of the operator console](docs/images/console-overview.png)
+- The payee comes from the supplier record. A wallet address printed on an invoice is never paid, and
+  approving the invoice does not change that.
+- Payments go through a small contract, `PaymentGuard`, with caps per payment, per period and per
+  recipient. The caps are set when you deploy it and nobody can raise them afterwards.
+- An invoice that fails a check waits for a person and says why.
+- Every decision goes into a signed hash chain per invoice, so an edited history shows up.
 
-**Status.** Arc Testnet is the default. Arc mainnet is opt-in and needs an explicit acknowledgement
-that the guard contract has not had an external audit ([docs/mainnet.md](docs/mainnet.md)). No
-mainnet payment has been made yet. ERPNext is the built-in accounting connector; others plug in as
-Python packages. What has been checked against live systems is listed in
-[docs/limitations.md](docs/limitations.md).
+![A held invoice in the console, with the reason it was stopped](docs/images/console-held-invoice.png)
 
-## How a payment is decided
+A language model is optional. It can reorder the queue or hold an invoice back. It can't add a payment,
+change an amount or authorize one. [How it works](docs/how-it-works.md) goes through each check, and
+[what the caps do not cover](docs/how-it-works.md#what-the-caps-do-not-cover).
 
-1. **The destination comes from the supplier record.** A wallet address printed on an invoice is
-   kept as evidence and never paid. No approval can substitute another address.
-2. **The amount is bounded by a contract.** Every transfer goes through `PaymentGuard`, which holds
-   per-payment, per-epoch and per-recipient caps set at deployment. A bug in this service, or a
-   compromised host, cannot spend past them.
-3. **The record is append-only.** Each decision is appended to a per-invoice hash chain and signed,
-   so the history can be checked later instead of trusted.
+## Status
 
-An invoice that fails a check stops at a person with the reason. A model, if you configure one, can
-reorder the queue or hesitate; it cannot add a payment, change an amount or authorize anything.
-[docs/how-it-works.md](docs/how-it-works.md) goes through each check and state.
+This is a prototype and no business runs it yet. It has paid invoices from an ERPNext sandbox with
+test USDC on Arc Testnet. It has never made a mainnet payment, and nobody outside the project has audited
+the contract, so mainnet is off until you [opt in](docs/mainnet.md).
+[Limitations](docs/limitations.md) lists what was checked against live systems and what was not.
 
 ## Try it
 
-No accounts, keys or network access are needed. Payments and ledger entries are simulated, and every
-screen says so.
-
-**In a browser.** The [hosted demo](https://arc-payables-hosted-demo.onrender.com/console/) runs
-mock providers only. It sleeps when idle, so the first load can take a minute.
-
-**On your machine**, with Python 3.11 or newer and [uv](https://docs.astral.sh/uv/):
+You need Python 3.11 or newer and [uv](https://docs.astral.sh/uv/). No accounts or keys. Payments and
+ledger entries are simulated, and every screen says so.
 
 ```sh
 git clone https://github.com/minh-tg/arc-payables
@@ -48,21 +40,17 @@ uv run uvicorn arc_payables.api:app
 ```
 
 Open <http://127.0.0.1:8000/console/> and choose **Load demo invoices**. One invoice is clean and
-pays; the other has a payee that disagrees with the supplier record and is held.
+pays. The other names a payee that disagrees with the supplier record and is held.
 
-**In a container**, from the published image (amd64 and arm64):
+To use your own invoices, upload a CSV: [docs/try-it.md](docs/try-it.md) has the steps and the columns.
+[docs/demo.md](docs/demo.md) does the same flow with curl.
+
+No container image is published yet. To run the demo in a container, build it from source and open
+<http://127.0.0.1:8099/console/>:
 
 ```sh
-docker run --rm -p 127.0.0.1:8000:8000 ghcr.io/minh-tg/arc-payables:latest
-# open http://127.0.0.1:8000/console/
+docker compose -f deploy/arc-payables/docker-compose.demo.yml up --build
 ```
-
-With no settings the container runs the same mock deployment, and its data is lost when it stops.
-`deploy/arc-payables/docker-compose.demo.yml` builds the image from source instead.
-
-[docs/demo.md](docs/demo.md) walks through the same flow with curl, and
-[docs/try-it.md](docs/try-it.md) is a 15-minute trial with a feedback form at the end. It also shows how to
-upload a CSV list of your own invoices, with simulated payments and no accounting system.
 
 ## Run it for real
 
