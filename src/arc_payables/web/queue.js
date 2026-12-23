@@ -1,4 +1,5 @@
 import { actionButton, api, apiPage, badge, can, collapsible, concept, h, humanizeCode, lede, nextStep, panel, refresh, registerView, sectionHeading, stateTone, table, formatDate, money } from './app.js';
+import { csvImportForm } from './csvimport.js';
 
 // Two ways in. Importing adopts the accounting record, which is the normal route. Recording a document
 // holds it until a person links it to a payable, because a captured document is not a payable.
@@ -35,6 +36,7 @@ function addPayablePanel() {
 
   return collapsible(
     'Add a payable',
+    csvImportForm(),
     h('h3', {}, 'Import from ERPNext'),
     h('p', { class: 'muted' }, 'Adopts the accounting record\'s amount, currency and lines. This is the normal route into the queue.'),
     h('div', { class: 'credentials form-row' }, h('label', { class: 'field' }, h('span', {}, 'ERPNext purchase invoice'), importId), importButton),
@@ -195,6 +197,7 @@ async function renderQueue(root) {
       h('p', {}, can('operate')
         ? 'Invoices come from your accounting system. Import one under Add a payable, or start the worker, which brings in every payable the ledger still owes.'
         : 'Invoices come from your accounting system. An operator imports them, or the worker brings in every payable the ledger still owes.'),
+      setup?.deployment?.csv_import_available && can('operate') ? h('p', {}, 'To try your own invoices without an accounting system, upload a CSV file under Add a payable.') : null,
       demo ? h('p', { class: 'muted' }, 'Just looking around? The demo on the Overview loads two example invoices.') : null,
       demo ? h('a', { class: 'btn', href: '#/overview' }, 'Open overview') : null,
     ));
