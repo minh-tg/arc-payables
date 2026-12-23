@@ -41,7 +41,9 @@ export function csvImportForm() {
   const showResult = (result) => {
     const states = Object.entries(result.states).map(([state, number]) => `${number} ${humanizeCode(state).toLowerCase()}`).join(', ');
     status.replaceChildren(
-      h('p', {}, `${count(result.imported, 'invoice')} imported and checked.${result.rechecked ? ` ${result.rechecked} checked again.` : ''} Result: ${states}.`),
+      h('p', {}, `${count(result.imported, 'invoice')} imported and checked.${result.rechecked ? ` ${result.rechecked} checked again.` : ''} Result: ${states || 'nothing changed'}.`),
+      result.failed.length ? h('p', { class: 'warn-text' }, `${count(result.failed.length, 'row')} not imported:`) : null,
+      result.failed.length ? h('ul', { class: 'tight' }, result.failed.map((row) => h('li', {}, `Line ${row.line}, ${row.invoice_number}: ${row.message}`))) : null,
       h('div', { class: 'action-row' }, h('button', { type: 'button', class: 'btn-primary', onclick: () => refresh() }, 'Show them in the queue')),
     );
     preview.replaceChildren();
@@ -68,7 +70,7 @@ export function csvImportForm() {
       h('ul', { class: 'tight' }, previewNotes(result).map((note) => h('li', {}, note))),
       rowTable(result),
       changes ? h('div', { class: 'action-row' }, actionButton(label, async () => {
-        showResult(await api('/invoices/csv', { method: 'POST', body: { content, confirm: true } }));
+        showResult(await api('/invoices/csv', { method: 'POST', body: { content, plan_id: result.plan_id } }));
       }, status, { class: 'btn-primary', 'data-action': 'import-csv' })) : null,
     );
   }, status, { 'data-action': 'check-csv' });

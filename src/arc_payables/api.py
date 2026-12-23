@@ -177,7 +177,8 @@ class InvoiceImportInput(StrictModel):
 class CSVImportInput(StrictModel):
     # Not trimmed like other text: a problem is reported with the line it has in the file.
     content: Annotated[str, StringConstraints(strip_whitespace=False, min_length=1, max_length=200_000)]
-    confirm: bool = False
+    #: From the check of the same file. With it the file is imported, if the check would still say the same.
+    plan_id: str | None = Field(default=None, max_length=64)
 
 
 class InvoiceLinkInput(StrictModel):
@@ -692,9 +693,9 @@ def create_app(
 
     @app.post("/invoices/csv", tags=["invoices"], dependencies=[Depends(require_api_key)])
     def import_csv(request: Request, body: CSVImportInput) -> dict[str, Any]:
-        """Check a CSV list of invoices, and with `confirm` import it into the simulated accounting system.
+        """Check a CSV list of invoices, and with the `plan_id` of that check import it into the simulated accounting system.
 
-        Without `confirm` nothing is written. One problem anywhere in the file and nothing is imported.
+        Without `plan_id` nothing is written. One problem anywhere in the file and nothing is imported.
         Refused unless accounting, payments and screening are simulated and no external planner is used.
         """
         from .csv_import import CSVFormatError, plan_import, run_import
@@ -708,9 +709,18 @@ def create_app(
         try:
             # Two files at once could each be checked against records the other is about to change.
             with csv_import_lock:
-                plan = plan_import(store, accounting, body.content)
-                if not body.confirm:
-                    return plan.as_dict()
+                plan = plan_import(
+                    store, accounting, body.content, duplicate_window_days=settings.risk_duplicate_window_days
+                )
+                checked = plan.as_dict()
+                if body.plan_id is None:
+                    return checked
+                if checked["ready"] and body.plan_id != checked["plan_id"]:
+                    raise WorkflowError(
+                        409,
+                        "csv_check_outdated",
+                        "The records changed since this file was checked, so nothing was imported. Check it again.",
+                    )
                 return run_import(workflow, accounting, plan, request.state.identity.record() if oidc else None)
         except CSVFormatError as exc:
             raise WorkflowError(422, "csv_unreadable", str(exc)) from exc

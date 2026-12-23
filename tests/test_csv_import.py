@@ -46,7 +46,8 @@ def _check(runtime, content: str) -> dict:
 
 
 def _import(runtime, content: str) -> dict:
-    response = runtime["client"].post("/invoices/csv", json={"content": content, "confirm": True})
+    body = {"content": content, "plan_id": _check(runtime, content)["plan_id"]}
+    response = runtime["client"].post("/invoices/csv", json=body)
     assert response.status_code == 200, response.text
     return response.json()
 
@@ -196,7 +197,7 @@ def test_a_cell_that_cannot_be_used_is_named_with_its_line(empty, row, problem):
 
     assert _problems(empty, content) == [(4, problem)]
 
-    refused = empty["client"].post("/invoices/csv", json={"content": content, "confirm": True})
+    refused = empty["client"].post("/invoices/csv", json={"content": content, "plan_id": "x"})
     assert (refused.status_code, refused.json()["error"]["code"]) == (422, "csv_has_problems")
     assert _written(empty) == (0, [], [], []), "the good row is not imported either"
 
@@ -375,7 +376,7 @@ def test_an_invoice_imported_in_another_currency_is_a_problem_and_changes_nothin
     content = HEADER + f"INV-2,Contoso Ltd,85.50,{TODAY},{OTHER_WALLET},yes\n"
 
     assert _problems(empty, content) == [(2, "amount")]
-    assert empty["client"].post("/invoices/csv", json={"content": content, "confirm": True}).status_code == 422
+    assert empty["client"].post("/invoices/csv", json={"content": content, "plan_id": "x"}).status_code == 422
     assert _written(empty) == before
 
 
@@ -527,3 +528,52 @@ def test_a_flag_is_not_cleared_by_another_supplier_with_the_same_wallet(empty, r
 def test_a_name_typed_with_compatibility_characters_is_one_supplier_in_one_file(empty):
     content = HEADER + f"1,Acme\u2122,1.00,{TODAY},,\n1,AcmeTM,1.00,{TODAY},,\n"
     assert _problems(empty, content) == [(3, "invoice_number")]
+
+
+@pytest.mark.parametrize("split", ["1,250.00", "1,250", "1250,50"])
+def test_an_amount_split_at_its_comma_is_refused_when_the_last_cell_was_left_off(empty, split):
+    header = "invoice_number,supplier,due_date,amount,notes\n"
+    assert _problems(empty, header + f"1,N,{TODAY},{split}\n") == [(2, "amount")]
+    assert _problems(empty, header + f"1,N,{TODAY},100.00,250\n") == []
+
+
+def test_an_invoice_someone_else_records_meanwhile_does_not_stop_the_others(empty, monkeypatch):
+    workflow, store = empty["workflow"], empty["store"]
+    plan = csv_import.plan_import(store, workflow.accounting, GOOD)
+    seed = store.seed_fixtures
+
+    def recorded_meanwhile(records, **kwargs):
+        seed(records, **kwargs)
+        payable = plan.rows[0]
+        invoice, _evidence = workflow.accounting.import_invoice(payable.external_id)
+        workflow.create_invoice(replace(invoice, purchase_invoice_id=None), "someone-else")
+
+    monkeypatch.setattr(store, "seed_fixtures", recorded_meanwhile)
+    result = csv_import.run_import(workflow, workflow.accounting, plan)
+
+    assert [(row["line"], row["invoice_number"]) for row in result["failed"]] == [(2, "INV-1")]
+    assert (result["imported"], result["states"]) == (1, {"HELD": 1})
+
+
+def test_a_number_used_again_years_later_in_another_spelling_is_accepted(empty):
+    header = "invoice_number,supplier,amount,due_date,invoice_date\n"
+    old, new = "A-1,N,1.00,2020-02-01,2020-01-01\n", f"A1,N,1.00,{TODAY},{TODAY}\n"
+    assert _problems(empty, header + old + new) == []
+    _import(empty, header + old)
+    assert _problems(empty, header + new) == []
+    _import(empty, header + new)
+    assert _problems(empty, header + f"A 1,N,1.00,{TODAY},{TODAY}\n") == [(2, "invoice_number")]
+
+
+def test_only_what_the_check_showed_is_imported(empty):
+    mine = HEADER + f"INV-1,Northwind,250.00,{TODAY},{WALLET},yes\n"
+    checked = _check(empty, mine)
+    assert checked["changed_suppliers"] == []
+    _import(empty, HEADER + f"INV-7,Northwind,5.00,{TODAY},{OTHER_WALLET},yes\n")
+    before = _written(empty)
+
+    refused = empty["client"].post("/invoices/csv", json={"content": mine, "plan_id": checked["plan_id"]})
+
+    assert (refused.status_code, refused.json()["error"]["code"]) == (409, "csv_check_outdated")
+    assert _written(empty) == before
+    assert _check(empty, mine)["changed_suppliers"] == ["Northwind"]

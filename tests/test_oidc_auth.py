@@ -580,7 +580,9 @@ def test_an_uploaded_file_names_the_signed_in_operator_on_every_invoice_it_touch
     header = "invoice_number,supplier,amount,due_date,supplier_wallet,wallet_verified\n"
 
     def upload(row: str) -> dict:
-        response = operator.post("/invoices/csv", json={"content": header + row, "confirm": True})
+        checked = operator.post("/invoices/csv", json={"content": header + row}).json()
+        body = {"content": header + row, "plan_id": checked["plan_id"]}
+        response = operator.post("/invoices/csv", json=body)
         assert response.status_code == 200, response.text
         return response.json()
 

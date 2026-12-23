@@ -25,15 +25,17 @@ from eth_utils import is_checksum_address
 
 from .domain import USDC_SCALE, InvoiceLine, WorkflowState, is_evm_address, units_to_usdc, utcnow
 from .mock_adapters import MockAccountingConnector
-from .policy import normalize_invoice_number
+from .policy import DUPLICATE_LIVE_STATES, normalize_invoice_number
 from .service import APWorkflow, ReviewerRevoked, WorkflowError, intake_key
-from .store import SQLiteEvidenceStore
+from .store import SQLiteEvidenceStore, canonical_json
 
 REQUIRED = ("invoice_number", "supplier", "amount", "due_date")
 OPTIONAL = ("invoice_date", "supplier_wallet", "wallet_verified")
 MAX_ROWS = 200
 MAX_TEXT = 140
 AMOUNT = re.compile(r"[0-9]{1,12}(\.[0-9]{1,2})?")
+#: What follows the comma of 1,250.00 or of 1250,50.
+REST_OF_AMOUNT = re.compile(r"[0-9]{3}(\.[0-9]{1,2})?|[0-9]{1,2}")
 #: States in which an invoice nobody has paid still waits for an evaluation.
 UNDECIDED = {
     WorkflowState.RECEIVED.value,
@@ -88,6 +90,12 @@ class ImportPlan:
     recheck: list[str] = field(default_factory=list)
 
     def as_dict(self) -> dict[str, Any]:
+        """What a person sees before confirming. `plan_id` stands for all of it, and changes when it does."""
+        shown = self._shown()
+        plan_id = hashlib.sha256(canonical_json({**shown, "recheck": sorted(self.recheck)}).encode()).hexdigest()
+        return {"plan_id": plan_id, **shown}
+
+    def _shown(self) -> dict[str, Any]:
         return {
             "ready": bool(self.rows) and not self.problems,
             "currency": self.currency,
@@ -143,8 +151,8 @@ def _slug(text: str) -> str:
     return re.sub(r"[^A-Z0-9]+", "-", text.upper()).strip("-")[:40]
 
 
-def _read(text: str) -> tuple[list[str], list[tuple[int, list[str]]]]:
-    """The header names and the non-empty records, each with the line it starts on."""
+def _read(text: str) -> tuple[list[str], list[tuple[int, list[str]]], str]:
+    """The header names, the non-empty records with the line each starts on, and the separator."""
     if "\ufffd" in text or "\0" in text:
         raise CSVFormatError("The file is not UTF-8 text. Save it as CSV UTF-8 and choose it again.")
     text = unicodedata.normalize("NFC", text.removeprefix("\ufeff"))
@@ -177,7 +185,7 @@ def _read(text: str) -> tuple[list[str], list[tuple[int, list[str]]]]:
         raise CSVFormatError(f"A column appears twice: {', '.join(twice)}.")
     if len(records) == 1:
         raise CSVFormatError("The file has column names but no invoices.")
-    return names, records[1:]
+    return names, records[1:], delimiter
 
 
 def _find_supplier(name: str, records: list[dict[str, Any]]) -> tuple[dict[str, Any] | None, bool]:
@@ -242,30 +250,46 @@ def _verified(value: str, problem) -> bool | None:
 
 
 def plan_import(
-    store: SQLiteEvidenceStore, accounting: MockAccountingConnector, text: str, *, today: date | None = None
+    store: SQLiteEvidenceStore,
+    accounting: MockAccountingConnector,
+    text: str,
+    *,
+    today: date | None = None,
+    duplicate_window_days: int = 365,
 ) -> ImportPlan:
-    """Check the whole file against itself and the records. Reads only."""
+    """Check the whole file against itself and the records. Reads only.
+
+    `duplicate_window_days` is the policy's setting for numbers that differ only in their spelling.
+    """
     today = today or date.today()
-    names, records = _read(text)
+    names, records, delimiter = _read(text)
     known = {*REQUIRED, *OPTIONAL}
     plan = ImportPlan(
         currency=accounting.invoice_currency,
         ignored_columns=[name or "(no name)" for name in names if name not in known],
     )
     on_record = store.list_fixtures("supplier")
-    # Compared as the duplicate check does it. That one holds both invoices, and no reviewer can release them.
-    in_ledger = {
-        _invoice_key(payable["supplier_id"], payable["invoice_number"]): (
-            str(payable["invoice_id"]),
-            str(payable["invoice_number"]),
-        )
-        for payable in store.list_fixtures("erp_payable")
-    }
-    captured = {
-        _invoice_key(invoice.supplier_id, invoice.invoice_number): invoice for invoice, _state in store.list_invoices()
+
+    def recent(day: date) -> bool:
+        return 0 <= (today - day).days <= duplicate_window_days
+
+    payables = store.list_fixtures("erp_payable")
+    still_open = set(accounting.list_open_payables())
+    in_ledger = {(item["supplier_id"], item["invoice_number"]): str(item["invoice_id"]) for item in payables}
+    # Other spellings of a number, compared as the duplicate check does it. That one holds the new invoice, and
+    # no reviewer can release it.
+    similar = {
+        _invoice_key(item["supplier_id"], item["invoice_number"]): str(item["invoice_number"])
+        for item in payables
+        if item["invoice_id"] in still_open and recent(date.fromisoformat(item["invoice_date"]))
+    } | {
+        _invoice_key(invoice.supplier_id, invoice.invoice_number): invoice.invoice_number
+        for invoice, state in store.list_invoices()
+        if state.upper() in DUPLICATE_LIVE_STATES and recent(invoice.invoice_date)
     }
     suppliers: dict[str, _SupplierCells] = {}
-    first_line: dict[tuple[str, str], tuple[int, str]] = {}
+    lines: dict[tuple[str, str], int] = {}
+    recent_lines: dict[tuple[str, str], tuple[int, str]] = {}
 
     for line, values in records:
 
@@ -281,6 +305,15 @@ def plan_import(
             )
             continue
         cells = dict.fromkeys(known, "") | dict(zip(names, values, strict=False))
+        after = "".join(values[names.index("amount") + 1 :][:1])
+        if delimiter == "," and cells["amount"].isdecimal() and REST_OF_AMOUNT.fullmatch(after):
+            # The row can still have the right number of cells, when an empty one at its end was left off.
+            problem(
+                "amount",
+                f"This could be one amount, {cells['amount']},{after}, split at its comma. Write it like 1250.00, "
+                "without a comma and with both decimals.",
+            )
+            continue
         before = len(plan.problems)
         number = _text(cells, "invoice_number", problem)
         name = _text(cells, "supplier", problem)
@@ -308,26 +341,27 @@ def plan_import(
             seen.verified, seen.verified_line = verified, line
 
         external_id = f"CSV-{_slug(number)}-{_digest(supplier_id, number)}"
-        key = _invoice_key(supplier_id, number)
-        if key in first_line:
-            problem("invoice_number", "Line {} already has this invoice, as {}.".format(*first_line[key]))
+        if (supplier_id, number) in lines:
+            problem("invoice_number", f"Line {lines[supplier_id, number]} already has this invoice.")
             continue
-        first_line[key] = line, number
+        lines[supplier_id, number] = line
+        key = _invoice_key(supplier_id, number)
         payable = accounting.payable(external_id)
+        if recent(date.fromisoformat(payable["invoice_date"]) if payable else invoice_date or min(today, due)):
+            if key in recent_lines:
+                problem("invoice_number", "Line {} already has this invoice, as {}.".format(*recent_lines[key]))
+                continue
+            recent_lines[key] = line, number
         # An earlier import can have another number by now, because linking it adopts the number of the payable.
         earlier = store.invoice_created_with(intake_key(external_id))
         invoice = earlier or store.find_invoice_by_number(supplier_id, number)
-        other_id, other_number = in_ledger.get(key, (external_id, number))
-        similar = captured.get(key)
+        other_id = in_ledger.get((supplier_id, number), external_id)
         if payable is None and other_id != external_id:
-            problem(
-                "invoice_number",
-                f"The simulated accounting system already has this invoice, as {other_number} ({other_id}).",
-            )
+            problem("invoice_number", f"The simulated accounting system already has this invoice, as {other_id}.")
         elif invoice and invoice is not earlier and invoice.purchase_invoice_id != external_id:
             problem("invoice_number", "This supplier already has an invoice with this number.")
-        elif invoice is None and similar:
-            problem("invoice_number", f"This supplier already has this invoice, as {similar.invoice_number}.")
+        elif invoice is None and payable is None and key in similar:
+            problem("invoice_number", f"This supplier already has this invoice, as {similar[key]}.")
         if payable and payable["currency"] != plan.currency:
             problem("amount", f"This invoice was imported before in {payable['currency']}, not in {plan.currency}.")
         elif payable:
@@ -479,6 +513,7 @@ def run_import(
 
     The accounting records are written together. If the process stops after that, the same file finishes the
     rest, and the worker's intake picks up invoices that are missing, because both find them by the same id.
+    A row that conflicts with an invoice someone else recorded meanwhile is reported, and the others go on.
     `actor` is the signed-in person. Invoices the file evaluates again or changes the supplier of get an event
     first. A new one names the person when it is received, whoever imports it, because the record says it.
     """
@@ -504,11 +539,16 @@ def run_import(
         raise access_ended from exc
     invoice_ids: list[str] = []
     new: list[str] = []
+    failed: list[dict[str, Any]] = []
     for row in plan.rows:
         if row.invoice_id is not None:
             invoice_ids.append(row.invoice_id)
         else:
-            invoice, created = workflow.import_invoice(row.external_id, intake_key(row.external_id))
+            try:
+                invoice, created = workflow.import_invoice(row.external_id, intake_key(row.external_id))
+            except WorkflowError as exc:
+                failed.append({"line": row.line, "invoice_number": row.invoice_number, "message": str(exc)})
+                continue
             if created:
                 new.append(invoice.id)
             invoice_ids.append(invoice.id)
@@ -526,6 +566,7 @@ def run_import(
         **plan.as_dict(),
         "imported": len(new),
         "rechecked": len(plan.recheck),
+        "failed": failed,
         "invoice_ids": invoice_ids,
         "states": states,
     }

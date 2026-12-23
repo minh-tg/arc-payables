@@ -66,7 +66,8 @@ semicolons and tabs all work as separators.
 
 The upload is off on the hosted demo, where every visitor sees the same records, and wherever
 accounting, payments or screening are real or an external planner is set up. Over the API, send
-`{"content": "<the file>"}` to `POST /invoices/csv` to check a file, and add `"confirm": true` to import it.
+`{"content": "<the file>"}` to `POST /invoices/csv` to check a file. Send it again with the
+`plan_id` from the answer to import it.
 
 ## Send what you found
 
