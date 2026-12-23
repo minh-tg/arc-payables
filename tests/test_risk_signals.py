@@ -334,6 +334,18 @@ def test_supplier_record_changed_is_disabled_by_default_and_needs_a_real_timesta
     assert _check(version_only, "supplier_record_changed") is None
 
 
+def test_a_supplier_edited_just_now_counts_when_the_accounting_system_is_already_on_the_next_day(runtime):
+    def check(days_ago):
+        settings, accounting = _record_changed_runtime(runtime, days_ago)
+        decision = _evaluate(runtime, InvoiceHistory(), accounting=accounting, settings=settings)
+        return _check(decision, "supplier_record_changed")
+
+    tomorrow = check(-1)
+    assert tomorrow is not None and tomorrow.passed is False
+    assert "edited today" in tomorrow.detail
+    assert check(-2) is None, "no time zone explains two days"
+
+
 def test_supplier_record_changed_window_boundary(runtime):
     settings, accounting = _record_changed_runtime(runtime, 3)
     check = _check(

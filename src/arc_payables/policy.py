@@ -611,9 +611,11 @@ def _supplier_record_changed_check(
     if changed_on is None:
         return None
     age = (today - changed_on).days
-    if age < 0 or age > window:
+    # The accounting system states the time in its own zone, without naming it. Ahead of this server, an
+    # edit made just now can carry tomorrow's date, and it is the last one that may go unnoticed.
+    if age < -1 or age > window:
         return None
-    when = "today" if age == 0 else f"{age} day{'s' if age != 1 else ''} ago"
+    when = "today" if age <= 0 else f"{age} day{'s' if age != 1 else ''} ago"
     acknowledged = _human_ack(approval, "supplier_record_changed")
     return PolicyCheck(
         "supplier_record_changed",
