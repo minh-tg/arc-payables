@@ -82,6 +82,7 @@ def fail(status: int, code: str) -> HTTPException:
                 "oidc_unavailable": "Identity verification is unavailable; access remains blocked.",
                 "oidc_invalid": "The identity provider response could not be verified.",
                 "login_state_invalid": "This sign-in request expired or was already used.",
+                "login_capacity": "Too many sign-ins are in progress; try again in a few minutes.",
                 "session_capacity": "This deployment has reached its session limit; sign in again shortly.",
             }.get(code, "Identity access remains blocked."),
         },
@@ -183,7 +184,10 @@ class OIDCAuth:
     def login(self):
         metadata, _ = self.configuration()
         state, nonce, verifier, browser = (secrets.token_urlsafe(32) for _ in range(4))
-        self.store.auth_save_login(digest(state), digest(nonce), verifier, digest(browser), int(time.time()))
+        try:
+            self.store.auth_save_login(digest(state), digest(nonce), verifier, digest(browser), int(time.time()))
+        except RuntimeError as exc:
+            raise fail(503, "login_capacity") from exc
         challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
         params = {
             "response_type": "code",

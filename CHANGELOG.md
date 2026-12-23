@@ -63,6 +63,8 @@ a release renames that section to the new version.
 
 ### Fixed
 
+- With 1,000 sign-ins waiting to be finished, `/auth/login` answered with a bare 500. It now answers 503 with
+  the code `login_capacity` and says to try again in a few minutes.
 - The README and the docs said a compromised server could not spend past the guard's caps. The caps only
   bind payments made through the guard. Someone who steals access to the paying wallet can transfer its
   USDC directly, so keep it at what upcoming payments need plus `MIN_RESERVE_USDC`. See
