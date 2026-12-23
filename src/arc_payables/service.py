@@ -44,6 +44,7 @@ from .screening import FixtureScreeningProvider, ScreeningResult
 from .settings import Settings
 from .store import (
     DuplicateInvoiceNumber,
+    InvoiceMovedOn,
     PaymentAttemptChanged,
     ReviewerRevoked,
     SQLiteEvidenceStore,
@@ -68,7 +69,7 @@ WITHHELD_REASONS = {
     WITHHELD_SCREENING: "Do not pay. This payment is on hold, because its supplier no longer passes screening."
     + _WITHHELD_OUTLOOK,
     WITHHELD_WALLET_CHANGED: "This payment is on hold, because the supplier's wallet has changed since it was "
-    "authorized." + _WITHHELD_OUTLOOK + " It can then be authorized again for the new wallet.",
+    "authorized." + _WITHHELD_OUTLOOK + " The invoice is then checked again with the new wallet.",
     WITHHELD_CHECKS_FAILED: "Do not pay. This payment is on hold, because the invoice or its supplier no longer "
     "passes a check it passed when it was authorized." + _WITHHELD_OUTLOOK + " The invoice then says which check.",
     WITHHELD_CHECK_UNAVAILABLE: "This payment is on hold, because the invoice and its supplier could not be checked again. "
@@ -247,11 +248,19 @@ class APWorkflow:
         recommendation = self.agent.recommend(self._agent_context(invoice, context))
         return self._decide(invoice, context, recommendation, self._active_approval(invoice.id))
 
-    def _record_decision(self, invoice: InvoiceRecord, decision: Any, context: dict[str, Any]) -> None:
+    def _record_decision(
+        self,
+        invoice: InvoiceRecord,
+        decision: Any,
+        context: dict[str, Any],
+        unchanged_since: tuple[str | None, str | None] | None = None,
+    ) -> None:
         """Store a decision and bring the case in step, so a refused payment opens one as well."""
         recorded = decision.to_dict()
         state = self._state_for_decision(decision.action)
-        self.store.save_evaluation(invoice.id, recorded, state.value, self._snapshot(invoice, context))
+        self.store.save_evaluation(
+            invoice.id, recorded, state.value, self._snapshot(invoice, context), unchanged_since=unchanged_since
+        )
         self._sync_case(invoice, recorded)
         payment = self.store.get_payment(invoice.id)
         if payment and payment.get("needs_evaluation") and payment.get("state") == WorkflowState.FAILED.value:
@@ -405,6 +414,8 @@ class APWorkflow:
         """
         from .policy import compute_evidence_hash
 
+        # Read first. The evidence takes a few requests, and a reviewer can decide while they run.
+        position = self.store.review_position(invoice_id)
         case = self.store.case_row(invoice_id)
         stored = self.store.get_decision(invoice_id)
         payment = self.store.get_payment(invoice_id) or {}
@@ -441,9 +452,14 @@ class APWorkflow:
             raise WorkflowError(
                 503, "evidence_unavailable", "The invoice could not be evaluated; the case stands."
             ) from exc
+        try:
+            self._record_decision(invoice, fresh, context, unchanged_since=position)
+        except InvoiceMovedOn:
+            # Whoever moved it has the newer answer. If anything is still due, the next pass finds it.
+            decision = self.store.get_decision(invoice_id) or {}
+            return {"changed": False, "status": case["status"] if case else None, "action": decision.get("action")}
         if not due:
             self.store.record_case_event(invoice_id, "source_changed")
-        self._record_decision(invoice, fresh, context)
         decision = self.store.get_decision(invoice_id) or {}
         failing = any(not check.get("passed") for check in decision.get("policy_checks", []))
         if self.store.case_row(invoice_id) is not None:
@@ -1107,6 +1123,10 @@ class APWorkflow:
         if failed & set(SCREENING_CHECK_CODES.values()) or (unclear and "amount_limit" in failed):
             unavailable = context["screening"].status == ScreeningStatus.UNAVAILABLE
             return WITHHELD_CHECK_UNAVAILABLE if unavailable else WITHHELD_SCREENING
+        # These follow from a new wallet: the record changed, and the invoice still names the old address.
+        # Anything else is a reason of its own, and a wallet change must not hide it.
+        if failed - {"supplier_wallet_changed", "supplier_record_changed", "payee_mismatch"}:
+            return WITHHELD_CHECKS_FAILED
         supplier = context["accounting"].supplier
         wallet = supplier.approved_wallet if supplier else None
         if wallet and wallet.lower() != payment["permit"]["recipient"].lower():

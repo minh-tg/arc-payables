@@ -838,7 +838,9 @@ def test_a_clear_result_does_not_overrule_a_payment_withheld_meanwhile(monkeypat
         assert store.get_payment(invoice_id)["withheld_reason"] == "WITHHELD_SCREENING"
 
 
-@pytest.mark.parametrize("change", ["paid by hand", "supplier on hold", "wallet no longer verified"])
+@pytest.mark.parametrize(
+    "change", ["paid by hand", "supplier on hold", "wallet no longer verified", "new wallet, not verified"]
+)
 def test_an_unsent_payment_is_withheld_when_the_accounting_record_no_longer_allows_it(change):
     with TemporaryDirectory() as tmp:
         settings, store, payment, workflow, invoice_id = _workflow(tmp, _result(ScreeningStatus.CLEAR))
@@ -849,7 +851,11 @@ def test_an_unsent_payment_is_withheld_when_the_accounting_record_no_longer_allo
             payable = store.get_fixture("erp_payable", invoice.purchase_invoice_id)
             store.seed_fixture("erp_payable", invoice.purchase_invoice_id, {**payable, "status": "PAID"})
         else:
-            update = {"payment_blocked": True} if change == "supplier on hold" else {"wallet_verified": False}
+            update = {
+                "supplier on hold": {"payment_blocked": True},
+                "wallet no longer verified": {"wallet_verified": False},
+                "new wallet, not verified": {"wallet_verified": False, "approved_wallet": "0x" + "2" * 40},
+            }[change]
             supplier = store.get_supplier_fixture(invoice.supplier_id)
             store.seed_fixture("supplier", invoice.supplier_id, {**supplier, **update})
 
@@ -914,6 +920,25 @@ def test_an_accepted_match_on_an_invoice_that_is_not_due_yet_is_withdrawn_too():
         assert "invoice_escalated" in [item["code"] for item in build_attention(workflow)["items"]]
         rejected = workflow.approve(invoice_id, {**ACCEPT_MATCH, "approved": False, "acknowledged_checks": []})
         assert rejected["state"] == "HELD"
+
+
+def test_a_rejection_that_arrives_during_a_recheck_stands(monkeypatch):
+    with TemporaryDirectory() as tmp:
+        settings, store, payment, workflow, invoice_id = _reviewable_match(tmp)
+        workflow.approve(invoice_id, ACCEPT_MATCH)
+        settings.screening_positive_match_policy = "block"
+        load = workflow._load_context
+
+        def rejected_meanwhile(invoice):
+            monkeypatch.setattr(workflow, "_load_context", load)
+            workflow.approve(invoice_id, {**ACCEPT_MATCH, "approved": False, "acknowledged_checks": []})
+            return load(invoice)
+
+        monkeypatch.setattr(workflow, "_load_context", rejected_meanwhile)
+        for _ in range(2):
+            _pass_alerts(workflow)
+
+        assert store.get_state(invoice_id) == "HELD"
 
 
 @pytest.mark.parametrize("stopped_at", ["replace_case", "case lost before this version"])

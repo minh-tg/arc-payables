@@ -142,6 +142,10 @@ def payment_progress(payment: dict) -> tuple:
     )
 
 
+class InvoiceMovedOn(ValueError):
+    """The invoice was reviewed, evaluated or paid by someone else before this write."""
+
+
 class DuplicateInvoiceNumber(ValueError):
     """Raised when a supplier invoice number is already used by another invoice."""
 
@@ -501,10 +505,32 @@ class SQLiteEvidenceStore:
             row = connection.execute("SELECT evidence_snapshot_json FROM invoices WHERE id=?", (invoice_id,)).fetchone()
         return json.loads(row["evidence_snapshot_json"]) if row and row["evidence_snapshot_json"] else None
 
-    def save_evaluation(self, invoice_id: str, decision: dict, state: str, evidence_snapshot: dict) -> None:
+    def review_position(self, invoice_id: str) -> tuple[str | None, str | None]:
+        """The invoice's state and approvals as stored: what a reviewer's decision changes."""
+        with self._connect() as connection:
+            return self._review_position(connection, invoice_id)
+
+    @staticmethod
+    def _review_position(connection: sqlite3.Connection, invoice_id: str) -> tuple[str | None, str | None]:
+        row = connection.execute("SELECT state,approval_json FROM invoices WHERE id=?", (invoice_id,)).fetchone()
+        return (row["state"], row["approval_json"]) if row else (None, None)
+
+    def save_evaluation(
+        self,
+        invoice_id: str,
+        decision: dict,
+        state: str,
+        evidence_snapshot: dict,
+        *,
+        unchanged_since: tuple[str | None, str | None] | None = None,
+    ) -> None:
+        """Store a decision. With `unchanged_since`, a review_position() read earlier, the write is refused
+        if a person or another request has moved the invoice since."""
         with self._connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
             try:
+                if unchanged_since is not None and self._review_position(connection, invoice_id) != unchanged_since:
+                    raise InvoiceMovedOn("The invoice changed while it was being evaluated")
                 existing_payment = connection.execute(
                     "SELECT state FROM payments WHERE invoice_id=?", (invoice_id,)
                 ).fetchone()
