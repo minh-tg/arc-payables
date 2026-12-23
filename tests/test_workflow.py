@@ -831,3 +831,23 @@ def test_an_escalated_invoice_with_a_blocking_check_asks_for_the_correction_firs
 
     assert action["action"] == "resolve_blocking_evidence"
     assert action["reason"].endswith(": accounting_invoice_match")
+
+
+@pytest.mark.parametrize("which", ["wallet_address", "guard_address", "token"])
+def test_a_supplier_wallet_of_the_deployment_itself_is_refused_before_authorization(runtime, which):
+    """The provider refuses it only afterwards, and the payment would need a reconciliation that cannot succeed."""
+    workflow, store, invoice_id = runtime["workflow"], runtime["store"], runtime["legitimate_id"]
+    own = workflow.settings.network.usdc if which == "token" else getattr(workflow.payment_provider, which)
+    supplier = store.get_supplier_fixture(store.get_invoice(invoice_id).supplier_id)
+    store.seed_fixture("supplier", supplier["id"], {**supplier, "approved_wallet": own})
+    store.seed_fixture("screening", own.lower(), {"status": "CLEAR"})
+    checks = workflow.evaluate(invoice_id)["decision"]["policy_checks"]
+    accepted = [check["code"] for check in checks if not check["passed"]]
+    review = {"reviewer": "Ana", "approved": True, "note": "New wallet", "acknowledged_checks": accepted}
+    assert workflow.approve(invoice_id, review)["state"] == "ELIGIBLE"
+
+    with pytest.raises(WorkflowError) as refused:
+        workflow.submit_payment(invoice_id)
+
+    assert (refused.value.status_code, refused.value.code) == (409, "payee_is_own_address")
+    assert store.get_payment(invoice_id) is None

@@ -295,7 +295,10 @@ class SQLiteEvidenceStore:
             connection.execute("SELECT 1 FROM schema_migrations LIMIT 1").fetchone()
         return True
 
-    def create_invoice(self, invoice: InvoiceRecord, idempotency_key: str) -> tuple[InvoiceRecord, bool]:
+    def create_invoice(
+        self, invoice: InvoiceRecord, idempotency_key: str, *, uploaded_by: dict | None = None
+    ) -> tuple[InvoiceRecord, bool]:
+        """Add an invoice once. `uploaded_by` is the signed-in person whose file it came from."""
         raw = invoice_to_dict(invoice)
         request_fingerprint = {key: value for key, value in raw.items() if key not in {"id", "created_at"}}
         request_hash = hashlib.sha256(canonical_json(request_fingerprint).encode()).hexdigest()
@@ -357,13 +360,29 @@ class SQLiteEvidenceStore:
                     invoice.id,
                     "INVOICE_RECEIVED",
                     WorkflowState.RECEIVED.value,
-                    {"source_document_hash": invoice.source_document_hash},
+                    {
+                        "source_document_hash": invoice.source_document_hash,
+                        **({"purchase_invoice_id": invoice.purchase_invoice_id} if invoice.purchase_invoice_id else {}),
+                        **({"uploaded_by": uploaded_by} if uploaded_by else {}),
+                    },
                 )
                 connection.commit()
                 return invoice, True
             except Exception:
                 connection.rollback()
                 raise
+
+    def invoices_by_source(self) -> dict[str, str]:
+        """The invoice first created from each payable of the accounting system, by payable id.
+
+        Taken from the audit events, because linking an invoice changes the payable and number on its record.
+        """
+        with self._connect() as connection:
+            rows = connection.execute(
+                "SELECT invoice_id,json_extract(payload_json,'$.purchase_invoice_id') AS payable FROM audit_events "
+                "WHERE event_type='INVOICE_RECEIVED' ORDER BY id DESC"
+            ).fetchall()
+        return {row["payable"]: row["invoice_id"] for row in rows if row["payable"]}
 
     def get_invoice(self, invoice_id: str) -> InvoiceRecord | None:
         with self._connect() as connection:
@@ -1650,11 +1669,24 @@ class SQLiteEvidenceStore:
             return connection.execute("SELECT 1 FROM fixtures LIMIT 1").fetchone() is not None
 
     def seed_fixture(self, kind: str, key: str, value: dict) -> None:
+        self.seed_fixtures([(kind, key, value)])
+
+    def seed_fixtures(self, records: list[tuple[str, str, dict]], *, actor: dict | None = None) -> None:
+        """Write records of the simulated accounting system, all of them or none. Refused when the signed-in
+        `actor` has lost access."""
         with self._connect() as connection:
-            connection.execute(
-                "INSERT INTO fixtures(kind,fixture_key,data_json) VALUES(?,?,?) ON CONFLICT(kind,fixture_key) DO UPDATE SET data_json=excluded.data_json",
-                (kind, key, canonical_json(value)),
-            )
+            connection.execute("BEGIN IMMEDIATE")
+            try:
+                if actor is not None:
+                    self._auth_assert_not_revoked(connection, actor)
+                connection.executemany(
+                    "INSERT INTO fixtures(kind,fixture_key,data_json) VALUES(?,?,?) ON CONFLICT(kind,fixture_key) DO UPDATE SET data_json=excluded.data_json",
+                    [(kind, key, canonical_json(value)) for kind, key, value in records],
+                )
+                connection.commit()
+            except Exception:
+                connection.rollback()
+                raise
 
     def get_supplier_fixture(self, supplier_id: str) -> dict | None:
         return self._fixture("supplier", supplier_id)

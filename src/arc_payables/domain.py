@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, date, datetime
 from decimal import Decimal
@@ -95,12 +96,8 @@ PAYABLE_INVOICE_STATUSES = frozenset({"SUBMITTED", "UNPAID", "OVERDUE"})
 
 
 def is_evm_address(value: str | None) -> bool:
-    if not value or len(value) != 42 or not value.startswith("0x"):
-        return False
-    try:
-        return int(value[2:], 16) != 0
-    except ValueError:
-        return False
+    # Matched as text, because int() also reads underscores between the digits.
+    return value is not None and re.fullmatch(r"0x[0-9a-fA-F]{40}", value) is not None and int(value, 16) != 0
 
 
 def retry_backoff_seconds(attempts: int, *, base: int = 60, cap: int = 3600) -> int:

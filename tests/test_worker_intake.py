@@ -272,10 +272,10 @@ def test_a_payable_the_system_will_not_settle_is_declined_with_its_reason(runtim
 
 
 def test_the_intake_key_is_stable_and_per_payable():
-    from arc_payables.worker import _intake_key
+    from arc_payables.service import intake_key
 
-    assert _intake_key("PINV-1") == _intake_key("PINV-1")
-    assert _intake_key("PINV-1") != _intake_key("PINV-2")
+    assert intake_key("PINV-1") == intake_key("PINV-1")
+    assert intake_key("PINV-1") != intake_key("PINV-2")
 
 
 def test_the_loop_discovers_by_default_and_the_cli_can_stop_it():

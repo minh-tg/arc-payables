@@ -110,6 +110,10 @@ class MockAccountingConnector:
             return None
         return self.store.get_fixture("erp_payable", external_id)
 
+    def uploaded_by(self, external_id: str) -> dict[str, Any] | None:
+        """The signed-in person whose file brought this payable, if one did."""
+        return (self.payable(external_id) or {}).get("uploaded_by")
+
     def list_open_payables(self) -> list[str]:
         """Seeded payables the simulated ERP still owes, in insertion order."""
         return [

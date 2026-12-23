@@ -22,6 +22,11 @@ a release renames that section to the new version.
 
 ### Added
 
+- Upload a CSV list of your own invoices under "Add a payable", to try the product without an
+  accounting system. The console shows every row and every problem before anything is imported, and
+  each invoice then takes the normal checks, review and simulated payment. It works only where
+  accounting, payments and screening are simulated, and not on the hosted demo. The API is
+  `POST /invoices/csv`. See [docs/try-it.md](docs/try-it.md).
 - `GET /invoices` pages when you pass `limit` (1 to 500), and `cursor` for the next page, newest
   first by creation, so an invoice that changes while you page keeps its place. The
   `X-Total-Count`, `X-Next-Cursor` and `Link: rel="next"` headers describe the page. Without
@@ -47,6 +52,11 @@ a release renames that section to the new version.
 
 ### Fixed
 
+- A supplier wallet that is the deployment's own paying wallet, payment guard or token address is refused
+  before the payment is authorized, with 409 `payee_is_own_address`. The payment used to be authorized
+  first and then stayed in reconciliation.
+- The duplicate check skipped invoices dated in the future, so one bill recorded under two spellings of its
+  number, such as `INV-1` and `INV-001`, could be paid twice. Both are now held.
 - Outside UTC, a payment could be dated a day off. West of UTC, evening payments were left out of the
   unusual-amount check until midnight. East of UTC, morning payments were booked to the day before,
   which at the start of a month is the wrong period. The check now uses the server's local day (`TZ`),

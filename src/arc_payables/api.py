@@ -7,6 +7,7 @@ import hmac
 import json
 import logging
 import re
+import threading
 import time
 import uuid
 from datetime import date
@@ -18,7 +19,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, sta
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, PlainTextResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
 
 from . import __version__
 from .attention import build_attention
@@ -173,6 +174,13 @@ class InvoiceImportInput(StrictModel):
     external_invoice_id: str = Field(min_length=1, max_length=140)
 
 
+class CSVImportInput(StrictModel):
+    # Not trimmed like other text: a problem is reported with the line it has in the file.
+    content: Annotated[str, StringConstraints(strip_whitespace=False, min_length=1, max_length=200_000)]
+    #: From the check of the same file. With it the file is imported, if the check would still say the same.
+    plan_id: str | None = Field(default=None, max_length=64)
+
+
 class InvoiceLinkInput(StrictModel):
     purchase_invoice_id: str = Field(min_length=1, max_length=140)
     reviewer: str | None = Field(default=None, min_length=1, max_length=120)
@@ -265,6 +273,15 @@ def create_app(
         and isinstance(accounting, MockAccountingConnector)
         and isinstance(payment_provider, MockPaymentProvider)
     )
+    # Everyone who opens the hosted demo sees the same records, so nobody's invoices belong there. A file is
+    # checked within one request, which an outside screening service or planner could hold up for minutes.
+    csv_import_allowed = (
+        demo_allowed
+        and not settings.hosted_demo
+        and settings.screening_provider == "fixture"
+        and settings.decision_layer != "dual_process"
+    )
+    csv_import_lock = threading.Lock()
     oidc = OIDCAuth(settings, store, oidc_client) if settings.auth_mode == "oidc" else None
     app.state.identity_auth = oidc
     mount_auth(app, oidc, settings.auth_mode if demo_allowed or settings.auth_mode != "demo" else "identity_required")
@@ -518,6 +535,7 @@ def create_app(
             "demo_available": simulated
             and settings.screening_provider == "fixture"
             and settings.decision_layer != "dual_process",
+            "csv_import_available": csv_import_allowed,
             # How a reviewer clears a reviewable exception here: a signed-in approver, a shared
             # approval token, or not at all, in which case the console does not offer the form.
             "approval": "oidc" if settings.auth_mode == "oidc" else "token" if settings.approval_token else "off",
@@ -672,6 +690,44 @@ def create_app(
         response = workflow.get_invoice(invoice.id)
         response["created"] = is_new
         return response
+
+    @app.post("/invoices/csv", tags=["invoices"], dependencies=[Depends(require_api_key)])
+    def import_csv(request: Request, body: CSVImportInput) -> dict[str, Any]:
+        """Check a CSV list of invoices, and with the `plan_id` of that check import it into the simulated accounting system.
+
+        Without `plan_id` nothing is written. One problem anywhere in the file and nothing is imported.
+        Refused unless accounting, payments and screening are simulated and no external planner is used.
+        """
+        from .csv_import import CSVFormatError, plan_import, run_import
+
+        if not csv_import_allowed:
+            raise WorkflowError(
+                409,
+                "csv_import_unavailable",
+                "CSV import needs simulated accounting, payments and screening, no external planner, and a deployment of your own.",
+            )
+        try:
+            # Two files at once could each be checked against records the other is about to change.
+            with csv_import_lock:
+                plan = plan_import(
+                    store,
+                    accounting,
+                    body.content,
+                    duplicate_window_days=settings.risk_duplicate_window_days,
+                    own_addresses=workflow.own_addresses(),
+                )
+                checked = plan.as_dict()
+                if body.plan_id is None:
+                    return checked
+                if checked["ready"] and body.plan_id != checked["plan_id"]:
+                    raise WorkflowError(
+                        409,
+                        "csv_check_outdated",
+                        "The records changed since this file was checked, so nothing was imported. Check it again.",
+                    )
+                return run_import(workflow, accounting, plan, request.state.identity.record() if oidc else None)
+        except CSVFormatError as exc:
+            raise WorkflowError(422, "csv_unreadable", str(exc)) from exc
 
     @app.post(
         "/invoices/upload",

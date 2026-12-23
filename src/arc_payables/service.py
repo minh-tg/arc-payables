@@ -95,6 +95,11 @@ class WorkflowError(RuntimeError):
         super().__init__(message)
 
 
+def intake_key(external_id: str) -> str:
+    """A stable idempotency key per payable, so repeated and different imports capture the same one once."""
+    return str(uuid.uuid5(uuid.NAMESPACE_URL, f"arc-payables:intake:{external_id}"))
+
+
 def _merged_fee(payment: dict, result: PaymentSubmission) -> dict[str, Any]:
     """Total cost across every operation of this settlement, merged with what was already known.
 
@@ -208,9 +213,11 @@ class APWorkflow:
         self.screener = screener or FixtureScreeningProvider(store)
         self.draft_planner = draft_planner if draft_planner is not None else build_case_draft_planner(settings)
 
-    def create_invoice(self, invoice: InvoiceRecord, idempotency_key: str) -> tuple[InvoiceRecord, bool]:
+    def create_invoice(
+        self, invoice: InvoiceRecord, idempotency_key: str, *, uploaded_by: dict[str, Any] | None = None
+    ) -> tuple[InvoiceRecord, bool]:
         try:
-            return self.store.create_invoice(invoice, idempotency_key)
+            return self.store.create_invoice(invoice, idempotency_key, uploaded_by=uploaded_by)
         except ValueError as exc:
             raise WorkflowError(409, "duplicate_or_idempotency_conflict", str(exc)) from exc
 
@@ -225,7 +232,11 @@ class APWorkflow:
             raise WorkflowError(
                 502, "accounting_read_failed", "ERPNext invoice import failed; no payment was attempted."
             ) from exc
-        return self.create_invoice(invoice, idempotency_key)
+        # Only the simulated ledger has payables that came from an uploaded file.
+        uploader = getattr(self.accounting, "uploaded_by", None)
+        return self.create_invoice(
+            invoice, idempotency_key, uploaded_by=uploader(external_id) if uploader is not None else None
+        )
 
     def evaluate(self, invoice_id: str, *, keep_rejection: bool = False) -> dict[str, Any]:
         """Evaluate an invoice on fresh evidence.
@@ -717,6 +728,12 @@ class APWorkflow:
             return self.get_invoice(invoice_id)
         return self.evaluate(invoice_id)
 
+    def own_addresses(self) -> frozenset[str]:
+        """Addresses that can never be a supplier's: the paying wallet, the guard and the token, in lower case."""
+        provider = self.payment_provider
+        found = (getattr(provider, "wallet_address", None), getattr(provider, "guard_address", None))
+        return frozenset(address.lower() for address in (*found, self.settings.network.usdc) if address)
+
     def link_to_purchase_invoice(self, invoice_id: str, purchase_invoice_id: str, reviewer: str) -> dict[str, Any]:
         """Match a captured invoice to an ERPNext payable record.
 
@@ -936,6 +953,14 @@ class APWorkflow:
         if not payer or not guard:
             raise WorkflowError(
                 503, "payment_provider_not_configured", "Payment provider is not configured for an authorized payment."
+            )
+        if supplier.approved_wallet.lower() in self.own_addresses():
+            # The provider refuses it too, but only after the authorization, which would leave the payment stuck.
+            raise WorkflowError(
+                409,
+                "payee_is_own_address",
+                "The supplier's wallet is this deployment's own paying wallet, payment guard or token address. "
+                "Correct it in the accounting system, then evaluate the invoice again.",
             )
         # 32 bytes: the permit field and the guard's replay mapping are bytes32. A shorter id
         # would be implicitly padded by the ABI encoder, which hides a layout mistake.
