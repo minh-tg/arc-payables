@@ -472,7 +472,7 @@ def test_an_invoice_linked_to_another_payable_since_is_not_reported_as_new(empty
     content = HEADER + f"A,Northwind,1.00,{TODAY},,\n"
     if by_worker:
         plan = csv_import.plan_import(store, workflow.accounting, content)
-        store.seed_fixtures(csv_import._records(workflow, workflow.accounting, plan, None))
+        store.seed_fixtures(csv_import._records(workflow.accounting, plan, None))
         worker.run_pass(workflow, rescreen=False, intake=True)
         ((invoice, _state),) = store.list_invoices()
     else:
@@ -684,3 +684,32 @@ def test_an_exact_supplier_id_is_never_taken_for_another_one(empty):
         (row,) = _check(empty, HEADER + f"A,{supplier_id},1.00,{TODAY},,\n")["rows"]
         assert row["supplier_wallet"] == wallet
     assert _problems(empty, HEADER + f"A,Sup-A,1.00,{TODAY},,\n") == [(2, "supplier")]
+
+
+def test_other_suppliers_with_a_wallet_that_is_now_flagged_are_checked_again(empty):
+    store = empty["store"]
+    (acme,) = _import(empty, HEADER + f"A,Acme,1.00,{TODAY},{WALLET},yes\n")["invoice_ids"]
+    _import(empty, HEADER + f"B,Beta,1.00,{TODAY},{OTHER_WALLET},yes\n")
+    store.seed_fixture("screening", OTHER_WALLET, {"status": "FLAGGED"})
+
+    content = HEADER + f"B,Beta,1.00,{TODAY},{WALLET},yes\n"
+    assert _check(empty, content)["to_recheck"] == 2
+    _import(empty, content)
+
+    failing = {check["code"] for check in store.get_decision(acme)["policy_checks"] if not check["passed"]}
+    assert "screening_flagged" in failing
+    assert _check(empty, content)["to_recheck"] == 0
+
+
+@pytest.mark.parametrize("own,expected", [("FLAGGED", "FLAGGED"), (None, "UNAVAILABLE")])
+def test_a_wallet_in_use_without_a_result_does_not_become_clear(empty, own, expected):
+    record = {"id": "SUP-D", "name": "Delta", "approved_wallet": WALLET, "wallet_verified": True, "screening": own}
+    empty["store"].seed_fixture("supplier", "SUP-D", record)
+    _import(empty, HEADER + f"A,Gamma,1.00,{TODAY},{WALLET},yes\n")
+    assert empty["store"].get_fixture("screening", WALLET)["status"] == expected
+
+
+def test_a_space_before_a_quoted_cell_does_not_make_another_supplier(empty):
+    content = HEADER + f'A-1,Northwind,250.00,{TODAY},,\nA-1, "Northwind",250.00,{TODAY},,\n'
+    assert _problems(empty, content) == [(3, "invoice_number")]
+    assert _check(empty, HEADER + f'A-1, "North, wind", "250.00",{TODAY},,\n')["rows"][0]["supplier"] == "North, wind"

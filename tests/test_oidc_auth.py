@@ -611,3 +611,23 @@ def test_an_uploaded_file_names_the_signed_in_operator_on_every_invoice_it_touch
 
     refused = signed(desk, "approver").post("/invoices/csv", json={"content": header + "x"})
     assert refused.status_code == 403
+
+
+def test_who_changes_a_wallet_is_named_when_someone_else_finishes_an_interrupted_import(desk):
+    desk[1].oidc_subject_roles["second"] = ("operator",)
+    first, second = signed(desk, "operator"), signed(desk, "second")
+    store, workflow = desk[0].state.store, desk[0].state.workflow
+    today = datetime.now(UTC).date().isoformat()
+    header = "invoice_number,supplier,amount,due_date,supplier_wallet,wallet_verified\n"
+    plan = csv_import.plan_import(store, workflow.accounting, header + f"A,Northwind,1.00,{today},,\n")
+    store.seed_fixtures(csv_import._records(workflow.accounting, plan, first.get("/auth/session").json()["identity"]))
+
+    content = header + f"A,Northwind,1.00,{today},0x{'2' * 40},yes\n"
+    plan_id = second.post("/invoices/csv", json={"content": content}).json()["plan_id"]
+    result = second.post("/invoices/csv", json={"content": content, "plan_id": plan_id}).json()
+
+    events = store.events(result["invoice_ids"][0])
+    (asked,) = [event for event in events if event["type"] == "AUTHENTICATED_ACTION_REQUESTED"]
+    assert (asked["payload"]["action"], asked["payload"]["identity"]["subject"]) == ("import_csv", "second")
+    supplier = store.get_supplier_fixture(store.get_invoice(result["invoice_ids"][0]).supplier_id)
+    assert supplier["uploaded_by"]["subject"] == "second"

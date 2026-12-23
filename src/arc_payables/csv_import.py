@@ -87,7 +87,9 @@ class ImportPlan:
     suppliers: dict[str, dict[str, Any]] = field(default_factory=dict)
     #: Names of suppliers already on record whose wallet or verification this file changes.
     changed_suppliers: list[str] = field(default_factory=list)
-    #: Unpaid invoices of these suppliers whose last result does not match the supplier record, or is missing.
+    #: Simulated screening results to write, by wallet.
+    screening: dict[str, dict[str, Any]] = field(default_factory=dict)
+    #: Unpaid invoices whose last result does not match the supplier or screening record any more, or is missing.
     recheck: list[str] = field(default_factory=list)
 
     def as_dict(self) -> dict[str, Any]:
@@ -187,7 +189,7 @@ def _read(text: str) -> tuple[list[str], list[tuple[int, list[str]]], str]:
     header = text.lstrip().split("\n", 1)[0]
     # Spreadsheets write semicolons where the comma is the decimal sign, and tabs when copied.
     delimiter = max(",;\t", key=header.count)
-    reader = csv.reader(io.StringIO(text, newline=""), delimiter=delimiter, strict=True)
+    reader = csv.reader(io.StringIO(text, newline=""), delimiter=delimiter, strict=True, skipinitialspace=True)
     records, start = [], 1
     try:
         for record in reader:
@@ -432,19 +434,58 @@ def plan_import(
     _settle_suppliers(plan, suppliers)
     plan.problems.sort(key=lambda item: item.line)
     if not plan.problems:
-        records_now = {
-            supplier_id: plan.suppliers.get(supplier_id) or seen.record for supplier_id, seen in suppliers.items()
-        }
-        plan.recheck = [
-            invoice.id
-            for invoice, state in store.list_invoices()
-            if (supplier := records_now.get(invoice.supplier_id)) and _outdated(store, invoice.id, state, supplier)
-        ]
+        _settle_screening(plan, store, on_record)
+        _settle_recheck(plan, store, on_record, set(suppliers))
     return plan
 
 
-def _outdated(store: SQLiteEvidenceStore, invoice_id: str, state: str, supplier: dict[str, Any]) -> bool:
-    """Whether an invoice needs another evaluation once its supplier has this record.
+def _settle_screening(plan: ImportPlan, store: SQLiteEvidenceStore, on_record: list[dict[str, Any]]) -> None:
+    """Decide the simulated screening result of every wallet the file gives a supplier.
+
+    A wallet nobody has used counts as clear. Otherwise the worst result counts: the one on the wallet, on the
+    supplier's previous wallet, and on the record of the supplier and of anyone else with that wallet. A wallet
+    in use without a result was never screened, which is not clear either.
+    """
+    for supplier in plan.suppliers.values():
+        wallet, _verified = _destination(supplier)
+        if not wallet:
+            continue
+        results = [plan.screening.get(wallet), store.get_fixture("screening", wallet)]
+        for known in on_record:
+            used, _verified = _destination(known)
+            if known["id"] == supplier["id"] or used == wallet:
+                if used:
+                    results.append(store.get_fixture("screening", used) or {"status": "UNAVAILABLE"})
+                if known.get("screening"):
+                    results.append({"status": known["screening"]})
+        plan.screening[wallet] = max((item for item in results if item), key=_severity, default={"status": "CLEAR"})
+
+
+def _severity(result: dict[str, Any]) -> int:
+    return {"CLEAR": 0, "FLAGGED": 2}.get(str(result.get("status")).upper(), 1)
+
+
+def _settle_recheck(
+    plan: ImportPlan, store: SQLiteEvidenceStore, on_record: list[dict[str, Any]], in_file: set[str]
+) -> None:
+    """Find the invoices to evaluate again: of the suppliers in the file, and of others with the same wallet."""
+    suppliers = {supplier["id"]: supplier for supplier in on_record} | plan.suppliers
+    wallets = {_destination(suppliers[supplier_id])[0] for supplier_id in in_file} - {""}
+    screened = {
+        wallet: (plan.screening.get(wallet) or store.get_fixture("screening", wallet) or {}).get("status")
+        for wallet in wallets
+    }
+    for invoice, state in store.list_invoices():
+        supplier = suppliers.get(invoice.supplier_id)
+        if supplier and (supplier["id"] in in_file or _destination(supplier)[0] in wallets):
+            if _outdated(store, invoice.id, state, supplier, screened.get(_destination(supplier)[0])):
+                plan.recheck.append(invoice.id)
+
+
+def _outdated(
+    store: SQLiteEvidenceStore, invoice_id: str, state: str, supplier: dict[str, Any], screening: str | None
+) -> bool:
+    """Whether an invoice needs another evaluation once its supplier has this record and screening status.
 
     Asked of the stored result and not of what the file changes, so a file that was interrupted after its
     records were written still finishes the checks when it is uploaded again.
@@ -454,8 +495,10 @@ def _outdated(store: SQLiteEvidenceStore, invoice_id: str, state: str, supplier:
         return False
     if state in UNDECIDED:
         return True
-    judged = (store.get_evidence_snapshot(invoice_id) or {}).get("supplier") or {}
-    return _destination(judged) != _destination(supplier)
+    judged = store.get_evidence_snapshot(invoice_id) or {}
+    if _destination(judged.get("supplier") or {}) != _destination(supplier):
+        return True
+    return screening is not None and (judged.get("screening") or {}).get("status") != screening
 
 
 def _destination(supplier: dict[str, Any]) -> tuple[str, bool]:
@@ -502,34 +545,14 @@ def _settle_suppliers(plan: ImportPlan, suppliers: dict[str, _SupplierCells]) ->
         ]
 
 
-def _severity(result: dict[str, Any]) -> int:
-    return {"CLEAR": 0, "FLAGGED": 2}.get(str(result.get("status")).upper(), 1)
-
-
 def _records(
-    workflow: APWorkflow, accounting: MockAccountingConnector, plan: ImportPlan, actor: dict[str, Any] | None
+    accounting: MockAccountingConnector, plan: ImportPlan, actor: dict[str, Any] | None
 ) -> list[tuple[str, str, dict[str, Any]]]:
-    store = workflow.store
+    by = {"uploaded_by": actor} if actor else {}
     records: list[tuple[str, str, dict[str, Any]]] = [
-        ("supplier", key, supplier) for key, supplier in plan.suppliers.items()
+        ("supplier", key, {**supplier, **by}) for key, supplier in plan.suppliers.items()
     ]
-    # Screening is simulated here as well. A new wallet counts as clear, but a result that is not clear stays
-    # on its wallet and follows a supplier to the next one, whoever else uses that. The worst of them counts.
-    screening: dict[str, dict[str, Any]] = {}
-    for supplier in plan.suppliers.values():
-        wallet = (supplier["approved_wallet"] or "").lower()
-        if not wallet:
-            continue
-        on_record = store.get_supplier_fixture(supplier["id"]) or {}
-        before = str(on_record.get("approved_wallet") or "").lower()
-        results = [screening.get(wallet), store.get_fixture("screening", wallet)]
-        if before:
-            # A wallet that was never screened is not clear either.
-            results.append(store.get_fixture("screening", before) or {"status": "UNAVAILABLE"})
-        if on_record.get("screening"):
-            results.append({"status": on_record["screening"]})
-        screening[wallet] = max((result for result in results if result), key=_severity, default={"status": "CLEAR"})
-    records += [("screening", wallet, result) for wallet, result in screening.items()]
+    records += [("screening", wallet, result) for wallet, result in plan.screening.items()]
     for row in plan.rows:
         if accounting.payable(row.external_id):
             continue
@@ -552,7 +575,7 @@ def _records(
                     "payment_terms": None,
                     "payee_address": None,
                     "status": "SUBMITTED",
-                    **({"uploaded_by": actor} if actor else {}),
+                    **by,
                 },
             )
         )
@@ -576,7 +599,7 @@ def run_import(
     if not plan.as_dict()["ready"]:
         raise WorkflowError(422, "csv_has_problems", "The file has problems, so nothing was imported.")
     store = workflow.store
-    access_ended = WorkflowError(403, "access_revoked", "Your access ended, so nothing was imported.")
+    access_ended = WorkflowError(403, "access_revoked", "Your access ended, so the import was stopped.")
 
     def record_actor(invoice_id: str) -> None:
         if actor is None:
@@ -589,8 +612,9 @@ def run_import(
     changed = {row.invoice_id for row in plan.rows if row.invoice_id and row.supplier_id in plan.suppliers}
     for invoice_id in sorted(changed.union(plan.recheck)):
         record_actor(invoice_id)
+    in_ledger = {row.external_id for row in plan.rows if accounting.payable(row.external_id)}
     try:
-        store.seed_fixtures(_records(workflow, accounting, plan, actor), actor=actor)
+        store.seed_fixtures(_records(accounting, plan, actor), actor=actor)
     except ReviewerRevoked as exc:
         raise access_ended from exc
     invoice_ids: list[str] = []
@@ -605,6 +629,9 @@ def run_import(
             except WorkflowError as exc:
                 failed.append({"line": row.line, "invoice_number": row.invoice_number, "message": str(exc)})
                 continue
+            if row.external_id in in_ledger:
+                # An interrupted import left the payable, and it names the person who uploaded that file.
+                record_actor(invoice.id)
             if created:
                 new.append(invoice.id)
             invoice_ids.append(invoice.id)
