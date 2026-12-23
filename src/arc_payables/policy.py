@@ -634,17 +634,13 @@ def _last_paid_wallets(history: InvoiceHistory, supplier_id: str) -> set[str]:
     """The recipient of the settled payment to this supplier that was authorized last, lower-cased.
 
     Payments made before that time was stored are older than any that has it. Among those alone it is every
-    recipient of the latest settlement day.
+    recipient: a confirmation found late is recorded late, so their settlement days do not give the order.
     """
     paid = [payment for payment in history.settled_payments if payment.supplier_id == supplier_id and payment.recipient]
     if not paid:
         return set()
     authorized = [payment.authorized_at for payment in paid if payment.authorized_at is not None]
-    if authorized:
-        last = [payment for payment in paid if payment.authorized_at == max(authorized)]
-    else:
-        latest = max(payment.settled_on for payment in paid)
-        last = [payment for payment in paid if payment.settled_on == latest]
+    last = [payment for payment in paid if payment.authorized_at == max(authorized)] if authorized else paid
     return {(payment.recipient or "").lower() for payment in last}
 
 
@@ -670,7 +666,7 @@ def _supplier_wallet_changed_check(supplier, history: InvoiceHistory, approval, 
     detail = (
         "A reviewer confirmed the supplier's new wallet."
         if acknowledged
-        else "This supplier was last paid at more than one wallet on one day, and which came last is not recorded. "
+        else "This supplier was paid at more than one wallet, and which payment came last is not recorded. "
         "Confirm the wallet with the supplier through a channel you already trust."
         if current in previous
         else "The trusted wallet differs from the one this supplier was last paid at. Confirm the change "

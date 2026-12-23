@@ -138,7 +138,7 @@ def test_the_wallet_paid_last_is_the_one_authorized_last(runtime, first_is_confi
 
 
 @pytest.mark.parametrize("wallet", ["the first", "the second"])
-def test_two_wallets_paid_on_one_day_before_the_order_was_stored_need_a_person(runtime, wallet):
+def test_two_wallets_paid_before_the_order_was_stored_need_a_person(runtime, wallet):
     workflow, store = runtime["workflow"], runtime["store"]
     first = _payable(runtime, "PINV-FIRST")
     supplier_id = store.get_invoice(first).supplier_id
@@ -166,7 +166,7 @@ def test_two_wallets_paid_on_one_day_before_the_order_was_stored_need_a_person(r
 
     assert _failing(decision) == ["supplier_wallet_changed"]
     (check,) = [check for check in decision["policy_checks"] if check["code"] == "supplier_wallet_changed"]
-    assert "more than one wallet on one day" in check["detail"]
+    assert "more than one wallet, and which" in check["detail"]
     assert workflow.approve(third, review)["state"] == "ELIGIBLE"
 
 
@@ -175,7 +175,8 @@ def test_a_payment_without_an_authorization_time_is_older_than_one_that_has_it(r
     from arc_payables.policy import _last_paid_wallets
 
     today = date.today()
-    before = [SettledPayment("a", "S", 1, today, "0xA"), SettledPayment("b", "S", 1, today, "0xB")]
+    # A was paid first, but its confirmation was found days later, so its settlement day is the later one.
+    before = [SettledPayment("a", "S", 1, today, "0xA"), SettledPayment("b", "S", 1, today - timedelta(days=9), "0xB")]
     assert _last_paid_wallets(InvoiceHistory((), tuple(before)), "S") == {"0xa", "0xb"}
     since = SettledPayment("c", "S", 1, today - timedelta(days=1), "0xC", datetime.now().astimezone())
     assert _last_paid_wallets(InvoiceHistory((), (*before, since)), "S") == {"0xc"}
