@@ -52,6 +52,10 @@ a release renames that section to the new version.
 
 ### Fixed
 
+- The README and the docs said a compromised server could not spend past the guard's caps. The caps only
+  bind payments made through the guard. Someone who steals access to the paying wallet can transfer its
+  USDC directly, so keep only what upcoming payments need in it. See
+  [docs/how-it-works.md](docs/how-it-works.md#what-the-caps-do-not-cover).
 - A supplier wallet that is the deployment's own paying wallet, payment guard or token address is refused
   before the payment is authorized, with 409 `payee_is_own_address`. The payment used to be authorized
   first and then stayed in reconciliation.

@@ -8,8 +8,8 @@ Three rules shape the code:
    evidence. It is never used as a payment destination, and no approval can substitute another
    address.
 2. **The amount is bounded by a contract.** Transfers go through `PaymentGuard`, deployed with
-   spending caps fixed at deployment. A bug in this service, or a compromised process, cannot spend
-   past them.
+   spending caps fixed at deployment. A payment sent through it cannot exceed them, whatever this
+   service got wrong. [What the caps do not cover](#what-the-caps-do-not-cover) is the wallet itself.
 3. **The record is append-only.** Each decision is appended to a per-invoice hash chain and signed,
    so the history can be checked later instead of trusted.
 
@@ -20,6 +20,13 @@ describes.
 Most agent payment projects keep the spending limit in the service that calls the wallet API. Move
 it into a contract and the failure mode changes, because the worst a bad decision can then do is
 spend what the contract already permitted.
+
+### What the caps do not cover
+
+The caps apply to payments made through the guard. The service also holds access to the paying wallet:
+Circle API credentials, or a private key with `PAYMENT_PROVIDER=local`. Someone who steals that access
+can transfer the wallet's USDC directly, without calling the guard, and no cap applies. The limit in
+that case is the wallet's balance, so keep only what upcoming payments need in it.
 
 ## What it does
 

@@ -120,8 +120,8 @@ deployment is a **separate deployment**, not a configuration flag here:
   wrong chain.
 
 Changing the chain check is not a production step. The guard refuses non-Arc chains by construction,
-and weakening that without an independent review would remove the property that a compromised
-backend cannot spend outside the reviewed deployment.
+and weakening that without an independent review would let a permit settle outside the reviewed
+deployment.
 
 ## Release gates that this repository cannot close
 
