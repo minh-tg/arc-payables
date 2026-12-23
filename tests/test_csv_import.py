@@ -180,6 +180,7 @@ def test_a_flagged_wallet_stays_flagged(empty):
         ("A,Northwind,1.00,,,", "due_date"),
         (f"A,Northwind,1.00,{TODAY},0x123,", "supplier_wallet"),
         (f"A,Northwind,1.00,{TODAY},0x{'0' * 40},", "supplier_wallet"),
+        (f"A,Northwind,1.00,{TODAY},0x2222_{'2' * 35},yes", "supplier_wallet"),
         (f"A,Northwind,1.00,{TODAY},0x5aaeb6053F3E94C9b9A09f33669435E7Ef1BeAed,yes", "supplier_wallet"),
         (f"A,Northwind,1.00,{TODAY},{WALLET},maybe", "wallet_verified"),
         (f"A,Northwind,1.00,{TODAY},,yes", "wallet_verified"),
