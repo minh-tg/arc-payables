@@ -57,13 +57,14 @@ def runtime(tmp_path: Path):
     settings = Settings(_env_file=None, database_path=tmp_path / "arc_payables.sqlite3")
     store = SQLiteEvidenceStore(settings.database_path)
     store.initialize()
+    payment = MockPaymentProvider(store)
+    store.set_audit_signer(payment.signer)
     legitimate_id, suspicious_id = seed_demo(store)
     accounting = MockAccountingConnector(
         store,
         invoice_currency=settings.frappe_invoice_currency or "USD",
         settlement_to_invoice_rate=settings.settlement_to_invoice_rate,
     )
-    payment = MockPaymentProvider(store)
     app = create_app(settings=settings, store=store, accounting=accounting, payment_provider=payment)
     client = TestClient(app)
     return {

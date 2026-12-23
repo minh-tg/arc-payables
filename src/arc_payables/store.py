@@ -1255,7 +1255,8 @@ class SQLiteEvidenceStore:
     ) -> dict[str, Any]:
         """Recompute the audit chain and report the first entry that does not check out.
 
-        Detects an edited payload, a removed entry, a reordered chain and a rewritten tail.
+        Detects an edited payload, a removed entry, a reordered chain and a rewritten tail. It cannot
+        see that the newest entries were deleted; that needs a head recorded elsewhere (anchor.py).
         When entries were signed they are checked against the *configured* audit key, not
         against the signer recorded on the entry: an attacker who rewrites a log and records
         their own address as the signer must still fail. Without a configured key the hash
@@ -1297,7 +1298,11 @@ class SQLiteEvidenceStore:
 
         for row in rows:
             if row["event_hash"] is None:
-                # Written before the chain existed: reported, never counted as verified.
+                if checked or accepted:
+                    # The service has signed entries for as long as it has chained them. Skipping entries without
+                    # a hash would let someone clear all hashes and start over.
+                    return failure("entry_is_not_in_the_chain", row["id"])
+                # Nothing to check against without a key: reported, never counted as verified.
                 unchained += 1
                 continue
             problem = self._chain_problem(row, expected_prev)
@@ -1314,6 +1319,10 @@ class SQLiteEvidenceStore:
                         return failure("signature_is_not_from_the_configured_signer", row["id"])
                     if (row["signer"] or "").lower() not in accepted:
                         return failure("recorded_signer_is_not_the_configured_signer", row["id"])
+            elif accepted:
+                # Every entry is signed since the chain exists. Accepting one without a signature would let
+                # someone edit it, recompute the hashes and drop the signatures they cannot make.
+                return failure("signature_is_missing", row["id"])
             checked += 1
             expected_prev = row["event_hash"]
         return {

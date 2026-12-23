@@ -96,7 +96,7 @@ def test_a_backup_taken_while_a_writer_commits_is_not_torn(tmp_path):
     def writer() -> None:
         settings = Settings(_env_file=None, database_path=store.path)
         signer = EIP712PermitSigner(POLICY_KEY)
-        inner = SQLiteEvidenceStore(store.path)
+        inner = SQLiteEvidenceStore(store.path, audit_signer=signer)
         inner.initialize()
         workflow = APWorkflow(
             inner,

@@ -480,6 +480,14 @@ AUDIT: dict[str, dict[str, Any]] = {
         "Recorded signer address differs from the configured policy authority.",
         "Ensure historical rotated keys are explicitly listed in PERMIT_SIGNING_RETIRED_ADDRESSES.",
     ),
+    "signature_is_missing": _row(
+        "The entry has no signature, although every entry is signed when it is written.",
+        "Someone may have changed the entry and removed the signature. Demo invoices added by arc-payables-seed in version 0.2.0 or earlier are unsigned too.",
+    ),
+    "entry_is_not_in_the_chain": _row(
+        "The entry has no hash, although every entry gets one when it is written.",
+        "The entry was added or changed outside the service. Check who can write to the database file.",
+    ),
     "prev_hash_does_not_match_the_previous_entry": _row(
         "Hash link broken: previous entry hash does not match the preceding event.",
         "An intermediate record may have been deleted, reordered, or skipped. Inspect raw database events.",
