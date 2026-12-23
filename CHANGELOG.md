@@ -57,11 +57,12 @@ a release renames that section to the new version.
   reopens their cases and sends the alert.
 - A payment that was refused because the evidence had changed left the invoice without an exception
   case, so no alert was sent. It now opens one, as an evaluation does.
-- A payment that was authorized but never sent could still go out after its supplier stopped passing
-  screening. The supplier is now screened again first, and the payment is withheld unless the policy
-  would still allow it. Its `withheld_reason` says why: `WITHHELD_SCREENING`, `WITHHELD_WALLET_CHANGED`
-  or `WITHHELD_CHECK_UNAVAILABLE`. When its authorization expires the payment closes as failed and the
-  invoice is evaluated again, which opens a case and sends its alert if the match still stands.
+- A payment that was authorized but never sent was sent on the next try without a new check, even if
+  its supplier had been flagged or put on hold, or the invoice paid by hand, in the meantime. It now
+  has to pass the policy again, apart from timing and the cash reserve. If it does not, it is withheld,
+  and `withheld_reason` says why: `WITHHELD_SCREENING`, `WITHHELD_WALLET_CHANGED`,
+  `WITHHELD_CHECKS_FAILED` or `WITHHELD_CHECK_UNAVAILABLE`. When its authorization expires the payment
+  closes as failed and the invoice is evaluated again, which opens a case for whatever still fails.
 - `POST /invoices/{id}/approval` recorded an approval that could not release the invoice, because a
   check no approval can clear was also failing. It now answers 409 `blocked_by_evidence` and names
   the check. Rejecting such an invoice still works.

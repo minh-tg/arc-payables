@@ -815,6 +815,82 @@ def test_a_check_that_ends_after_a_resend_began_does_not_call_it_unsent(monkeypa
         assert store.get_payment(invoice_id)["withheld_reason"] is None
 
 
+def test_a_clear_result_does_not_overrule_a_payment_withheld_meanwhile(monkeypatch):
+    """The payment was already uncertain, so withholding it changed neither its state nor its status."""
+    with TemporaryDirectory() as tmp:
+        settings, store, payment, workflow, invoice_id = _workflow(tmp, _result(ScreeningStatus.CLEAR))
+        workflow.evaluate(invoice_id)
+        sent = _authorize_without_sending(workflow, payment, invoice_id)
+        load = workflow._load_context
+
+        def slow(invoice):
+            context = load(invoice)
+            monkeypatch.setattr(workflow, "_load_context", load)
+            workflow.screener = _StubScreener(_result(ScreeningStatus.FLAGGED))
+            workflow.submit_payment(invoice_id)
+            return context
+
+        monkeypatch.setattr(workflow, "_load_context", slow)
+        workflow.submit_payment(invoice_id)
+
+        assert payment.submission_calls == sent
+        assert store.get_payment(invoice_id)["withheld_reason"] == "WITHHELD_SCREENING"
+
+
+@pytest.mark.parametrize("change", ["paid by hand", "supplier on hold", "wallet no longer verified"])
+def test_an_unsent_payment_is_withheld_when_the_accounting_record_no_longer_allows_it(change):
+    with TemporaryDirectory() as tmp:
+        settings, store, payment, workflow, invoice_id = _workflow(tmp, _result(ScreeningStatus.CLEAR))
+        workflow.evaluate(invoice_id)
+        sent = _authorize_without_sending(workflow, payment, invoice_id)
+        invoice = store.get_invoice(invoice_id)
+        if change == "paid by hand":
+            payable = store.get_fixture("erp_payable", invoice.purchase_invoice_id)
+            store.seed_fixture("erp_payable", invoice.purchase_invoice_id, {**payable, "status": "PAID"})
+        else:
+            update = {"payment_blocked": True} if change == "supplier on hold" else {"wallet_verified": False}
+            supplier = store.get_supplier_fixture(invoice.supplier_id)
+            store.seed_fixture("supplier", invoice.supplier_id, {**supplier, **update})
+
+        held = workflow.submit_payment(invoice_id)
+
+        assert payment.submission_calls == sent
+        assert held["payment"]["withheld_reason"] == "WITHHELD_CHECKS_FAILED"
+        assert "not sent" in held["next_actions"][0]["reason"]
+
+
+def test_an_unsent_payment_still_goes_out_when_only_the_reserve_or_the_timing_changed():
+    """Both were settled when it was authorized, with this payment's own amount counted."""
+    with TemporaryDirectory() as tmp:
+        settings, store, payment, workflow, invoice_id = _workflow(tmp, _result(ScreeningStatus.CLEAR))
+        workflow.evaluate(invoice_id)
+        sent = _authorize_without_sending(workflow, payment, invoice_id)
+        settings.min_reserve_usdc = Decimal("1000000")
+
+        workflow.submit_payment(invoice_id)
+
+        assert payment.submission_calls == sent + 1
+
+
+def test_a_rejection_stands_although_the_closed_payment_was_never_evaluated(monkeypatch):
+    with TemporaryDirectory() as tmp:
+        settings, store, payment, workflow, invoice_id = _reviewable_match(tmp)
+        workflow.approve(invoice_id, ACCEPT_MATCH)
+        _authorize_without_sending(workflow, payment, invoice_id)
+        settings.screening_positive_match_policy = "block"
+        workflow.submit_payment(invoice_id)
+        _expire(settings, store, invoice_id)
+        with monkeypatch.context() as patched:
+            patched.setattr(workflow, "_load_context", _raise_unreachable)
+            workflow.submit_payment(invoice_id)
+        assert store.failed_payments_to_evaluate() == [invoice_id]
+
+        workflow.approve(invoice_id, {**ACCEPT_MATCH, "approved": False, "acknowledged_checks": []})
+        _pass_alerts(workflow)
+
+        assert store.get_state(invoice_id) == "HELD"
+
+
 @pytest.mark.parametrize("stopped_at", ["replace_case", "case lost before this version"])
 def test_a_recorded_match_whose_case_was_never_updated_still_alerts(stopped_at, monkeypatch):
     with TemporaryDirectory() as tmp:

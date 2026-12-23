@@ -55,11 +55,17 @@ from .store import (
 WITHHELD_SCREENING = "WITHHELD_SCREENING"
 WITHHELD_WALLET_CHANGED = "WITHHELD_WALLET_CHANGED"
 WITHHELD_CHECK_UNAVAILABLE = "WITHHELD_CHECK_UNAVAILABLE"
+WITHHELD_CHECKS_FAILED = "WITHHELD_CHECKS_FAILED"
+#: Checks an unsent payment does not have to pass again. When to pay was settled when it was authorized,
+#: and so was the reserve, with this payment's amount counted.
+NOT_ASKED_BEFORE_A_RESEND = {"payment_timing", "cash_reserve", "treasury_fresh"}
 WITHHELD_REASONS = {
     WITHHELD_SCREENING: "Do not pay. This payment was authorized but not sent, because its supplier no longer passes "
     "screening. It closes when its authorization expires.",
     WITHHELD_WALLET_CHANGED: "This payment was authorized but not sent, because the supplier's wallet has changed since. "
     "It closes when its authorization expires, and can then be authorized again for the new wallet.",
+    WITHHELD_CHECKS_FAILED: "Do not pay. This payment was authorized but not sent, because the invoice or its supplier no "
+    "longer passes a check it passed then. It closes when its authorization expires, and the invoice then says which.",
     WITHHELD_CHECK_UNAVAILABLE: "This payment was authorized but not sent, because the supplier could not be screened "
     "again. It is retried until its authorization expires. Check the accounting and screening connections.",
 }
@@ -542,6 +548,10 @@ class APWorkflow:
             self.store.set_state(
                 invoice_id, WorkflowState.HELD.value, "HUMAN_REJECTED", {"reviewer": record["reviewer"]}
             )
+            payment = self.store.get_payment(invoice_id)
+            if payment and payment.get("needs_evaluation"):
+                # A person has decided. Evaluating it later would put it back in front of a reviewer.
+                self.store.mark_payment_evaluated(invoice_id, payment["payment_id"])
             return self.get_invoice(invoice_id)
         return self.evaluate(invoice_id)
 
@@ -1021,6 +1031,7 @@ class APWorkflow:
             )
             return self.get_invoice(invoice.id)
         withhold = self._reason_to_withhold(invoice, payment)
+        decisions = int(payment.get("resume_decisions") or 0) + 1
         try:
             if withhold is not None:
                 # The permit stays valid until it expires, so the attempt stays unresolved, and the
@@ -1032,6 +1043,7 @@ class APWorkflow:
                         "failure_code": withhold,
                         "withheld_reason": withhold,
                         "needs_evaluation": True,
+                        "resume_decisions": decisions,
                     },
                     WorkflowState.NEEDS_RECONCILIATION.value,
                     "PERMIT_WITHHELD",
@@ -1046,7 +1058,7 @@ class APWorkflow:
                     "failure_code": None,
                     "withheld_reason": None,
                     "needs_evaluation": False,
-                    "resends": int(payment.get("resends") or 0) + 1,
+                    "resume_decisions": decisions,
                 },
                 payment["state"],
                 "PERMIT_RESEND_STARTED",
@@ -1059,7 +1071,7 @@ class APWorkflow:
         return self._send_existing_permit(invoice, self.store.get_payment(invoice.id) or payment)
 
     def _reason_to_withhold(self, invoice: InvoiceRecord, payment: dict) -> str | None:
-        """Why an unsent payment may not go out now, or None when screening still allows it.
+        """Why an unsent payment may not go out now, or None when the policy still allows it.
 
         Nothing evaluates an invoice while its payment is live, so the stored decision cannot answer. The
         policy is asked rather than the screening result, because it knows whether an accepted match is
@@ -1079,19 +1091,18 @@ class APWorkflow:
             decision = self._decide(invoice, context, neutral, approvals)
         except Exception:
             return WITHHELD_CHECK_UNAVAILABLE
+        failed = {check.code for check in decision.checks if not check.passed} - NOT_ASKED_BEFORE_A_RESEND
+        unclear = context["screening"].status != ScreeningStatus.CLEAR
+        # An unclear result can be handled by a lower automatic limit instead of a reviewer.
+        if failed & set(SCREENING_CHECK_CODES.values()) or (unclear and "amount_limit" in failed):
+            unavailable = context["screening"].status == ScreeningStatus.UNAVAILABLE
+            return WITHHELD_CHECK_UNAVAILABLE if unavailable else WITHHELD_SCREENING
         supplier = context["accounting"].supplier
         wallet = supplier.approved_wallet if supplier else None
-        if not wallet or wallet.lower() != payment["permit"]["recipient"].lower():
-            # The screening above is about the supplier's wallet now, and the permit pays the old one.
+        if wallet and wallet.lower() != payment["permit"]["recipient"].lower():
+            # The checks are about the supplier's wallet now, and the permit pays the old one.
             return WITHHELD_WALLET_CHANGED
-        required = set(SCREENING_CHECK_CODES.values())
-        if context["screening"].status != ScreeningStatus.CLEAR:
-            # An unclear result can be handled by a lower automatic limit instead of a reviewer.
-            required.add("amount_limit")
-        if all(check.passed for check in decision.checks if check.code in required):
-            return None
-        unavailable = context["screening"].status == ScreeningStatus.UNAVAILABLE
-        return WITHHELD_CHECK_UNAVAILABLE if unavailable else WITHHELD_SCREENING
+        return WITHHELD_CHECKS_FAILED if failed or not wallet else None
 
     def _send_existing_permit(self, invoice: InvoiceRecord, payment: dict) -> dict[str, Any]:
         def record_transaction(stage: str, provider_tx_id: str) -> None:

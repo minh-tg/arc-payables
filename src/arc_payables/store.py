@@ -136,7 +136,8 @@ def payment_progress(payment: dict) -> tuple:
             "confirmation_status",
             "provider_transaction_id",
             "transaction_hash",
-            "resends",
+            # Counts every decision to send or withhold, because withholding again changes nothing else.
+            "resume_decisions",
         )
     )
 
