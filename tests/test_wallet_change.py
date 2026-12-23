@@ -9,8 +9,10 @@ supplier's most recent settled payment, which this system recorded itself.
 from __future__ import annotations
 
 import uuid
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal
+
+import pytest
 
 from arc_payables import seed, worker
 from arc_payables.domain import InvoiceLine
@@ -92,7 +94,9 @@ def test_a_supplier_never_paid_before_is_not_flagged(runtime):
     assert "supplier_wallet_changed" not in [check["code"] for check in decision["policy_checks"]]
 
 
-def test_going_back_to_a_wallet_used_earlier_the_same_day_is_held(runtime):
+@pytest.mark.parametrize("first_is_confirmed", ["on time", "late", "a day late"])
+def test_the_wallet_paid_last_is_the_one_authorized_last(runtime, first_is_confirmed):
+    """A confirmation found late is recorded late, so the settlement time does not say which came last."""
     workflow, store = runtime["workflow"], runtime["store"]
     first = _payable(runtime, "PINV-FIRST")
     supplier_id = store.get_invoice(first).supplier_id
@@ -111,11 +115,22 @@ def test_going_back_to_a_wallet_used_earlier_the_same_day_is_held(runtime):
     workflow.approve(second, review)
     workflow.submit_payment(second)
     assert store.get_payment(second)["permit"]["recipient"] == NEW_WALLET
+    # The two are authorized within a second here, so the first is moved a minute back.
+    earlier, later = store.get_payment(first), store.get_payment(second)
+    changes = {"permit": {**earlier["permit"], "expiry": later["permit"]["expiry"] - 60}}
+    if first_is_confirmed != "on time":
+        settled = datetime.fromisoformat(later["settled_at"])
+        if first_is_confirmed == "late":
+            changes["settled_at"] = (settled + timedelta(microseconds=1)).isoformat()
+        else:
+            later_changes = {"settled_at": (settled - timedelta(days=1)).isoformat()}
+            store.update_payment(second, later_changes, later["state"], "TEST_SETUP")
+    store.update_payment(first, changes, earlier["state"], "TEST_SETUP")
     third = _payable(runtime, "PINV-THIRD")
-    assert _failing(workflow.evaluate(third)["decision"]) == [], "the wallet paid last"
+
+    assert _failing(workflow.evaluate(third)["decision"]) == []
 
     store.seed_fixture("supplier", supplier_id, original)
-
     assert _failing(workflow.evaluate(third)["decision"]) == ["supplier_wallet_changed"]
 
 

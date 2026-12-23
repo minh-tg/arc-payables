@@ -27,7 +27,6 @@ from .domain import (
     WorkflowState,
     is_evm_address,
     local_day,
-    recorded_moment,
     units_to_usdc,
 )
 from .ports import AgentRecommendation, CurrencyConverter
@@ -383,9 +382,16 @@ def _settled_payment(invoice: InvoiceRecord, payment: dict, converter: CurrencyC
         amount_units = converter.settlement_amount_usdc(invoice.amount_units, invoice.currency)
     if settled_on is None or amount_units is None or amount_units <= 0:
         return None
-    recipient = (payment.get("permit") or {}).get("recipient")
-    settled_at = recorded_moment(payment.get("settled_at"))
-    return SettledPayment(invoice.id, invoice.supplier_id, amount_units, settled_on, recipient, settled_at)
+    permit = payment.get("permit") or {}
+    expiry = permit.get("expiry")
+    return SettledPayment(
+        invoice.id,
+        invoice.supplier_id,
+        amount_units,
+        settled_on,
+        permit.get("recipient"),
+        int(expiry) if expiry is not None else None,
+    )
 
 
 def invoice_history(recorded: Iterable[RecordedInvoice], invoice_id: str) -> InvoiceHistory:
@@ -631,19 +637,20 @@ def _supplier_record_changed_check(
 
 
 def _last_paid_wallets(history: InvoiceHistory, supplier_id: str) -> set[str]:
-    """The recipient of this supplier's most recent settled payment, lower-cased.
+    """The recipient of the settled payment to this supplier that was authorized last, lower-cased.
 
-    More than one only when the order within the latest day is not recorded.
+    Without that order it is every recipient of the latest settlement day.
     """
     paid = [payment for payment in history.settled_payments if payment.supplier_id == supplier_id and payment.recipient]
     if not paid:
         return set()
-    latest = max(payment.settled_on for payment in paid)
-    paid = [payment for payment in paid if payment.settled_on == latest]
-    moments = [payment.settled_at for payment in paid if payment.settled_at is not None]
-    if len(moments) == len(paid):
-        paid = [payment for payment in paid if payment.settled_at == max(moments)]
-    return {(payment.recipient or "").lower() for payment in paid}
+    expiries = [payment.permit_expiry for payment in paid if payment.permit_expiry is not None]
+    if len(expiries) == len(paid):
+        last = [payment for payment in paid if payment.permit_expiry == max(expiries)]
+    else:
+        latest = max(payment.settled_on for payment in paid)
+        last = [payment for payment in paid if payment.settled_on == latest]
+    return {(payment.recipient or "").lower() for payment in last}
 
 
 def _supplier_wallet_changed_check(supplier, history: InvoiceHistory, approval, wallet_ref: str) -> PolicyCheck | None:
