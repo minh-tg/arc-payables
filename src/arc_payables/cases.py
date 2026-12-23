@@ -313,14 +313,10 @@ def add_case_summaries(workflow: Any, body: dict[str, Any]) -> dict[str, Any]:
     The attention builder reads the snapshot and knows nothing about cases, so the summary is added
     where the two views meet rather than by teaching the read-only view about another table.
     """
-    withdrawn = set(workflow.invoices_behind_screening_policy())
     for item in body.get("items", []):
         for row in (item.get("detail") or {}).get("invoices") or []:
             case = workflow.store.case_row(row["invoice_id"])
             row["case"] = case_summary(case, workflow.case_items(row["invoice_id"])) if case else None
-            if row["case"] and row["invoice_id"] in withdrawn:
-                # Its case cleared when the match was accepted, so it has no item left to count.
-                row["case"]["screening_matches"] = 1
     return body
 
 

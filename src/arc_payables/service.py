@@ -51,6 +51,10 @@ from .store import (
     payment_progress,
 )
 
+#: The failure code of an authorized payment that was not sent because its supplier stopped passing
+#: screening. It stays on the payment after the authorization expires, so the reason is not lost.
+WITHHELD_BY_SCREENING = "SCREENING_NOT_CLEARED"
+
 
 class WorkflowError(RuntimeError):
     def __init__(self, status_code: int, code: str, message: str):
@@ -196,9 +200,7 @@ class APWorkflow:
         self.store.set_state(invoice_id, WorkflowState.EVIDENCE_CHECKING.value, "EVIDENCE_CHECKING_STARTED", {})
         try:
             context = self._load_context(invoice)
-            recommendation = self.agent.recommend(self._agent_context(invoice, context))
-            approval = self._active_approval(invoice_id)
-            decision = self._decide(invoice, context, recommendation, approval)
+            decision = self._decide_now(invoice, context)
         except WorkflowError:
             raise
         except Exception as exc:
@@ -215,6 +217,10 @@ class APWorkflow:
             ) from exc
         self._record_decision(invoice, decision, context)
         return self.get_invoice(invoice_id)
+
+    def _decide_now(self, invoice: InvoiceRecord, context: dict[str, Any]) -> Decision:
+        recommendation = self.agent.recommend(self._agent_context(invoice, context))
+        return self._decide(invoice, context, recommendation, self._active_approval(invoice.id))
 
     def _record_decision(self, invoice: InvoiceRecord, decision: Any, context: dict[str, Any]) -> None:
         """Store a decision and bring the case in step, so a refused payment opens one as well."""
@@ -361,9 +367,17 @@ class APWorkflow:
             self.store.set_case_checked(invoice_id)
             decision = self.store.get_decision(invoice_id) or {}
             return {"changed": False, "status": OPEN, "action": decision.get("action")}
+        try:
+            fresh = self._decide_now(invoice, context)
+        except Exception as exc:
+            # Decided from the evidence read above and recorded only on success. evaluate() would mark an
+            # invoice nobody paid as needing reconciliation when it fails.
+            raise WorkflowError(
+                503, "evidence_unavailable", "The invoice could not be evaluated; the case stands."
+            ) from exc
         if not behind:
             self.store.record_case_event(invoice_id, "source_changed")
-        self.evaluate(invoice_id)
+        self._record_decision(invoice, fresh, context)
         decision = self.store.get_decision(invoice_id) or {}
         failing = any(not check.get("passed") for check in decision.get("policy_checks", []))
         self.store.record_case_event(invoice_id, "recheck_still_failing" if failing else "recheck_cleared")
@@ -374,7 +388,15 @@ class APWorkflow:
         """The case's items by today's rule, for anything that shows them."""
         from .cases import current_items
 
-        return current_items(self.store.case_items(invoice_id), reviewable_checks(self.settings))
+        items = current_items(self.store.case_items(invoice_id), reviewable_checks(self.settings))
+        decision = self.store.get_decision(invoice_id)
+        if self._behind_screening_policy(invoice_id, decision) and not _forbids_payment(items):
+            # The match was accepted, so the stored case does not list it, and it counts again.
+            match = [
+                check for check in _current_checks(decision, self.settings) if check["code"] == "screening_flagged"
+            ]
+            items = [*case_items(match, self._invoice_or_404(invoice_id)), *items]
+        return items
 
     def get_case(self, invoice_id: str) -> dict[str, Any] | None:
         """The invoice's exception case, or None when it has none. Read-only."""
@@ -383,7 +405,11 @@ class APWorkflow:
         row = self.store.case_row(invoice_id)
         if row is None:
             return None
-        return case_payload(row, self.case_items(invoice_id), self.store.case_events(invoice_id))
+        items = self.case_items(invoice_id)
+        if row["status"] == CLEARED and items:
+            # Cleared by accepting a match that counts again. The worker reopens it on its next pass.
+            row = {**row, "status": OPEN}
+        return case_payload(row, items, self.store.case_events(invoice_id))
 
     def _active_approval(self, invoice_id: str, approvals: list | None = None) -> list | None:
         approvals = self.store.get_approval(invoice_id) if approvals is None else approvals
@@ -903,6 +929,7 @@ class APWorkflow:
         # on-chain payment-ID state. The adapter also checks the guard before broadcasting.
         expiry = int(payment["permit"]["expiry"])
         now = int(time.time())
+        withheld = payment.get("failure_code") == WITHHELD_BY_SCREENING
         if expiry + self.settings.permit_expiry_margin_seconds <= now:
             # The guard rejects a permit once block time reaches its expiry, and the provider just
             # reported it unused, so it can never settle. Closing it as failed releases the queue,
@@ -910,18 +937,33 @@ class APWorkflow:
             self._update_payment(
                 invoice.id,
                 payment,
-                {"confirmation_status": "FAILED", "failure_code": "PERMIT_EXPIRED_UNUSED"},
+                {
+                    "confirmation_status": "FAILED",
+                    "failure_code": WITHHELD_BY_SCREENING if withheld else "PERMIT_EXPIRED_UNUSED",
+                },
                 WorkflowState.FAILED.value,
                 "EXPIRED_PERMIT_CLOSED",
                 {"expiry": expiry},
             )
+            if withheld:
+                # Nothing evaluated the invoice while its payment was live. Now something can, which
+                # records what screening found, opens the case and sends its alert.
+                # If the evidence cannot be read the failed payment stays on the attention list as it is.
+                try:
+                    context = self._load_context(invoice)
+                    self._record_decision(invoice, self._decide_now(invoice, context), context)
+                except Exception:
+                    return self.get_invoice(invoice.id)
             return self.get_invoice(invoice.id)
         if expiry <= now:
             # Expired, but clocks drift: it may still be settling. Ask again after the margin.
             self._update_payment(
                 invoice.id,
                 payment,
-                {"confirmation_status": "UNCERTAIN", "failure_code": "PERMIT_EXPIRY_MARGIN"},
+                {
+                    "confirmation_status": "UNCERTAIN",
+                    "failure_code": WITHHELD_BY_SCREENING if withheld else "PERMIT_EXPIRY_MARGIN",
+                },
                 WorkflowState.NEEDS_RECONCILIATION.value,
                 "EXPIRED_PERMIT_AWAITING_MARGIN",
                 {"expiry": expiry},
@@ -938,7 +980,7 @@ class APWorkflow:
             try:
                 self.store.update_payment(
                     invoice.id,
-                    {"confirmation_status": "UNCERTAIN", "failure_code": "SCREENING_NOT_CLEARED"},
+                    {"confirmation_status": "UNCERTAIN", "failure_code": WITHHELD_BY_SCREENING},
                     WorkflowState.NEEDS_RECONCILIATION.value,
                     "PERMIT_WITHHELD_FOR_SCREENING",
                     {"expiry": expiry},
@@ -1437,7 +1479,12 @@ class APWorkflow:
                     "action": "reconcile_payment",
                     "method": "POST",
                     "path": f"{base}/payment/reconcile",
-                    "reason": "Payment outcome is uncertain; reconcile against the provider and on-chain state.",
+                    "reason": (
+                        "Do not pay. This payment was authorized but not sent, because its supplier no longer "
+                        "passes screening. It closes when its authorization expires."
+                        if payment.get("failure_code") == WITHHELD_BY_SCREENING
+                        else "Payment outcome is uncertain; reconcile against the provider and on-chain state."
+                    ),
                 }
             ]
         if payment:

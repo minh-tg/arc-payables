@@ -521,6 +521,7 @@ def test_an_evaluation_that_keeps_failing_sends_no_alert_on_every_pass():
         for _ in range(2):
             report = worker.run_pass(workflow, rescreen=False, alerts_sink=_Sink())
             assert not [alert for alert in report.alerts if alert["code"] == "exception_case"]
+            assert store.get_state(invoice_id) == "ESCALATED", "a failure is not an uncertain payment"
 
         workflow.agent = real
         report = worker.run_pass(workflow, rescreen=False, alerts_sink=_Sink())
@@ -674,6 +675,58 @@ def test_a_case_open_for_something_else_alerts_when_a_match_starts_to_block(open
         (second,) = alerts()
         assert "do not pay" in second
         assert alerts() == []
+
+
+def test_a_withheld_payment_says_why_and_alerts_once_it_has_closed():
+    import time
+
+    from arc_payables import worker
+
+    with TemporaryDirectory() as tmp:
+        settings, store, payment, workflow, invoice_id = _workflow(tmp, _result(ScreeningStatus.CLEAR))
+        workflow.evaluate(invoice_id)
+        sent = _authorize_without_sending(workflow, payment, invoice_id)
+        workflow.screener = _StubScreener(_result(ScreeningStatus.FLAGGED))
+        held = workflow.submit_payment(invoice_id)
+        assert held["next_actions"][0]["reason"].startswith("Do not pay")
+
+        record = store.get_payment(invoice_id)
+        expired = int(time.time()) - settings.permit_expiry_margin_seconds - 1
+        store.update_payment(
+            invoice_id, {"permit": {**record["permit"], "expiry": expired}}, record["state"], "TEST_SETUP"
+        )
+        report = worker.run_pass(workflow, rescreen=False, alerts_sink=_Sink())
+
+        closed = store.get_payment(invoice_id)
+        assert (closed["state"], closed["failure_code"]) == ("FAILED", "SCREENING_NOT_CLEARED")
+        (alert,) = [item["summary"] for item in report.alerts if item["code"] == "exception_case"]
+        assert "do not pay" in alert
+        assert store.case_row(invoice_id)["status"] == "open"
+        assert workflow.get_invoice(invoice_id)["decision"]["reason"].startswith("Do not pay")
+        assert payment.submission_calls == sent
+
+
+def test_a_case_open_for_another_check_lists_the_match_as_soon_as_it_counts_again():
+    from arc_payables.cases import case_alert
+
+    with TemporaryDirectory() as tmp:
+        settings, store, payment, workflow, invoice_id = _reviewable_match(tmp)
+        workflow.approve(invoice_id, ACCEPT_MATCH)
+        assert workflow.get_case(invoice_id)["status"] == "cleared"
+        settings.screening_positive_match_policy = "block"
+        reopened = workflow.get_case(invoice_id)
+        assert reopened["status"] == "open" and reopened["items"][0]["check_code"] == "screening_flagged"
+
+        settings.screening_positive_match_policy = "review"
+        settings.min_reserve_usdc = Decimal("1000000")
+        workflow.evaluate(invoice_id)
+        assert [item["check_code"] for item in workflow.get_case(invoice_id)["items"]] == ["cash_reserve"]
+        settings.screening_positive_match_policy = "block"
+        case = workflow.get_case(invoice_id)
+        assert {item["check_code"] for item in case["items"]} == {"screening_flagged", "cash_reserve"}
+        assert case["draft"] is None
+        alert = case_alert(store.case_row(invoice_id), workflow.case_items(invoice_id), "INV-1")
+        assert alert.summary.endswith("do not pay, investigate the screening match")
 
 
 def test_accepting_one_match_does_not_release_an_unsent_payment_to_another():

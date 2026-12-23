@@ -59,7 +59,8 @@ a release renames that section to the new version.
   case, so no alert was sent. It now opens one, as an evaluation does.
 - A payment that was authorized but never sent could still go out after its supplier stopped passing
   screening. The supplier is now screened again first. Unless the policy would still allow the payment,
-  it is withheld with `SCREENING_NOT_CLEARED` until its authorization expires, and then closed as failed.
+  it is withheld with `SCREENING_NOT_CLEARED` until its authorization expires. It then closes as failed
+  with the same code, and the invoice is evaluated again, which opens a case and sends its alert.
 - `POST /invoices/{id}/approval` recorded an approval that could not release the invoice, because a
   check no approval can clear was also failing. It now answers 409 `blocked_by_evidence` and names
   the check. Rejecting such an invoice still works.

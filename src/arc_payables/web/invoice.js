@@ -144,6 +144,7 @@ function casePanel(result, blocked, approvalOn = true, approvable = true) {
 function nextActionText(detail, actions, flagged, approval) {
   if (detail.state === 'ERP_RECORDED') return 'Settlement and ledger writeback are complete. You can inspect the entries and verify the history below.';
   if (actions.writeback) return 'The payment settled. Retry only the ledger writeback; this cannot send funds again.';
+  if (actions.reconcile && detail.payment.failure_code === 'SCREENING_NOT_CLEARED') return 'Do not pay. This payment was authorized but not sent, because its supplier no longer passes screening. It closes when its authorization expires.';
   if (actions.reconcile) return 'The payment outcome is uncertain. Reconcile the existing attempt before doing anything else.';
   if (detail.payment && detail.payment.state !== 'FAILED') return 'A payment for this invoice is already under way. The settlement below shows where it stands.';
   if (flagged) return 'Do not pay. Screening flagged this supplier. Investigate the match against the original list; approval cannot override it.';
@@ -182,8 +183,7 @@ async function renderInvoice(root, [invoiceId]) {
     [['Evidence', Boolean(decision)], ['Authorized', Boolean(detail.payment)], ['Settled', detail.payment?.confirmation_status === 'CONFIRMED'], ['Ledger recorded', detail.state === 'ERP_RECORDED']].map(([label, complete]) => h('li', { class: complete ? 'done' : '' }, `${complete ? '✓ ' : ''}${label}`)),
   );
   root.append(stages);
-  // A case that cleared because its match was accepted says the checks pass, which no longer holds.
-  const caseNodes = flagged && caseResult?.status === 'cleared' ? [] : casePanel(caseResult, actions.blocking.length > 0, setup?.deployment?.approval !== 'off', actions.approve);
+  const caseNodes = casePanel(caseResult, actions.blocking.length > 0, setup?.deployment?.approval !== 'off', actions.approve);
   root.append(...caseNodes);
   const addressesMatch = supplier?.wallet && invoice.invoice_payee_address && supplier.wallet.toLowerCase() === invoice.invoice_payee_address.toLowerCase();
   const addressBadge = !invoice.invoice_payee_address
