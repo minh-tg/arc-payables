@@ -254,7 +254,10 @@ class APWorkflow:
                 "evidence_unavailable",
                 "Required accounting or treasury evidence is unavailable; payment remains blocked.",
             ) from exc
-        self._record_unless_reviewed(invoice, decision, context, position)
+        if not self._record_unless_reviewed(invoice, decision, context, position):
+            # Decide again with that review. The evaluation it brought may have failed, or have finished
+            # before the state was set above. A rejected invoice comes back as it is.
+            return self.evaluate(invoice_id, keep_rejection=True)
         return self.get_invoice(invoice_id)
 
     def _decide_now(self, invoice: InvoiceRecord, context: dict[str, Any]) -> Decision:
@@ -287,18 +290,18 @@ class APWorkflow:
 
     def _record_unless_reviewed(
         self, invoice: InvoiceRecord, decision: Any, context: dict[str, Any], position: ReviewPosition
-    ) -> None:
+    ) -> bool:
         """Store a decision, unless a person reviewed the invoice after `position` was read."""
         reviews = position.reviews
         while True:
             try:
                 self._record_decision(invoice, decision, context, unchanged_since=position)
-                return
+                return True
             except InvoiceMovedOn:
                 # Read again before asking, so a review that lands after the answer refuses the next write.
                 position = self.store.review_position(invoice.id)
                 if self._reviewed_since(invoice.id, reviews):
-                    return
+                    return False
 
     def rejected(self, invoice_id: str) -> bool:
         """Whether a reviewer's rejection is the last word on this invoice.
@@ -351,8 +354,8 @@ class APWorkflow:
         return self.get_invoice(invoice_id)
 
     def _reviewed_since(self, invoice_id: str, reviews: str | None) -> bool:
-        """Whether a person reviewed the invoice after `reviews` was read. An older evaluation then has no say:
-        an approval and a reopening bring their own, and a rejection holds the invoice."""
+        """Whether a person reviewed the invoice after `reviews` was read. What was decided before that no
+        longer counts. If the review is a rejection that still stands, the invoice is held again."""
         now = self.store.review_position(invoice_id)
         if now.reviews == reviews:
             return False
@@ -362,8 +365,9 @@ class APWorkflow:
         return True
 
     def _evaluation_failed(self, invoice_id: str, event: str, error: Exception, position: ReviewPosition) -> None:
-        """Mark an invoice whose evidence could not be read, unless a person reviewed it meanwhile."""
-        if self._reviewed_since(invoice_id, position.reviews):
+        """Mark an invoice whose evidence could not be read, unless a review has given it another result."""
+        reviewed = self._reviewed_since(invoice_id, position.reviews)
+        if reviewed and self.store.get_state(invoice_id) != WorkflowState.EVIDENCE_CHECKING.value:
             return
         self.store.set_state(
             invoice_id, WorkflowState.NEEDS_RECONCILIATION.value, event, {"error_type": type(error).__name__}

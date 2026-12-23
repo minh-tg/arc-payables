@@ -135,6 +135,62 @@ def test_an_evaluation_from_before_the_rejection_does_not_replace_the_reopened_r
     assert runtime["store"].get_decision(invoice_id)["action"] == "ESCALATE"
 
 
+@pytest.fixture
+def escalated(runtime):
+    """An invoice over the limit, and the approval that releases it."""
+    runtime["settings"].max_invoice_usdc = Decimal("1")
+    checks = runtime["workflow"].evaluate(runtime["legitimate_id"])["decision"]["policy_checks"]
+    codes = [check["code"] for check in checks if not check["passed"]]
+    return {**runtime, "approval": {**REJECT, "approved": True, "note": "Agreed", "acknowledged_checks": codes}}
+
+
+def test_an_evaluation_an_approval_overtook_counts_when_the_approvals_own_one_failed(escalated, monkeypatch):
+    workflow, invoice_id = escalated["workflow"], escalated["legitimate_id"]
+    decide = workflow._decide_now
+
+    def unreachable(*_args):
+        raise RuntimeError("ERPNext does not answer")
+
+    def slow(invoice, context):
+        decision = decide(invoice, context)
+        monkeypatch.setattr(workflow, "_decide_now", decide)
+        with monkeypatch.context() as patched:
+            patched.setattr(workflow, "_load_context", unreachable)
+            with pytest.raises(WorkflowError):
+                workflow.approve(invoice_id, escalated["approval"])
+        assert workflow.get_invoice(invoice_id)["state"] == "NEEDS_RECONCILIATION"
+        return decision
+
+    monkeypatch.setattr(workflow, "_decide_now", slow)
+
+    assert workflow.evaluate(invoice_id)["state"] == "ELIGIBLE"
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_an_approval_right_before_an_evaluation_starts_does_not_leave_it_checking(escalated, monkeypatch, fails):
+    workflow, store, invoice_id = escalated["workflow"], escalated["store"], escalated["legitimate_id"]
+    set_state = store.set_state
+
+    def unreachable(*_args):
+        raise RuntimeError("ERPNext does not answer")
+
+    def approved_first(*args, **kwargs):
+        monkeypatch.setattr(store, "set_state", set_state)
+        assert workflow.approve(invoice_id, escalated["approval"])["state"] == "ELIGIBLE"
+        if fails:
+            monkeypatch.setattr(workflow, "_load_context", unreachable)
+        set_state(*args, **kwargs)
+
+    monkeypatch.setattr(store, "set_state", approved_first)
+    if fails:
+        with pytest.raises(WorkflowError):
+            workflow.evaluate(invoice_id)
+    else:
+        workflow.evaluate(invoice_id)
+
+    assert store.get_state(invoice_id) == ("NEEDS_RECONCILIATION" if fails else "ELIGIBLE")
+
+
 def test_linking_does_not_take_a_rejection_back(rejected):
     store, invoice_id = rejected["store"], rejected["legitimate_id"]
     linked = store.get_invoice(invoice_id)
