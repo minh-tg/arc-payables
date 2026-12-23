@@ -117,7 +117,10 @@ def test_the_wallet_paid_last_is_the_one_authorized_last(runtime, first_is_confi
     assert store.get_payment(second)["permit"]["recipient"] == NEW_WALLET
     # The two are authorized within a second here, so the first is moved a minute back.
     earlier, later = store.get_payment(first), store.get_payment(second)
-    changes = {"permit": {**earlier["permit"], "expiry": later["permit"]["expiry"] - 60}}
+    # Its permit expires later all the same, as it does after PERMIT_LIFETIME_SECONDS was lowered.
+    authorized = datetime.fromisoformat(later["authorized_at"]) - timedelta(minutes=1)
+    permit = {**earlier["permit"], "expiry": later["permit"]["expiry"] + 60}
+    changes = {"permit": permit, "authorized_at": authorized.isoformat()}
     if first_is_confirmed != "on time":
         settled = datetime.fromisoformat(later["settled_at"])
         if first_is_confirmed == "late":
@@ -132,6 +135,17 @@ def test_the_wallet_paid_last_is_the_one_authorized_last(runtime, first_is_confi
 
     store.seed_fixture("supplier", supplier_id, original)
     assert _failing(workflow.evaluate(third)["decision"]) == ["supplier_wallet_changed"]
+
+
+def test_a_payment_without_an_authorization_time_is_older_than_one_that_has_it(runtime):
+    from arc_payables.domain import InvoiceHistory, SettledPayment
+    from arc_payables.policy import _last_paid_wallets
+
+    today = date.today()
+    before = [SettledPayment("a", "S", 1, today, "0xA"), SettledPayment("b", "S", 1, today, "0xB")]
+    assert _last_paid_wallets(InvoiceHistory((), tuple(before)), "S") == {"0xa", "0xb"}
+    since = SettledPayment("c", "S", 1, today - timedelta(days=1), "0xC", datetime.now().astimezone())
+    assert _last_paid_wallets(InvoiceHistory((), (*before, since)), "S") == {"0xc"}
 
 
 def test_the_same_wallet_as_last_time_passes(runtime):

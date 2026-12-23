@@ -317,9 +317,9 @@ class SettledPayment:
     amount_units: int
     settled_on: date
     recipient: str | None = None
-    #: When its authorization ran out. It orders payments by when they were authorized, which the time they
-    #: were settled cannot do: a confirmation found late is recorded late. None when it is not known.
-    permit_expiry: int | None = None
+    #: When it was authorized, which orders payments. The time they settled cannot: a confirmation found late
+    #: is recorded late. None on payments made before this was stored.
+    authorized_at: datetime | None = None
 
 
 @dataclass(frozen=True)

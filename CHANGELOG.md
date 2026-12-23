@@ -50,7 +50,8 @@ a release renames that section to the new version.
   like due dates, and ERPNext entries use the day in the ERPNext site's own time zone. Nothing changes
   where the server and ERPNext both run in UTC.
 - With `RISK_SUPPLIER_RECORD_REVIEW_DAYS` set, a supplier edited minutes ago was not held for review when
-  the accounting system's time zone was already on the next day.
+  the accounting system's time zone was already on the next day. The window also reaches one day further
+  back, for an accounting system that is behind.
 - A supplier paid at two wallets on one day could be switched back to the first one without a review. The
   wallet is now compared with the payment authorized last.
 - The queue, the Exceptions screen and `next_actions` told a reviewer to acknowledge and approve an

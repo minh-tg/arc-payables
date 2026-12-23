@@ -363,7 +363,8 @@ def test_supplier_record_changed_window_boundary(runtime):
         is not None
     )
 
-    settings, accounting = _record_changed_runtime(runtime, 31)
+    # One day more than the window: the accounting system's calendar can be a day behind this server's.
+    settings, accounting = _record_changed_runtime(runtime, 32)
     assert (
         _check(
             _evaluate(runtime, InvoiceHistory(), accounting=accounting, settings=settings), "supplier_record_changed"

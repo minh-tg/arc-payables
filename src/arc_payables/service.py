@@ -900,6 +900,7 @@ class APWorkflow:
             "erp_next_attempt_at": None,
             "erp_status": "PENDING",
             "decision_evidence_hash": fresh_decision.evidence_hash,
+            "authorized_at": utcnow().isoformat(),
             # Who or what authorized this payment: the signed-in person, the credential mode, the
             # worker, or the operator who ran the command. Recorded on the payment and its event.
             "authorized_by": (
