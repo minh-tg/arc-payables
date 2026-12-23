@@ -1,0 +1,402 @@
+"""Bring a list of invoices from a CSV file into the simulated accounting system.
+
+For trying the product on your own invoices without an ERPNext site. The file becomes supplier and payable
+records of the mock connector, and each invoice then takes the normal way: import, checks, review, simulated
+payment. A file never goes near a real accounting system or a real payment; the API refuses it there.
+
+`plan_import` reads and checks the whole file and writes nothing. `run_import` writes only a plan without
+problems, so a file is imported completely or not at all.
+"""
+
+from __future__ import annotations
+
+import csv
+import hashlib
+import io
+import re
+import uuid
+from dataclasses import asdict, dataclass, field, replace
+from datetime import date
+from decimal import Decimal
+from typing import Any
+
+from eth_utils import is_checksum_address
+
+from .domain import USDC_SCALE, InvoiceLine, WorkflowState, is_evm_address, units_to_usdc
+from .mock_adapters import MockAccountingConnector
+from .service import APWorkflow, WorkflowError
+from .store import SQLiteEvidenceStore
+
+REQUIRED = ("invoice_number", "supplier", "amount", "due_date")
+OPTIONAL = ("invoice_date", "supplier_wallet", "wallet_verified")
+MAX_ROWS = 200
+MAX_TEXT = 140
+AMOUNT = re.compile(r"[0-9]{1,12}(\.[0-9]{1,2})?")
+YES, NO = {"yes", "true", "1"}, {"no", "false", "0"}
+
+
+class CSVFormatError(ValueError):
+    """The file as a whole cannot be read, so there are no rows to report on."""
+
+
+@dataclass(frozen=True)
+class Problem:
+    line: int
+    column: str
+    message: str
+
+
+@dataclass(frozen=True)
+class Row:
+    line: int
+    invoice_number: str
+    supplier: str
+    supplier_id: str
+    amount_units: int
+    invoice_date: date
+    due_date: date
+    external_id: str
+    already_imported: bool
+    wallet: str | None = None
+    wallet_verified: bool = False
+
+
+@dataclass
+class ImportPlan:
+    currency: str
+    rows: list[Row] = field(default_factory=list)
+    problems: list[Problem] = field(default_factory=list)
+    ignored_columns: list[str] = field(default_factory=list)
+    #: Supplier records to write, by supplier id.
+    suppliers: dict[str, dict[str, Any]] = field(default_factory=dict)
+    #: Names of suppliers already on record whose wallet or verification this file changes.
+    changed_suppliers: list[str] = field(default_factory=list)
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "ready": bool(self.rows) and not self.problems,
+            "currency": self.currency,
+            "new": sum(not row.already_imported for row in self.rows),
+            "already_imported": sum(row.already_imported for row in self.rows),
+            "without_verified_wallet": sum(not row.wallet_verified for row in self.rows),
+            "changed_suppliers": self.changed_suppliers,
+            "ignored_columns": self.ignored_columns,
+            "problems": [asdict(problem) for problem in self.problems],
+            "rows": [
+                {
+                    "line": row.line,
+                    "invoice_number": row.invoice_number,
+                    "supplier": row.supplier,
+                    "amount": units_to_usdc(row.amount_units),
+                    "invoice_date": row.invoice_date.isoformat(),
+                    "due_date": row.due_date.isoformat(),
+                    "supplier_wallet": row.wallet,
+                    "wallet_verified": row.wallet_verified,
+                    "already_imported": row.already_imported,
+                }
+                for row in self.rows
+            ],
+        }
+
+
+@dataclass
+class _SupplierCells:
+    """What the file says about one supplier, collected over all its rows."""
+
+    record: dict[str, Any] | None
+    name: str
+    wallet: str | None = None
+    verified: bool | None = None
+    verified_line: int = 0
+
+
+def _digest(*parts: str) -> str:
+    return hashlib.sha256("\0".join(parts).encode()).hexdigest()[:10]
+
+
+def _name_key(name: str) -> str:
+    return " ".join(name.split()).casefold()
+
+
+def _slug(text: str) -> str:
+    return re.sub(r"[^A-Z0-9]+", "-", text.upper()).strip("-")[:40]
+
+
+def _read(text: str) -> tuple[list[str], list[tuple[int, list[str]]]]:
+    """The header names and the non-empty records, each with the line it starts on."""
+    if "\ufffd" in text or "\0" in text:
+        raise CSVFormatError("The file is not UTF-8 text. Save it as CSV UTF-8 and choose it again.")
+    text = text.removeprefix("\ufeff")
+    header = text.lstrip().split("\n", 1)[0]
+    # Spreadsheets write semicolons where the comma is the decimal sign, and tabs when copied.
+    delimiter = max(",;\t", key=header.count)
+    reader = csv.reader(io.StringIO(text, newline=""), delimiter=delimiter, strict=True)
+    records, start = [], 1
+    try:
+        for record in reader:
+            cells = [cell.strip() for cell in record]
+            if any(cells):
+                records.append((start, cells))
+                if len(records) > MAX_ROWS + 1:
+                    raise CSVFormatError(f"The file has more than {MAX_ROWS} rows. Split it into smaller files.")
+            start = reader.line_num + 1
+    except csv.Error as exc:
+        raise CSVFormatError(f"Line {start} is not valid CSV: {exc}.") from exc
+    if not records:
+        raise CSVFormatError("The file is empty.")
+    names = [re.sub(r"[\s-]+", "_", name.lower()) for name in records[0][1]]
+    known = {*REQUIRED, *OPTIONAL}
+    missing = [name for name in REQUIRED if name not in names]
+    if missing:
+        raise CSVFormatError(f"The first row has to name the columns. Missing: {', '.join(missing)}.")
+    twice = sorted({name for name in names if name in known and names.count(name) > 1})
+    if twice:
+        raise CSVFormatError(f"A column appears twice: {', '.join(twice)}.")
+    if len(records) == 1:
+        raise CSVFormatError("The file has column names but no invoices.")
+    return names, records[1:]
+
+
+def _find_supplier(name: str, records: list[dict[str, Any]]) -> tuple[dict[str, Any] | None, bool]:
+    """The supplier on record with this id or name, and whether more than one has the name."""
+    for record in records:
+        if record["id"] == name:
+            return record, False
+    named = [record for record in records if _name_key(str(record.get("name") or "")) == _name_key(name)]
+    return (named[0] if len(named) == 1 else None), len(named) > 1
+
+
+def _text(cells: dict[str, str], column: str, problem) -> str:
+    value = cells[column]
+    if not value:
+        problem(column, "Fill this in.")
+    elif len(value) > MAX_TEXT:
+        problem(column, f"Use at most {MAX_TEXT} characters.")
+    elif not value.isprintable():
+        problem(column, "Remove the line break or control character.")
+    return value
+
+
+def _day(value: str, column: str, problem) -> date | None:
+    try:
+        # fromisoformat also reads 20270131 and week dates, which are more likely a mistake here.
+        if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", value):
+            raise ValueError
+        return date.fromisoformat(value)
+    except ValueError:
+        problem(column, "Write the date as YYYY-MM-DD, such as 2027-01-31.")
+        return None
+
+
+def _amount(value: str, rate: Decimal, problem) -> int:
+    if not AMOUNT.fullmatch(value) or not Decimal(value):
+        problem("amount", "Write the amount as a number above zero, such as 1250.00, without separators or currency.")
+        return 0
+    units = int(Decimal(value) * USDC_SCALE)
+    settlement = Decimal(units) / rate
+    if settlement != settlement.to_integral_value():
+        problem("amount", "This amount does not convert exactly to USDC at the configured rate.")
+    return units
+
+
+def _wallet(value: str, problem) -> str | None:
+    if not value:
+        return None
+    mixed_case = value[2:] not in {value[2:].lower(), value[2:].upper()}
+    if not is_evm_address(value):
+        problem("supplier_wallet", "This is not a wallet address: 0x and 40 hexadecimal characters.")
+    elif mixed_case and not is_checksum_address(value):
+        problem("supplier_wallet", "The upper and lower case letters do not match this address. Check it for a typo.")
+    return value
+
+
+def _verified(value: str, problem) -> bool | None:
+    if not value:
+        return None
+    if value.lower() not in YES | NO:
+        problem("wallet_verified", "Write yes or no.")
+    return value.lower() in YES
+
+
+def plan_import(
+    store: SQLiteEvidenceStore, accounting: MockAccountingConnector, text: str, *, today: date | None = None
+) -> ImportPlan:
+    """Check the whole file against itself and the records. Reads only."""
+    today = today or date.today()
+    names, records = _read(text)
+    known = {*REQUIRED, *OPTIONAL}
+    plan = ImportPlan(
+        currency=accounting.invoice_currency,
+        ignored_columns=[name or "(no name)" for name in names if name not in known],
+    )
+    on_record = store.list_fixtures("supplier")
+    suppliers: dict[str, _SupplierCells] = {}
+    first_line: dict[str, int] = {}
+
+    for line, values in records:
+
+        def problem(column: str, message: str, line: int = line) -> None:
+            plan.problems.append(Problem(line, column, message))
+
+        if len(values) > len(names):
+            problem("", "This row has more cells than the header. Put quotes around text with a separator in it.")
+            continue
+        cells = dict.fromkeys(known, "") | dict(zip(names, values, strict=False))
+        before = len(plan.problems)
+        number = _text(cells, "invoice_number", problem)
+        name = _text(cells, "supplier", problem)
+        amount = _amount(cells["amount"], accounting.rate, problem)
+        due = _day(cells["due_date"], "due_date", problem)
+        invoice_date = _day(cells["invoice_date"], "invoice_date", problem) if cells["invoice_date"] else None
+        if due and invoice_date and due < invoice_date:
+            problem("due_date", "The due date is before the invoice date.")
+        wallet = _wallet(cells["supplier_wallet"], problem)
+        verified = _verified(cells["wallet_verified"], problem)
+        record, ambiguous = _find_supplier(name, on_record)
+        if ambiguous:
+            problem("supplier", "More than one supplier has this name. Use the supplier id.")
+        if len(plan.problems) > before or due is None:
+            continue
+
+        supplier_id = record["id"] if record else f"CSV-{_slug(name)}-{_digest(_name_key(name))}"
+        seen = suppliers.setdefault(supplier_id, _SupplierCells(record, str(record["name"]) if record else name))
+        if wallet and seen.wallet and wallet.lower() != seen.wallet.lower():
+            problem("supplier_wallet", "An earlier row gives this supplier another wallet.")
+        if verified is not None and seen.verified not in {None, verified}:
+            problem("wallet_verified", "An earlier row says the opposite for this supplier.")
+        seen.wallet = seen.wallet or wallet
+        if seen.verified is None and verified is not None:
+            seen.verified, seen.verified_line = verified, line
+
+        external_id = f"CSV-{_slug(number)}-{_digest(supplier_id, number)}"
+        if external_id in first_line:
+            problem("invoice_number", f"Line {first_line[external_id]} already has this invoice.")
+            continue
+        first_line[external_id] = line
+        payable = accounting.payable(external_id)
+        invoice = store.find_invoice_by_number(supplier_id, number)
+        if invoice and invoice.purchase_invoice_id != external_id:
+            problem("invoice_number", "This supplier already has an invoice with this number.")
+        if payable:
+            stored_date = date.fromisoformat(payable["invoice_date"])
+            same = (payable["amount_units"], payable["due_date"]) == (amount, due.isoformat())
+            if not same or (invoice_date or stored_date) != stored_date:
+                problem("invoice_number", "This invoice was imported before with another amount or date.")
+            invoice_date = stored_date
+        plan.rows.append(
+            Row(
+                line=line,
+                invoice_number=number,
+                supplier=seen.name,
+                supplier_id=supplier_id,
+                amount_units=amount,
+                invoice_date=invoice_date or min(today, due),
+                due_date=due,
+                external_id=external_id,
+                already_imported=invoice is not None,
+            )
+        )
+
+    _settle_suppliers(plan, suppliers)
+    plan.problems.sort(key=lambda item: item.line)
+    return plan
+
+
+def _settle_suppliers(plan: ImportPlan, suppliers: dict[str, _SupplierCells]) -> None:
+    """Decide each supplier's record from all its rows, and show the result on every row."""
+    for supplier_id, seen in suppliers.items():
+        current = seen.record or {}
+        stored = str(current.get("approved_wallet") or "")
+        wallet = seen.wallet or stored
+        same_wallet = wallet.lower() == stored.lower()
+        # An empty cell never verifies a wallet, and never takes the verification off the one on record.
+        verified = same_wallet and bool(current.get("wallet_verified")) if seen.verified is None else seen.verified
+        if verified and not wallet:
+            plan.problems.append(
+                Problem(seen.verified_line, "wallet_verified", "There is no wallet to verify. Fill in supplier_wallet.")
+            )
+            continue
+        changed = not same_wallet or verified != bool(current.get("wallet_verified"))
+        if changed and seen.record:
+            plan.changed_suppliers.append(seen.name)
+        if changed or not seen.record:
+            plan.suppliers[supplier_id] = {
+                "id": supplier_id,
+                "name": seen.name,
+                "erp_supplier_id": supplier_id,
+                **current,
+                "approved_wallet": (stored if same_wallet else wallet) or None,
+                "wallet_verified": verified,
+                "wallet_version": f"csv-{_digest(wallet.lower())}",
+            }
+        plan.rows = [
+            replace(row, wallet=wallet or None, wallet_verified=verified) if row.supplier_id == supplier_id else row
+            for row in plan.rows
+        ]
+
+
+def _records(
+    workflow: APWorkflow, accounting: MockAccountingConnector, plan: ImportPlan
+) -> list[tuple[str, str, dict[str, Any]]]:
+    store = workflow.store
+    records: list[tuple[str, str, dict[str, Any]]] = [
+        ("supplier", key, supplier) for key, supplier in plan.suppliers.items()
+    ]
+    for supplier in plan.suppliers.values():
+        wallet = (supplier["approved_wallet"] or "").lower()
+        # Screening is simulated here as well. A result already on record, such as a flagged one, stays.
+        if wallet and workflow.screener.name == "fixture" and store.get_fixture("screening", wallet) is None:
+            records.append(("screening", wallet, {"status": "CLEAR"}))
+    for row in plan.rows:
+        if accounting.payable(row.external_id):
+            continue
+        records.append(
+            (
+                "erp_payable",
+                row.external_id,
+                {
+                    "invoice_id": row.external_id,
+                    "invoice_number": row.invoice_number,
+                    "supplier_id": row.supplier_id,
+                    "amount_units": row.amount_units,
+                    "currency": plan.currency,
+                    "invoice_date": row.invoice_date.isoformat(),
+                    "due_date": row.due_date.isoformat(),
+                    # The accounting match needs a line. A list of invoices has none, so the total is one.
+                    "lines": [asdict(InvoiceLine("INVOICE-TOTAL", "1", row.amount_units))],
+                    "purchase_order_ids": [],
+                    "receipt_ids": [],
+                    "payment_terms": None,
+                    "payee_address": None,
+                    "status": "SUBMITTED",
+                },
+            )
+        )
+    return records
+
+
+def run_import(workflow: APWorkflow, accounting: MockAccountingConnector, plan: ImportPlan) -> dict[str, Any]:
+    """Write a plan without problems, import its invoices and evaluate them.
+
+    The accounting records are written together. If the process stops after that, the same file or the
+    worker's intake picks up the invoices that are missing, because both find them by the same id.
+    """
+    if not plan.as_dict()["ready"]:
+        raise WorkflowError(422, "csv_has_problems", "The file has problems, so nothing was imported.")
+    workflow.store.seed_fixtures(_records(workflow, accounting, plan))
+    states: dict[str, int] = {}
+    invoice_ids = []
+    for row in plan.rows:
+        key = str(uuid.uuid5(uuid.NAMESPACE_URL, f"arc-payables:csv:{row.external_id}"))
+        invoice, _created = workflow.import_invoice(row.external_id, key)
+        invoice_ids.append(invoice.id)
+        waiting = workflow.store.get_state(invoice.id) == WorkflowState.RECEIVED.value
+        if workflow.store.get_payment(invoice.id) is None and (waiting or row.supplier_id in plan.suppliers):
+            try:
+                workflow.evaluate(invoice.id, keep_rejection=True)
+            except WorkflowError:
+                # The invoice is imported and says itself that its evidence could not be read.
+                pass
+        state = workflow.store.get_state(invoice.id) or WorkflowState.RECEIVED.value
+        states[state] = states.get(state, 0) + 1
+    return {**plan.as_dict(), "imported": plan.as_dict()["new"], "invoice_ids": invoice_ids, "states": states}

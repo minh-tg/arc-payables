@@ -1,0 +1,3 @@
+invoice_number,supplier,amount,due_date,invoice_date,supplier_wallet,wallet_verified
+EXAMPLE-001,Example Office Supplies,250.00,2027-01-31,2027-01-02,0x2222222222222222222222222222222222222222,yes
+EXAMPLE-002,Example Cleaning Services,85.50,2027-01-15,,,

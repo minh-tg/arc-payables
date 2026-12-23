@@ -1650,10 +1650,14 @@ class SQLiteEvidenceStore:
             return connection.execute("SELECT 1 FROM fixtures LIMIT 1").fetchone() is not None
 
     def seed_fixture(self, kind: str, key: str, value: dict) -> None:
+        self.seed_fixtures([(kind, key, value)])
+
+    def seed_fixtures(self, records: list[tuple[str, str, dict]]) -> None:
+        """Write records of the simulated accounting system, all of them or none."""
         with self._connect() as connection:
-            connection.execute(
+            connection.executemany(
                 "INSERT INTO fixtures(kind,fixture_key,data_json) VALUES(?,?,?) ON CONFLICT(kind,fixture_key) DO UPDATE SET data_json=excluded.data_json",
-                (kind, key, canonical_json(value)),
+                [(kind, key, canonical_json(value)) for kind, key, value in records],
             )
 
     def get_supplier_fixture(self, supplier_id: str) -> dict | None:

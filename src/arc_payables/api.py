@@ -7,6 +7,7 @@ import hmac
 import json
 import logging
 import re
+import threading
 import time
 import uuid
 from datetime import date
@@ -18,7 +19,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, sta
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, PlainTextResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
 
 from . import __version__
 from .attention import build_attention
@@ -173,6 +174,12 @@ class InvoiceImportInput(StrictModel):
     external_invoice_id: str = Field(min_length=1, max_length=140)
 
 
+class CSVImportInput(StrictModel):
+    # Not trimmed like other text: a problem is reported with the line it has in the file.
+    content: Annotated[str, StringConstraints(strip_whitespace=False, min_length=1, max_length=200_000)]
+    confirm: bool = False
+
+
 class InvoiceLinkInput(StrictModel):
     purchase_invoice_id: str = Field(min_length=1, max_length=140)
     reviewer: str | None = Field(default=None, min_length=1, max_length=120)
@@ -265,6 +272,9 @@ def create_app(
         and isinstance(accounting, MockAccountingConnector)
         and isinstance(payment_provider, MockPaymentProvider)
     )
+    # Everyone who opens the hosted demo sees the same records, so nobody's invoices belong there.
+    csv_import_allowed = demo_allowed and not settings.hosted_demo
+    csv_import_lock = threading.Lock()
     oidc = OIDCAuth(settings, store, oidc_client) if settings.auth_mode == "oidc" else None
     app.state.identity_auth = oidc
     mount_auth(app, oidc, settings.auth_mode if demo_allowed or settings.auth_mode != "demo" else "identity_required")
@@ -518,6 +528,7 @@ def create_app(
             "demo_available": simulated
             and settings.screening_provider == "fixture"
             and settings.decision_layer != "dual_process",
+            "csv_import_available": csv_import_allowed,
             # How a reviewer clears a reviewable exception here: a signed-in approver, a shared
             # approval token, or not at all, in which case the console does not offer the form.
             "approval": "oidc" if settings.auth_mode == "oidc" else "token" if settings.approval_token else "off",
@@ -672,6 +683,29 @@ def create_app(
         response = workflow.get_invoice(invoice.id)
         response["created"] = is_new
         return response
+
+    @app.post("/invoices/csv", tags=["invoices"], dependencies=[Depends(require_api_key)])
+    def import_csv(body: CSVImportInput) -> dict[str, Any]:
+        """Check a CSV list of invoices, and with `confirm` import it into the simulated accounting system.
+
+        Without `confirm` nothing is written. One problem anywhere in the file and nothing is imported.
+        Refused unless accounting and payments are both simulated.
+        """
+        from .csv_import import CSVFormatError, plan_import, run_import
+
+        if not csv_import_allowed:
+            raise WorkflowError(
+                409,
+                "csv_import_unavailable",
+                "CSV import needs simulated accounting and payments, on a deployment of your own.",
+            )
+        try:
+            # Two files at once could each be checked against records the other is about to change.
+            with csv_import_lock:
+                plan = plan_import(store, accounting, body.content)
+                return run_import(workflow, accounting, plan) if body.confirm else plan.as_dict()
+        except CSVFormatError as exc:
+            raise WorkflowError(422, "csv_unreadable", str(exc)) from exc
 
     @app.post(
         "/invoices/upload",

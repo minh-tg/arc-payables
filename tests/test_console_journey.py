@@ -30,6 +30,7 @@ def test_empty_demo_can_be_started_without_credentials_and_never_pays(tmp_path):
         "accounting_provider": "mock",
         "screening_provider": "fixture",
         "demo_available": True,
+        "csv_import_available": True,
         "network": "testnet",
         "network_label": "Arc Testnet",
         # The demo sets no approval credential, so the console must not offer an approval form.
