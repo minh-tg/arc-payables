@@ -331,7 +331,7 @@ def case_alert(case: dict[str, Any], items: list[dict[str, Any]], invoice_number
     parts: list[str] = []
     if matches:
         # Said alone: asking for records or reviews as well would be asking to get it paid.
-        parts.append("do not pay, the supplier matches a sanctions list")
+        parts.append("do not pay, the supplier matches a sanctions or risk list")
         records, reviews = [], []
     if records:
         named = [

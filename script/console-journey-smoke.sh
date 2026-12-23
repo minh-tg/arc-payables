@@ -81,7 +81,7 @@ browser wait --text 'Paid and booked'
 check "const summary=document.querySelector('.invoice-summary')?.textContent.toLowerCase(); if(!summary?.includes('mock mode')||!summary.includes('simulated')||summary.includes('paid on chain')) throw Error('Mock result copy implies a real on-chain payment');"
 curl -fsS "http://127.0.0.1:$PORT/payments" | python3 -c 'import json,sys; assert json.load(sys.stdin)["count"] == 1'
 check "const detail=await(await fetch('/invoices/demo-invoice-legitimate')).json(); if(detail.state!=='ERP_RECORDED') throw Error('Ledger state not recorded');"
-check "if(document.querySelector('[data-action=review-payment]')) throw Error('Duplicate payment control'); if(!document.querySelector('main').textContent.includes('Payment Entry in ERPNext')) throw Error('Ledger entries missing');"
+check "if(document.querySelector('[data-action=review-payment]')) throw Error('Duplicate payment control'); if(!document.querySelector('main').textContent.includes('Booking entry')) throw Error('Ledger entries missing');"
 # M09/M15: reload and browser history cannot offer or create a second payment.
 browser reload
 ready

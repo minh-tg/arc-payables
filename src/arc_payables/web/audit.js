@@ -11,6 +11,15 @@ function clock(value) {
   return match ? match[1] : value || '—';
 }
 
+// Everything that has not ended yet: sent, unclear, or paid without a booking.
+const OPEN_OUTCOMES = ['in_flight', 'unconfirmed', 'settled_not_recorded'];
+
+// The server compares signatures only when a signing key is configured, and says so in its report.
+export function signatureNote(result) {
+  if (result.signature_anchor !== 'configured_signer') return 'No signing key is set, so the signatures were not checked.';
+  return 'Every entry is signed with your key.';
+}
+
 async function renderAudit(root) {
   const log = await api('/payments');
   const payments = (log.payments || []).slice(0, 25);
@@ -44,7 +53,7 @@ async function renderAudit(root) {
                   'div',
                   {},
                   badge(`No changes found · ${result.checked} entries, ${result.signed} signed`, 'good'),
-                  h('p', { class: 'muted', style: 'margin-top:8px' }, 'All entries are complete and signed.'),
+                  h('p', { class: 'muted', style: 'margin-top:8px' }, signatureNote(result)),
                 )
               : h(
                   'div',
@@ -85,7 +94,7 @@ async function renderAudit(root) {
   );
 
   const totals = log.totals || {};
-  const broken = payments.filter((row) => row.outcome && row.outcome.code === 'unconfirmed').length;
+  const broken = payments.filter((row) => row.outcome && OPEN_OUTCOMES.includes(row.outcome.code)).length;
   root.append(
     statGrid([
       { label: 'Paid and booked', value: String(totals.settled ?? 0), icon: 'fileText' },
@@ -95,7 +104,7 @@ async function renderAudit(root) {
         value: String(broken),
         icon: 'alert',
         tone: broken ? 'bad' : 'good',
-        note: broken ? 'Not booked or not confirmed' : 'Nothing open',
+        note: broken ? 'Not confirmed or not booked' : 'Nothing open',
       },
     ]),
   );

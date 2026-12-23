@@ -15,7 +15,7 @@ function caseCell(row) {
   const summary = row.case;
   if (!summary) return '—';
   const parts = [];
-  if (summary.screening_matches) return h('span', {}, 'Do not pay: sanctions match');
+  if (summary.screening_matches) return h('span', {}, 'Do not pay: screening match');
   if (summary.source_fixes) parts.push(`${summary.source_fixes} to fix`);
   if (summary.reviews) parts.push(`${summary.reviews} for a reviewer`);
   return h(

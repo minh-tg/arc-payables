@@ -70,7 +70,7 @@ _WITHHELD_OUTLOOK = (
     "until this payment has expired."
 )
 WITHHELD_REASONS = {
-    WITHHELD_SCREENING: "Do not pay. This payment is on hold because the supplier no longer passes the sanctions screening."
+    WITHHELD_SCREENING: "Do not pay. This payment is on hold because the supplier no longer passes the screening."
     + _WITHHELD_OUTLOOK,
     WITHHELD_WALLET_CHANGED: "This payment is on hold because the supplier's wallet has changed."
     + _WITHHELD_OUTLOOK

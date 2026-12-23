@@ -118,7 +118,7 @@ const both = collect(caseCard({
   items: [{check_code: 'receipt_match', detail: 'Short', fix: 'source_record', source_type: 'Purchase Receipt', source_id: 'PR-1', owner_role: 'Receiving'},
           {check_code: 'screening_flagged', detail: 'Listed', fix: 'source_record', source_type: 'Screening result', source_id: null, owner_role: 'Compliance'}],
 }, true)).texts.join(' ');
-assert.ok(both.includes('Wait for the sanctions match'));
+assert.ok(both.includes('Wait for the screening match'));
 assert.ok(!both.includes('record the missing receipt') && !both.includes('PR-1'), 'no other row asks for action');
 """),
     )
@@ -198,7 +198,7 @@ assert.equal(caseCell({case: {status: 'open', source_fixes: 2, reviews: 1}}).chi
 assert.equal(caseCell({case: {status: 'open', source_fixes: 1, reviews: 0}}).children[0], '1 to fix');
 assert.equal(caseCell({case: {status: 'open', source_fixes: 0, reviews: 1}}).children[0], '1 for a reviewer');
 assert.equal(caseCell({}), '—');
-assert.equal(caseCell({case: {status: 'open', source_fixes: 0, reviews: 1, screening_matches: 1}}).children[0], 'Do not pay: sanctions match');
+assert.equal(caseCell({case: {status: 'open', source_fixes: 0, reviews: 1, screening_matches: 1}}).children[0], 'Do not pay: screening match');
 const cleared = caseCell({case: {status: 'cleared', source_fixes: 0, reviews: 0}});
 assert.equal(cleared.children[0], '—');
 assert.equal(cleared.children[1], ' ');
@@ -293,7 +293,7 @@ const text = (detail, checks, approval = 'token') => {
 const flagged = [failed('screening_flagged')];
 const settled = { state: 'CONFIRMED', confirmation_status: 'CONFIRMED' };
 assert.match(text({ state: 'ERP_PENDING', payment: settled }, flagged), /does not send money/);
-assert.match(text({ state: 'NEEDS_RECONCILIATION', payment: { state: 'SUBMITTED' } }, flagged), /Check its status first/);
+assert.match(text({ state: 'NEEDS_RECONCILIATION', payment: { state: 'SUBMITTED' } }, flagged), /Check it here/);
 assert.match(text({ state: 'SUBMITTED', payment: { state: 'SUBMITTED' } }, flagged), /on its way/);
 const withheld = { state: 'NEEDS_RECONCILIATION', withheld_reason: 'WITHHELD_SCREENING' };
 assert.equal(text({ state: 'NEEDS_RECONCILIATION', payment: withheld, next_actions: [{ reason: 'Not sent.' }] }, []), 'Not sent.');

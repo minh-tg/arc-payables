@@ -456,7 +456,7 @@ const HUMAN_TERMS = {
   // Workflow States
   ERP_RECORDED: 'Paid and booked',
   ERP_PENDING: 'Paid, not booked yet',
-  NEEDS_RECONCILIATION: 'Payment unclear',
+  NEEDS_RECONCILIATION: 'Unclear',
   RECEIVED: 'New',
   ESCALATED: 'Needs review',
   ELIGIBLE: 'Ready to pay',
@@ -493,7 +493,7 @@ const HUMAN_TERMS = {
   alert_sent: 'Alert sent',
   alert_failed: 'Alert not delivered',
   source_changed: 'Accounting record changed',
-  screening_match_blocks: 'Sanctions match found, do not pay',
+  screening_match_blocks: 'Match on a sanctions or risk list, do not pay',
   recheck_still_failing: 'Checked again, still failing',
   recheck_cleared: 'Checked again, all passed',
 
@@ -513,7 +513,7 @@ const HUMAN_TERMS = {
   amount_limit: 'Automatic limit',
   cash_reserve: 'Reserve',
   treasury_fresh: 'Balance',
-  address_screening: 'Sanctions screening',
+  address_screening: 'Supplier screening',
   early_discount: 'Early payment discount',
   payment_timing: 'Due date',
   duplicate_number_same_supplier: 'Same invoice number, same supplier',
@@ -527,9 +527,9 @@ const HUMAN_TERMS = {
   // Attention & Issues
   invoice_escalated: 'Needs review',
   invoice_held: 'Invoice on hold',
-  invoice_needs_reconciliation: 'Payment unclear',
+  invoice_needs_reconciliation: 'Unclear result',
   invoice_failed: 'Payment failed',
-  audit_chain_broken: 'History was changed',
+  audit_chain_broken: 'Problem in the history',
   treasury_unreadable: 'Balance could not be read',
   guard_paused: 'Payments are paused',
   screenings_due: 'Supplier screening due',
@@ -573,6 +573,13 @@ export function formatTimestamp(isoString) {
   } catch {
     return isoString;
   }
+}
+
+// The same state covers a payment that may have gone out and checks that could not run. Only the first
+// one has a payment, so a place that knows the payment says which it is.
+export function stateLabel(state, payment) {
+  if (state !== 'NEEDS_RECONCILIATION') return state;
+  return payment && payment.state !== 'FAILED' ? 'Payment unclear' : 'Checks did not run';
 }
 
 export function badge(text, kind = '') {

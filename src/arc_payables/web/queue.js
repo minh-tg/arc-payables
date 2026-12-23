@@ -1,4 +1,4 @@
-import { actionButton, api, apiPage, badge, can, collapsible, concept, h, humanizeCode, nextStep, panel, refresh, registerView, sectionHeading, stateTone, table, formatDate, formatTimestamp, money } from './app.js';
+import { actionButton, api, apiPage, badge, can, collapsible, concept, h, humanizeCode, nextStep, panel, refresh, registerView, sectionHeading, stateLabel, stateTone, table, formatDate, formatTimestamp, money } from './app.js';
 import { csvImportForm } from './csvimport.js';
 
 // Two ways in. Importing adopts the accounting record, which is the normal route. Recording a document
@@ -134,7 +134,7 @@ async function renderQueue(root) {
       supplierCell(invoice.supplier_id),
       h('td', { class: 'num' }, money(invoice.amount)),
       h('td', { class: 'date', title: invoice.due_date || null }, formatDate(invoice.due_date)),
-      h('td', {}, badge(state, stateTone(state))),
+      h('td', {}, badge(stateLabel(state, payment), stateTone(state))),
       h(
         'td',
         {},
@@ -333,10 +333,10 @@ async function renderQueue(root) {
   });
   root.append(collapsible('How the pay order is chosen',
     capacity,
-    h('h3', {}, 'Past automatic runs'),
-    h('p', { class: 'muted' }, 'Each run pays the first invoice, then plans again.'),
+    h('h3', {}, 'Past pay plans'),
+    h('p', { class: 'muted' }, 'With automatic payments on, each plan pays the first invoice and is then made again.'),
     historyRows.length ? table(['When', 'Result', 'Ordered by', 'Invoice', 'Payment', 'Details'], historyRows)
-      : h('p', { class: 'muted' }, 'No automatic runs yet.'),
+      : h('p', { class: 'muted' }, 'No pay plans saved yet.'),
   ));
   fillSupplierNames();
 }

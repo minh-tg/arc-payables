@@ -638,7 +638,7 @@ def test_invoice_without_an_erp_link_is_not_payable(runtime):
     result = runtime["workflow"].evaluate(invoice.id)
     assert result["decision"]["action"] == DecisionAction.HOLD.value
     link_check = next(item for item in result["decision"]["policy_checks"] if item["code"] == "erp_link_required")
-    assert "not linked to a bill in ERPNext" in link_check["detail"]
+    assert "not linked to a bill in the accounting system" in link_check["detail"]
     assert any("Link this captured invoice" in item for item in result["decision"]["missing_evidence"])
     assert runtime["store"].get_payment(invoice.id) is None
 

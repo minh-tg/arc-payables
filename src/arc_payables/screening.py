@@ -271,7 +271,7 @@ class OpenSanctionsScreener:
             top = max(risk_hits, key=lambda item: item.score)
             return (
                 ScreeningStatus.FLAGGED,
-                f"The supplier matches {top.caption or top.entity_id} on a sanctions list "
+                f"The supplier matches {top.caption or top.entity_id} on a sanctions or risk list "
                 f"(score {top.score:.2f}, topics {', '.join(top.topics) or 'n/a'}).",
             )
         if other_matches:
@@ -290,7 +290,7 @@ class OpenSanctionsScreener:
             )
         return (
             ScreeningStatus.CLEAR,
-            "No match on a sanctions list.",
+            "No match on a sanctions or risk list.",
         )
 
     @staticmethod

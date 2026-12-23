@@ -675,7 +675,7 @@ def test_an_invoice_that_is_not_due_yet_is_not_a_record_to_correct(runtime):
 @pytest.mark.parametrize(
     ("fix", "counts", "summary"),
     [
-        (cases.SOURCE_RECORD, (0, 0, 1), "do not pay, the supplier matches a sanctions list"),
+        (cases.SOURCE_RECORD, (0, 0, 1), "do not pay, the supplier matches a sanctions or risk list"),
         (cases.HUMAN_REVIEW, (0, 1, 0), "1 problem for a reviewer"),
     ],
 )

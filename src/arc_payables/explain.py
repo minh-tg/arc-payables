@@ -44,7 +44,8 @@ STATES: dict[str, dict[str, Any]] = {
         "The payment failed. It is not tried again automatically.", "Read the error, fix the cause, and pay again."
     ),
     "NEEDS_RECONCILIATION": _row(
-        "It is not clear whether the money was sent.", "Check the payment status. Do not pay it another way."
+        "The checks could not run, or it is not clear whether a payment was sent.",
+        "Open the invoice. It shows the next step. Do not pay it another way.",
     ),
 }
 
@@ -61,41 +62,41 @@ DECISIONS: dict[str, dict[str, Any]] = {
 CHECKS: dict[str, dict[str, Any]] = {
     "invoice_payable": _row(
         "The bill must be open in the accounting system.",
-        "Look at the Purchase Invoice in ERPNext. It may be a draft, paid, cancelled or not linked.",
+        "Look at the bill in the accounting system. It may be a draft, paid, cancelled or not linked.",
     ),
     "accounting_invoice_match": _row(
         "Amount, currency, supplier and lines must match the bill in the accounting system.",
-        "Correct the Purchase Invoice in ERPNext. A reviewer cannot accept a difference.",
+        "Correct the bill in the accounting system. A reviewer cannot accept a difference.",
     ),
     "erp_link_required": _row(
         "The invoice must be linked to a bill in the accounting system.",
         "Link it to its Purchase Invoice on this page, then run the checks again.",
     ),
     "duplicate_invoice": _row("The same bill must not be in the accounting system twice."),
-    "supplier_record": _row(
-        "The supplier must exist in the accounting system.", "Add or correct the supplier in ERPNext."
-    ),
+    "supplier_record": _row("The supplier must exist in the accounting system.", "Add or correct the supplier there."),
     "supplier_blocked": _row(
         "The supplier is on hold or disabled in the accounting system.",
-        "Find out why. If it is a mistake, remove the hold in ERPNext.",
+        "Find out why. If it is a mistake, remove the hold there.",
     ),
     "invoice_line_total": _row(
         "The lines must add up to the total.",
-        "Correct the lines or the total in ERPNext, or have a reviewer accept the difference.",
+        "Correct the lines or the total in the accounting system, or have a reviewer accept the difference.",
     ),
     "purchase_order_match": _row(
         "The purchase order must cover what was billed.",
         "Correct the purchase order or the invoice lines, or have a reviewer accept the difference.",
     ),
     "missing_purchase_order": _row(
-        "The invoice needs a purchase order.", "Link one in ERPNext, or have a reviewer accept the invoice without it."
+        "The invoice needs a purchase order.",
+        "Link one in the accounting system, or have a reviewer accept the invoice without it.",
     ),
     "receipt_match": _row(
         "The billed quantities must have been received.",
-        "Record the missing receipt in ERPNext, or have a reviewer accept the difference.",
+        "Record the missing receipt in the accounting system, or have a reviewer accept the difference.",
     ),
     "missing_receipt": _row(
-        "The invoice needs a goods receipt.", "Record it in ERPNext, or have a reviewer accept the invoice without it."
+        "The invoice needs a goods receipt.",
+        "Record it in the accounting system, or have a reviewer accept the invoice without it.",
     ),
     "settlement_currency": _row(
         "The invoice must be in USDC or in a currency with a set exchange rate.",
@@ -107,21 +108,21 @@ CHECKS: dict[str, dict[str, Any]] = {
     ),
     "wallet_unverified": _row(
         "Someone must have verified the supplier wallet.",
-        "Confirm the wallet with the supplier, then tick it as verified in ERPNext. A reviewer cannot skip this.",
+        "Confirm the wallet with the supplier, then mark it as verified in the accounting system. A reviewer cannot skip this.",
     ),
     "address_screening": _row(
-        "The supplier is checked against sanctions lists.", "Look at the result, then have a reviewer decide."
+        "The supplier is checked against sanctions and risk lists.", "Look at the result, then have a reviewer decide."
     ),
     "screening_flagged": _row(
-        "The supplier matches a sanctions list.",
+        "The supplier matches a sanctions or risk list.",
         "Do not pay. Compare the match with the original list. A reviewer can accept a false match only if your settings allow it.",
     ),
     "screening_ambiguous": _row(
-        "The supplier may be on a sanctions list. The screening could not tell.",
+        "The supplier may be on a sanctions or risk list. The screening could not tell.",
         "Look at the possible match, then have a reviewer decide.",
     ),
     "screening_unavailable": _row(
-        "The sanctions screening gave no result.",
+        "The screening gave no result.",
         "Check the connection to the screening provider and run the checks again, or have a reviewer decide.",
     ),
     "amount_limit": _row("Larger amounts need a reviewer.", "Have a reviewer accept the amount."),
@@ -162,7 +163,7 @@ CHECKS: dict[str, dict[str, Any]] = {
 
 #: Every screening status, with what it means for payment.
 SCREENING: dict[str, dict[str, Any]] = {
-    "CLEAR": _row("No match on a sanctions list."),
+    "CLEAR": _row("No match on a sanctions or risk list."),
     "INCONCLUSIVE": _row(
         "The result is unclear.",
         "Depending on your settings, up to a quarter of the automatic limit can be paid, or a reviewer decides.",
@@ -171,7 +172,9 @@ SCREENING: dict[str, dict[str, Any]] = {
         "The screening did not run, so the result counts as unclear.",
         "Set up a screening provider, or have a reviewer decide.",
     ),
-    "FLAGGED": _row("The supplier matches a sanctions list.", "Do not pay. Compare the match with the original list."),
+    "FLAGGED": _row(
+        "The supplier matches a sanctions or risk list.", "Do not pay. Compare the match with the original list."
+    ),
 }
 
 #: Every attention item the operator console can show.
@@ -179,19 +182,20 @@ ATTENTION: dict[str, dict[str, Any]] = {
     "invoice_escalated": _row("Invoices that need a person.", "Open the invoice. It shows the next step."),
     "invoice_held": _row("Invoices on hold.", "Open the invoice. It shows the next step."),
     "invoice_needs_reconciliation": _row(
-        "It is not clear whether the money was sent.", "Check the payment status. Do not pay it another way."
+        "The checks could not run, or it is not clear whether a payment was sent.",
+        "Open the invoice. It shows the next step. Do not pay it another way.",
     ),
     "invoice_failed": _row("A payment failed.", "Read the error and fix the cause."),
     "settlements_unconfirmed": _row(
-        "Payments without a confirmation.", "Wait, or check the payment status. Do not send them again."
+        "Payments without a confirmation.", "Wait, or open the invoice for the next step. Do not pay them another way."
     ),
     "payments_not_in_ledger": _row(
         "Paid, but not in the accounting system yet.",
         "Read the error, then book the payment again. This never pays twice.",
     ),
     "audit_chain_broken": _row(
-        "An entry in the history was changed or removed.",
-        "Stop paying, keep a copy of the database, and find out what happened.",
+        "The history did not pass its check.",
+        "Open History and run the check to see why. Do not pay anything until you know the cause.",
     ),
     "reserve_breached": _row(
         "The balance is below the reserve.", "Add money to the wallet, or lower the reserve in the settings."
@@ -220,7 +224,8 @@ OUTCOMES: dict[str, dict[str, Any]] = {
     ),
     "in_flight": _row("Sent. Waiting for confirmation."),
     "unconfirmed": _row(
-        "It is not clear whether the money was sent.", "Check the payment status. Do not send it again."
+        "It is not clear whether the money was sent.",
+        "Open the invoice. It shows the next step. Do not pay it another way.",
     ),
     "failed": _row("The payment did not go through.", "Fix the cause, then pay again."),
     "rejected": _row("The payment was not sent in time and expired.", "Decide whether to pay it again."),
@@ -231,7 +236,10 @@ OUTCOMES: dict[str, dict[str, Any]] = {
 CONFIRMATIONS: dict[str, dict[str, Any]] = {
     "CONFIRMED": _row("The payment provider confirmed the payment. In mock mode it is simulated."),
     "PENDING": _row("Waiting for the payment provider to confirm it."),
-    "UNCERTAIN": _row("It is not clear whether the money was sent.", "Check the payment status. Do not send it again."),
+    "UNCERTAIN": _row(
+        "It is not clear whether the money was sent.",
+        "Open the invoice. It shows the next step. Do not pay it another way.",
+    ),
     "UNAVAILABLE": _row("The payment provider did not answer.", "Try again later."),
     "FAILED": _row(
         "The payment failed. It is not tried again automatically.",
@@ -253,7 +261,7 @@ STEPS: dict[str, dict[str, Any]] = {
     "writeback": _row("Books finished payments and fees in the accounting system."),
     "intake": _row("Imports open bills and runs their checks."),
     "autopay": _row("Pays invoices that passed all checks."),
-    "rescreen": _row("Checks suppliers against sanctions lists again."),
+    "rescreen": _row("Checks suppliers against sanctions and risk lists again."),
     "observe": _row("Reads the wallet balance and the payment limits."),
 }
 
@@ -280,7 +288,7 @@ PASSES: dict[str, dict[str, Any]] = {
 #: Every alert a pass can raise.
 ALERTS: dict[str, dict[str, Any]] = {
     "worker_failing": _row("Several automatic runs in a row had problems."),
-    "audit_chain_broken": _row("An entry in the history was changed or removed. Look at this first."),
+    "audit_chain_broken": _row("The history did not pass its check. Look at this first."),
     "reserve_breached": _row("The balance is below the reserve."),
     "settlements_unconfirmed": _row("Payments without a confirmation."),
     "payments_not_in_ledger": _row("Paid, but not in the accounting system yet."),
@@ -312,7 +320,7 @@ TIERS: dict[str, dict[str, Any]] = {
         "Unclear. Needs a reviewer, or can be paid automatically up to a quarter of the limit if your settings allow it."
     ),
     "high": _row(
-        "Matches a sanctions list. Nothing is paid, unless your settings let a reviewer accept a false match."
+        "Matches a sanctions or risk list. Nothing is paid, unless your settings let a reviewer accept a false match."
     ),
 }
 
@@ -336,7 +344,7 @@ CONCEPTS: dict[str, dict[str, Any]] = {
     "policy_check": _row("A rule an invoice has to pass before it can be paid."),
     "escalation": _row("An invoice that a person has to decide on. It is not paid until then."),
     "screening": _row(
-        "A check of the supplier against sanctions lists. If it did not run, the result counts as unclear."
+        "A check of the supplier against sanctions and risk lists. If it did not run, the result counts as unclear."
     ),
     "tier": _row(
         "The screening result. It decides how much can be paid without a reviewer: the full limit if clear, at most a quarter if unclear, nothing if there is a match."

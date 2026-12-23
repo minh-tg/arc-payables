@@ -109,7 +109,7 @@ def test_screening_flags_a_risk_topic_match_regardless_of_the_target_flag():
     flagged = _screener(_results(_row(target=False, score=0.91))).screen(SUPPLIER, APPROVED_WALLET)
     assert flagged.status == ScreeningStatus.FLAGGED
     assert flagged.strongest and flagged.strongest.topics == ("sanction",)
-    assert "on a sanctions list" in flagged.reason
+    assert "on a sanctions or risk list" in flagged.reason
 
     target_flagged = _screener(_results(_row(target=True))).screen(SUPPLIER, APPROVED_WALLET)
     assert target_flagged.status == ScreeningStatus.FLAGGED
@@ -576,7 +576,7 @@ def test_an_unsent_payment_is_withheld_when_its_supplier_no_longer_screens_clear
         assert store.get_payment(invoice_id)["failure_code"] == code
         reason = workflow.get_invoice(invoice_id)["next_actions"][0]["reason"]
         assert "one sent earlier can still arrive" in reason, "a send that timed out may have gone through"
-        assert ("no longer passes the sanctions screening" in reason) is (code == "WITHHELD_SCREENING"), (
+        assert ("no longer passes the screening" in reason) is (code == "WITHHELD_SCREENING"), (
             "an outage is not a match"
         )
 
@@ -1495,7 +1495,7 @@ def test_a_case_open_for_another_check_lists_the_match_as_soon_as_it_counts_agai
         assert {item["check_code"] for item in case["items"]} == {"screening_flagged", "cash_reserve"}
         assert case["draft"] is None
         alert = case_alert(store.case_row(invoice_id), workflow.case_items(invoice_id), "INV-1")
-        assert alert.summary.endswith("do not pay, the supplier matches a sanctions list")
+        assert alert.summary.endswith("do not pay, the supplier matches a sanctions or risk list")
 
 
 def test_accepting_one_match_does_not_release_an_unsent_payment_to_another():

@@ -210,7 +210,7 @@ async function renderTreasury(root) {
   root.append(
     panel(
       'Supplier screening',
-      h('p', { class: 'muted' }, 'Suppliers are checked against sanctions lists. The result decides how much can be paid without a review.'),
+      h('p', { class: 'muted' }, 'Suppliers are checked against sanctions and risk lists. The result decides how much can be paid without a review.'),
       h('div', { class: 'credentials' }, rescreen),
       table(
         [

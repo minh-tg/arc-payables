@@ -27,7 +27,7 @@ MAX_ITEMS = 25
 HUMAN_STATES: dict[str, tuple[str, str]] = {
     WorkflowState.ESCALATED.value: (WARNING, "to review"),
     WorkflowState.HELD.value: (WARNING, "on hold"),
-    WorkflowState.NEEDS_RECONCILIATION.value: (CRITICAL, "with an unclear payment"),
+    WorkflowState.NEEDS_RECONCILIATION.value: (CRITICAL, "with an unclear result"),
     WorkflowState.FAILED.value: (WARNING, "with a failed payment"),
 }
 
@@ -139,7 +139,7 @@ def build_attention(workflow: Any) -> dict[str, Any]:
             _item(
                 "audit_chain_broken",
                 CRITICAL,
-                "An entry in the history was changed or removed.",
+                "The history did not pass its check.",
                 1,
                 entries=snapshot["audit_entries"],
             )

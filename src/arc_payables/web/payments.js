@@ -28,7 +28,7 @@ function reconciliationPanel() {
   );
 }
 
-function reconciliationResult(report) {
+export function reconciliationResult(report) {
   const coverage = report.coverage || {};
   const fromBlock = coverage.complete_from_block;
   const searched = fromBlock === 0
@@ -36,7 +36,9 @@ function reconciliationResult(report) {
     : 'only part of the blockchain history, so a missing payment may still exist';
   const summary = report.blocking
     ? badge(`${report.blocking} ${report.blocking === 1 ? 'problem' : 'problems'}`, 'bad')
-    : badge('Everything matches', 'good');
+    : report.review
+      ? badge(`${report.review} to look at`, 'warn')
+      : badge('Everything matches', 'good');
   const facts = h(
     'dl',
     { class: 'facts' },
@@ -64,7 +66,7 @@ function reconciliationResult(report) {
     ),
   );
   return [
-    h('p', {}, summary, h('span', { class: 'muted' }, report.review ? ` ${report.review} to look at` : '')),
+    h('p', {}, summary, h('span', { class: 'muted' }, report.blocking && report.review ? ` ${report.review} more to look at` : '')),
     facts,
     findingRows.length
       ? table(['Severity', 'Problem', 'Details', 'Payment', 'Transaction'], findingRows)
@@ -298,7 +300,7 @@ function reportPanels(report) {
         {},
         report.audit.ok
           ? badge(`No changes found · ${report.audit.entries} entries`, 'good')
-          : badge(`History was changed: ${explain('audit', report.audit.reason) || humanizeCode(report.audit.reason)}`, 'bad'),
+          : badge(`Problem in the history: ${explain('audit', report.audit.reason) || humanizeCode(report.audit.reason)}`, 'bad'),
       ),
       table(
         ['When', 'What happened', 'Status', 'Why', 'Hash'],

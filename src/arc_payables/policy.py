@@ -63,7 +63,7 @@ OVERRIDABLE_CHECKS = {
 #: What to say about an invoice whose supplier screening flagged, whatever else is wrong with it. Never
 #: "correct it and try again": there is no record to fix, and the setting that would let it through is
 #: the one that loosens screening.
-FLAGGED_REASON = "Do not pay. This supplier matches a sanctions list. Check the match first."
+FLAGGED_REASON = "Do not pay. This supplier matches a sanctions or risk list. Check the match first."
 
 
 def reviewable_checks(settings: Settings) -> frozenset[str]:
@@ -910,7 +910,7 @@ class DeterministicPolicy:
                 PolicyCheck(
                     "erp_link_required",
                     False,
-                    "The invoice is not linked to a bill in ERPNext.",
+                    "The invoice is not linked to a bill in the accounting system.",
                     (inv, source_invoice_ref),
                     False,
                     False,
@@ -1157,7 +1157,7 @@ class DeterministicPolicy:
                 PolicyCheck(
                     "address_screening",
                     True,
-                    screening.reason or "No match on a sanctions list.",
+                    screening.reason or "No match on a sanctions or risk list.",
                     (screen_ref,),
                 )
             )
@@ -1251,7 +1251,7 @@ class DeterministicPolicy:
 
         if not accounting.invoice_linked:
             action = DecisionAction.HOLD
-            reason = "The invoice is not linked to a bill in ERPNext. Link it, then run the checks again."
+            reason = "The invoice is not linked to a bill in the accounting system. Link it, then run the checks again."
         elif accounting.duplicate_invoice_id or not status_ok:
             action = DecisionAction.HOLD
             reason = "The bill in the accounting system is a duplicate or is not open."

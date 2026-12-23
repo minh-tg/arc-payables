@@ -30,7 +30,7 @@ export function previewNotes(preview) {
   const notes = [];
   if (preview.new) notes.push('Most of these will need a reviewer, because the file has no purchase orders or receipts.');
   if (preview.without_verified_wallet) notes.push(`${count(preview.without_verified_wallet, 'invoice')} cannot be paid without a verified wallet. Fill in supplier_wallet and write yes under wallet_verified.`);
-  if (preview.changed_suppliers.length) notes.push(`This changes the wallet of: ${preview.changed_suppliers.join(', ')}.`);
+  if (preview.changed_suppliers.length) notes.push(`This changes the wallet, or whether it is verified, for: ${preview.changed_suppliers.join(', ')}.`);
   if (preview.to_recheck) notes.push(`${count(preview.to_recheck, 'invoice')} already here will be checked again.`);
   if (preview.already_imported) notes.push(`${count(preview.already_imported, 'invoice is', 'invoices are')} already here and will not be added again.`);
   if (preview.ignored_columns.length) notes.push(`Columns not used: ${preview.ignored_columns.join(', ')}.`);

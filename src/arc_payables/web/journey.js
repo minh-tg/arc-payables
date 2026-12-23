@@ -32,7 +32,7 @@ export function demoJourney(invoices, deployment, invoiceCount = invoices.length
     ['Load two invoices', progress.captured, 'One is fine. The other has a wrong amount and a different wallet address.', start],
     ['Run the checks', progress.evaluated, 'Open each invoice and run its checks. The first passes. The second is put on hold.', h('div', { class: 'action-row' }, invoiceLink(progress.eligible, 'Open the good invoice'), invoiceLink(progress.blocked, 'Open the bad invoice'))],
     ['Pay the good one', progress.recorded, 'Check the amount and the supplier, then pay. The payment is simulated.', invoiceLink(progress.eligible, progress.recorded ? 'See the payment' : 'Go to payment')],
-    ['Check the history', isHistoryVerified, 'Every step is logged and signed. This checks that no entry was changed.', isHistoryVerified
+    ['Check the history', isHistoryVerified, 'Every step is logged and signed. This checks that no entry was edited.', isHistoryVerified
       ? badge('No changes found', 'good')
       : actionButton('Check history', async () => {
           const result = await api('/audit/verify');
@@ -40,7 +40,7 @@ export function demoJourney(invoices, deployment, invoiceCount = invoices.length
             sessionStorage.setItem('demo_audit_verified', 'true');
             await refresh();
           } else {
-            feedback.replaceChildren(badge(`Entry #${result.first_broken_id} was changed: ${explain('audit', result.reason) || humanizeCode(result.reason)}`, 'bad'));
+            feedback.replaceChildren(badge(`Problem with entry #${result.first_broken_id}: ${explain('audit', result.reason) || humanizeCode(result.reason)}`, 'bad'));
           }
         }, feedback)],
   ];
