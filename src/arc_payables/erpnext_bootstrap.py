@@ -276,7 +276,10 @@ class FrappeClient:
         return doc
 
     def server_time_zone(self) -> str:
-        """The site's configured time zone, used to resolve "today" correctly."""
+        """The API user's time zone, or the site's where that user has none, to resolve "today".
+
+        Not a value for FRAPPE_TIME_ZONE, which has to be the site's.
+        """
         result = self._request("GET", "/api/method/frappe.client.get_time_zone") or {}
         message = result.get("message")
         zone = message.get("time_zone") if isinstance(message, dict) else message
@@ -647,7 +650,6 @@ def bootstrap(
             "FRAPPE_COMPANY_CURRENCY": "USD",
             "FRAPPE_INVOICE_CURRENCY": "USD",
             "FRAPPE_FEE_CURRENCY": "USD",
-            "FRAPPE_TIME_ZONE": client.server_time_zone(),
             "FRAPPE_SETTLEMENT_CURRENCY": "USDC",
             "FRAPPE_SOURCE_EXCHANGE_RATE": "1",
             "FRAPPE_TARGET_EXCHANGE_RATE": "1",
