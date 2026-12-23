@@ -577,3 +577,27 @@ def test_only_what_the_check_showed_is_imported(empty):
     assert (refused.status_code, refused.json()["error"]["code"]) == (409, "csv_check_outdated")
     assert _written(empty) == before
     assert _check(empty, mine)["changed_suppliers"] == ["Northwind"]
+
+
+def test_a_yes_without_a_wallet_does_not_verify_the_wallet_of_another_row(empty):
+    wallet, yes = f"A,Northwind,1.00,{TODAY},{WALLET},\n", f"B,Northwind,1.00,{TODAY},,yes\n"
+    assert _problems(empty, HEADER + wallet + yes) == [(3, "wallet_verified")]
+    assert _problems(empty, HEADER + yes + wallet.replace(",\n", ",yes\n")) == []
+
+    _import(empty, HEADER + wallet)
+    assert _check(empty, HEADER + yes)["rows"][0]["wallet_verified"] is True, "it means the wallet on record"
+    assert _problems(empty, HEADER + yes + f"C,Northwind,1.00,{TODAY},{OTHER_WALLET},\n") == [(2, "wallet_verified")]
+
+
+@pytest.mark.skipif(NODE is None, reason="node is required for console behavior checks")
+def test_a_part_that_is_left_out_is_not_written_as_null(tmp_path):
+    source = (TEMPLATE.parent / "csvimport.js").read_text()
+    script = tmp_path / "fill.mjs"
+    script.write_text(
+        "import assert from 'node:assert/strict';\n"
+        + re.search(r"export (function fill.*?\n\}\n)", source, re.S).group(1)
+        + "let got; fill({ replaceChildren: (...c) => { got = c; } }, 'a', null, 'b'); assert.deepEqual(got, ['a', 'b']);"
+    )
+    result = subprocess.run([NODE, str(script)], capture_output=True, text=True, timeout=15)
+    assert result.returncode == 0, result.stderr
+    assert re.findall(r"replaceChildren\([^)]", source) == ["replaceChildren(."], "only fill() passes children"

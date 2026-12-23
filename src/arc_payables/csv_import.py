@@ -132,6 +132,8 @@ class _SupplierCells:
     wallet: str | None = None
     verified: bool | None = None
     verified_line: int = 0
+    #: Whether a row that says yes also names the wallet.
+    names_wallet: bool = False
 
 
 def _digest(*parts: str) -> str:
@@ -339,6 +341,7 @@ def plan_import(
         seen.wallet = seen.wallet or wallet
         if seen.verified is None and verified is not None:
             seen.verified, seen.verified_line = verified, line
+        seen.names_wallet = seen.names_wallet or bool(verified and wallet)
 
         external_id = f"CSV-{_slug(number)}-{_digest(supplier_id, number)}"
         if (supplier_id, number) in lines:
@@ -430,6 +433,12 @@ def _settle_suppliers(plan: ImportPlan, suppliers: dict[str, _SupplierCells]) ->
             plan.problems.append(
                 Problem(seen.verified_line, "wallet_verified", "There is no wallet to verify. Fill in supplier_wallet.")
             )
+            continue
+        if verified and not same_wallet and not seen.names_wallet:
+            message = (
+                "Another row gives this supplier a new wallet. Write yes on that row if you confirmed that wallet."
+            )
+            plan.problems.append(Problem(seen.verified_line, "wallet_verified", message))
             continue
         changed = not same_wallet or verified != bool(current.get("wallet_verified"))
         if changed and seen.record:

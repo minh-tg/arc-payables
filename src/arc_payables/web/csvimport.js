@@ -3,6 +3,11 @@ import { actionButton, api, badge, deploymentContext, formatAmount, formatDate, 
 const MAX_CHARACTERS = 200000;
 const count = (number, one, many = `${one}s`) => `${number} ${number === 1 ? one : many}`;
 
+// The DOM writes null as text, so children that are left out have to be removed.
+export function fill(node, ...children) {
+  node.replaceChildren(...children.filter(Boolean));
+}
+
 function problemList(preview) {
   return [
     h('p', { class: 'warn-text' }, `${count(preview.problems.length, 'problem')} found. Nothing was imported. Correct the file and choose it again.`),
@@ -40,7 +45,7 @@ export function csvImportForm() {
 
   const showResult = (result) => {
     const states = Object.entries(result.states).map(([state, number]) => `${number} ${humanizeCode(state).toLowerCase()}`).join(', ');
-    status.replaceChildren(
+    fill(status,
       h('p', {}, `${count(result.imported, 'invoice')} imported and checked.${result.rechecked ? ` ${result.rechecked} checked again.` : ''} Result: ${states || 'nothing changed'}.`),
       result.failed.length ? h('p', { class: 'warn-text' }, `${count(result.failed.length, 'row')} not imported:`) : null,
       result.failed.length ? h('ul', { class: 'tight' }, result.failed.map((row) => h('li', {}, `Line ${row.line}, ${row.invoice_number}: ${row.message}`))) : null,
@@ -60,13 +65,13 @@ export function csvImportForm() {
     // Another file may have been chosen while this one was being checked.
     if (file.files[0] !== chosen) return;
     if (!result.ready) {
-      status.replaceChildren(...problemList(result));
+      fill(status, ...problemList(result));
       return;
     }
     const changes = result.new || result.changed_suppliers.length || result.to_recheck;
-    status.replaceChildren(h('p', {}, `No problems found in ${count(result.rows.length, 'invoice')}. Nothing has been imported yet.`));
+    fill(status, h('p', {}, `No problems found in ${count(result.rows.length, 'invoice')}. Nothing has been imported yet.`));
     const label = result.new ? `Import ${count(result.new, 'invoice')}` : result.changed_suppliers.length ? 'Update suppliers' : 'Check again';
-    preview.replaceChildren(
+    fill(preview,
       h('ul', { class: 'tight' }, previewNotes(result).map((note) => h('li', {}, note))),
       rowTable(result),
       changes ? h('div', { class: 'action-row' }, actionButton(label, async () => {
