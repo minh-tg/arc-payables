@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient
 from oidc_fixture import FakeOIDC
 from pydantic import ValidationError
 
+from arc_payables import csv_import, worker
 from arc_payables.api import create_app
 from arc_payables.auth import LOGIN_COOKIE, SESSION_COOKIE
 from arc_payables.seed import seed_demo
@@ -574,7 +575,7 @@ def test_reopening_does_not_bring_back_an_approval_from_before_the_rejection(des
 
 
 def test_an_uploaded_file_names_the_signed_in_operator_on_every_invoice_it_touches(desk):
-    operator, store = signed(desk, "operator"), desk[0].state.store
+    operator, store, workflow = signed(desk, "operator"), desk[0].state.store, desk[0].state.workflow
     today = datetime.now(UTC).date().isoformat()
     header = "invoice_number,supplier,amount,due_date,supplier_wallet,wallet_verified\n"
 
@@ -584,16 +585,27 @@ def test_an_uploaded_file_names_the_signed_in_operator_on_every_invoice_it_touch
         return response.json()
 
     def named(invoice_id: str) -> int:
+        (received,) = [e for e in store.events(invoice_id) if e["type"] == "INVOICE_RECEIVED"]
+        assert received["payload"]["uploaded_by"]["subject"] == "operator"
         asked = [e for e in store.events(invoice_id) if e["type"] == "AUTHENTICATED_ACTION_REQUESTED"]
-        assert {(e["payload"]["action"], e["payload"]["identity"]["subject"]) for e in asked} == {
-            ("import_csv", "operator")
-        }
+        assert all(e["payload"]["action"] == "import_csv" for e in asked)
+        assert all(e["payload"]["identity"]["subject"] == "operator" for e in asked)
         return len(asked)
 
     (first,) = upload(f"A,Northwind,1.00,{today},,\n")["invoice_ids"]
-    assert named(first) == 1
+    assert named(first) == 0
     (second,) = upload(f"B,Northwind,1.00,{today},0x{'2' * 40},yes\n")["invoice_ids"]
-    assert (named(first), named(second)) == (2, 1)
+    assert (named(first), named(second)) == (1, 0), "the new wallet applies to the first invoice too"
+
+    uploader = store.events(second)[0]["payload"]["uploaded_by"]
+    # The import stops after its records are written, and the worker's intake brings the invoice in.
+    with pytest.MonkeyPatch.context() as patched:
+        patched.setattr(workflow, "import_invoice", lambda *_args: (_ for _ in ()).throw(KeyboardInterrupt()))
+        plan = csv_import.plan_import(store, workflow.accounting, header + f"C,Northwind,1.00,{today},,\n")
+        with pytest.raises(KeyboardInterrupt):
+            csv_import.run_import(workflow, workflow.accounting, plan, uploader)
+    worker.run_pass(workflow, rescreen=False, intake=True)
+    assert named(store.find_invoice_by_number(store.get_invoice(first).supplier_id, "C").id) == 0
 
     refused = signed(desk, "approver").post("/invoices/csv", json={"content": header + "x"})
     assert refused.status_code == 403

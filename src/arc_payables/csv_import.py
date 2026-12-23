@@ -390,7 +390,7 @@ def _settle_suppliers(plan: ImportPlan, suppliers: dict[str, _SupplierCells]) ->
 
 
 def _records(
-    workflow: APWorkflow, accounting: MockAccountingConnector, plan: ImportPlan
+    workflow: APWorkflow, accounting: MockAccountingConnector, plan: ImportPlan, actor: dict[str, Any] | None
 ) -> list[tuple[str, str, dict[str, Any]]]:
     store = workflow.store
     records: list[tuple[str, str, dict[str, Any]]] = [
@@ -423,6 +423,7 @@ def _records(
                     "payment_terms": None,
                     "payee_address": None,
                     "status": "SUBMITTED",
+                    **({"uploaded_by": actor} if actor else {}),
                 },
             )
         )
@@ -439,8 +440,8 @@ def run_import(
 
     The accounting records are written together. If the process stops after that, the same file finishes the
     rest, and the worker's intake picks up invoices that are missing, because both find them by the same id.
-    `actor` is the signed-in person, recorded on every invoice the file adds, evaluates or changes the
-    supplier of.
+    `actor` is the signed-in person. Invoices the file evaluates again or changes the supplier of get an event
+    first. A new one names the person when it is received, whoever imports it, because the record says it.
     """
     if not plan.as_dict()["ready"]:
         raise WorkflowError(422, "csv_has_problems", "The file has problems, so nothing was imported.")
@@ -452,12 +453,12 @@ def run_import(
         try:
             store.record_identity_action(invoice_id, "import_csv", actor)
         except ReviewerRevoked as exc:
-            raise WorkflowError(403, "access_revoked", "Your access ended while the file was imported.") from exc
+            raise WorkflowError(403, "access_revoked", "Your access ended, so nothing was imported.") from exc
 
     changed = {row.invoice_id for row in plan.rows if row.invoice_id and row.supplier_id in plan.suppliers}
     for invoice_id in sorted(changed.union(plan.recheck)):
         record_actor(invoice_id)
-    store.seed_fixtures(_records(workflow, accounting, plan))
+    store.seed_fixtures(_records(workflow, accounting, plan, actor))
     invoice_ids: list[str] = []
     new: list[str] = []
     for row in plan.rows:
@@ -466,7 +467,6 @@ def run_import(
         else:
             key = str(uuid.uuid5(uuid.NAMESPACE_URL, f"arc-payables:csv:{row.external_id}"))
             invoice, _created = workflow.import_invoice(row.external_id, key)
-            record_actor(invoice.id)
             new.append(invoice.id)
             invoice_ids.append(invoice.id)
     for invoice_id in [*new, *plan.recheck]:

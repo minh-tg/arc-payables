@@ -295,7 +295,10 @@ class SQLiteEvidenceStore:
             connection.execute("SELECT 1 FROM schema_migrations LIMIT 1").fetchone()
         return True
 
-    def create_invoice(self, invoice: InvoiceRecord, idempotency_key: str) -> tuple[InvoiceRecord, bool]:
+    def create_invoice(
+        self, invoice: InvoiceRecord, idempotency_key: str, *, uploaded_by: dict | None = None
+    ) -> tuple[InvoiceRecord, bool]:
+        """Add an invoice once. `uploaded_by` is the signed-in person whose file it came from."""
         raw = invoice_to_dict(invoice)
         request_fingerprint = {key: value for key, value in raw.items() if key not in {"id", "created_at"}}
         request_hash = hashlib.sha256(canonical_json(request_fingerprint).encode()).hexdigest()
@@ -357,7 +360,10 @@ class SQLiteEvidenceStore:
                     invoice.id,
                     "INVOICE_RECEIVED",
                     WorkflowState.RECEIVED.value,
-                    {"source_document_hash": invoice.source_document_hash},
+                    {
+                        "source_document_hash": invoice.source_document_hash,
+                        **({"uploaded_by": uploaded_by} if uploaded_by else {}),
+                    },
                 )
                 connection.commit()
                 return invoice, True

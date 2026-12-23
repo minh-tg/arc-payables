@@ -208,9 +208,11 @@ class APWorkflow:
         self.screener = screener or FixtureScreeningProvider(store)
         self.draft_planner = draft_planner if draft_planner is not None else build_case_draft_planner(settings)
 
-    def create_invoice(self, invoice: InvoiceRecord, idempotency_key: str) -> tuple[InvoiceRecord, bool]:
+    def create_invoice(
+        self, invoice: InvoiceRecord, idempotency_key: str, *, uploaded_by: dict[str, Any] | None = None
+    ) -> tuple[InvoiceRecord, bool]:
         try:
-            return self.store.create_invoice(invoice, idempotency_key)
+            return self.store.create_invoice(invoice, idempotency_key, uploaded_by=uploaded_by)
         except ValueError as exc:
             raise WorkflowError(409, "duplicate_or_idempotency_conflict", str(exc)) from exc
 
@@ -225,7 +227,11 @@ class APWorkflow:
             raise WorkflowError(
                 502, "accounting_read_failed", "ERPNext invoice import failed; no payment was attempted."
             ) from exc
-        return self.create_invoice(invoice, idempotency_key)
+        # Only the simulated ledger has payables that came from an uploaded file.
+        uploader = getattr(self.accounting, "uploaded_by", None)
+        return self.create_invoice(
+            invoice, idempotency_key, uploaded_by=uploader(external_id) if uploader is not None else None
+        )
 
     def evaluate(self, invoice_id: str, *, keep_rejection: bool = False) -> dict[str, Any]:
         """Evaluate an invoice on fresh evidence.
