@@ -41,7 +41,7 @@ uv sync
 uv run uvicorn arc_payables.api:app
 ```
 
-Open <http://127.0.0.1:8000/console/> and choose **Load demo invoices**. One invoice is clean and
+Open <http://127.0.0.1:8000/console/> and choose **Load example invoices**. One invoice is clean and
 pays. The other names a payee that disagrees with the supplier record and is held.
 
 To use your own invoices, upload a CSV: [docs/try-it.md](docs/try-it.md) has the steps and the columns.

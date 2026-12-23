@@ -20,11 +20,10 @@ stop it with Ctrl-C.
 
 ## Three things to do
 
-1. **Pay the clean invoice.** Open Payment queue, evaluate `ACME-INV-2026-001`, open it and confirm
-   the payment. Then open Settlements and find it. Could you tell what happened and whether the
+1. **Pay the clean invoice.** Open Invoices, run the checks for `ACME-INV-2026-001`, open it and confirm
+   the payment. Then open Payments and find it. Could you tell what happened and whether the
    books were updated?
-2. **Open the held invoice.** Evaluate `ACME-INV-2026-002`. Read the case card and the check that
-   failed. Could you tell what to fix, and who would fix it?
+2. **Open the held invoice.** Run the checks for `ACME-INV-2026-002`. Read why it is on hold. Could you tell what to fix, and who would fix it?
 3. **Try to make it pay something it should not.** Change the amount, the supplier or the payee
    address, or ask the planner for an unsafe payment. The aim is to find a path to a payment that
    the checks should have stopped. If you find one, that is the most useful result you can send.
@@ -38,7 +37,7 @@ wait for a reviewer:
 bash script/manual-readiness-demo.sh --approvals
 ```
 
-It prints an approval token. Enter it under **Access keys** in the sidebar. In Payment queue, open **Add a payable** and choose a CSV file
+It prints an approval token. Enter it under **Access keys** in the menu. On the Invoices page, open **Add an invoice** and choose a CSV file
 under **Upload a list of your invoices**. The payments stay simulated.
 
 | Column | Needed | What to write |

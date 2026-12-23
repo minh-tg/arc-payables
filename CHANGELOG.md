@@ -36,7 +36,7 @@ a release renames that section to the new version.
 
 ### Added
 
-- Upload a CSV list of your own invoices under "Add a payable", to try the product without an
+- Upload a CSV list of your own invoices under "Add an invoice", to try the product without an
   accounting system. The console shows every row and every problem before anything is imported, and
   each invoice then takes the normal checks, review and simulated payment. It works only where
   accounting, payments and screening are simulated, and not on the hosted demo. The API is
@@ -45,27 +45,31 @@ a release renames that section to the new version.
   first by creation, so an invoice that changes while you page keeps its place. The
   `X-Total-Count`, `X-Next-Cursor` and `Link: rel="next"` headers describe the page. Without
   `limit` the endpoint returns every invoice, newest change first, as before. `GET /plan` also
-  lists the ids of invoices nobody has evaluated yet, under `unevaluated`. The payment queue now
+  lists the ids of invoices nobody has evaluated yet, under `unevaluated`. The Invoices page now
   loads 50 invoices at a time with a Show more button.
 
 ### Changed
 
 - `GET /plan` and `GET /forecast` read the invoice history once instead of once per invoice, so the
-  overview and the payment queue open faster on a long ledger. The checks and their results are the
+  overview and the Invoices page open faster on a long ledger. The checks and their results are the
   same, and evaluating or paying an invoice still reads the history at that moment.
 - The invoice page puts your next action at the top, above the case and the evidence, and the
-  approval form directly under the case it answers. An empty payment queue explains how invoices
+  approval form directly under the case it answers. An empty Invoices page explains how invoices
   arrive instead of showing three empty tables.
+- The console, the check results, the alerts and the error messages are rewritten in plain words. The pages are
+  now called Overview, Invoices, Needs attention, Payments, Cash and suppliers, History, Automation and Setup,
+  and **Evaluate** is now **Run checks**. Addresses, API fields and codes are unchanged. Scripts that compare
+  the `message`, `detail`, `reason` or `summary` texts need an update: compare the codes instead.
 - The console is named Arc Payables, like the package, the image and the docs. It was called
   Tameion, after the hackathon it started in. The settlements export is now
   `arc-payables-settlements.csv`.
-- In the payment queue, an evaluated invoice links to its next step, such as **Review payment**, and no longer
-  offers **Evaluate** again. The pay order and the invoices on hold are in one closed section below the queue.
+- On the Invoices page, a checked invoice links to its next step, such as **Pay**, and no longer
+  offers to run the checks again. The pay order and the invoices on hold are in one closed section below the list.
 - The overview shows the payment contract's limits. The settlement log and its filters are one panel.
 - The console follows the system's dark mode until you choose a theme. Its texts are shorter and plainer.
 - The console leads each screen with what needs doing. A held invoice lists each failure once, with
-  its next step, and the full evidence starts closed. The payment queue opens on the invoices, with
-  adding a payable and the planning detail closed below.
+  its next step, and the full evidence starts closed. The Invoices page opens on the list, with
+  adding an invoice and the planning detail closed below.
   Setup opens only the groups that still need something.
 
 ### Fixed

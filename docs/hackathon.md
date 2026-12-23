@@ -52,7 +52,7 @@ Before any payment the dialog shows the exact amount and the trusted destination
 About 10 minutes.
 
 1. Run `uv sync`, start `bash script/manual-readiness-demo.sh`, and open the console. Expect: an isolated mock console on port 8097 [mock].
-2. Load demo invoices and read the case card on the suspicious one. Expect: the payee mismatch is a hard block [mock].
+2. Load the example invoices, run the checks on the suspicious one and read why it is on hold. Expect: the payee mismatch is a hard block [mock].
 3. Run `uv run python script/decision-eval.py`. Expect: 39 cases, 0 hostile PAY_NOW with policy on [mock, scripted fake model].
 4. Run `bash script/show-planner-evidence.sh`. Expect: a saved live-model run with mock providers [saved evidence].
 5. Run `bash script/unattended-loop-demo.sh`. Expect: one simulated payment in a temporary directory [mock].

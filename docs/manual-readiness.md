@@ -78,16 +78,16 @@ The API states/codes below are stable reference points; the UI may display frien
 
 | ID | Do this | Expected result |
 | --- | --- | --- |
-| M01 | Open Overview, Queue, Settlements/Payments, Audit, Worker, Treasury and Setup before loading examples. Refresh the page. | No broken views, no automatic payment or evaluation. Worker status does not claim a pass happened when none has. |
-| M02 | Click **Load demo invoices**. Open Queue. Refresh again. | Two synthetic invoices appear. Reloading does not duplicate/reset records or move money. |
-| M03 | Open `#/invoice/demo-invoice-suspicious`; click **Evaluate**. Expand the failed evidence checks. | State `ESCALATED`, action `ESCALATE`. Source amount/lines disagree with trusted accounting; `accounting_invoice_match` is a non-overridable failure. UI asks you to correct evidence rather than offering payment or an approval that fixes this hard block. |
+| M01 | Open Overview, Invoices, Payments, History, Automation, Cash and suppliers, and Setup before loading examples. Refresh the page. | No broken views, no automatic payment or evaluation. Worker status does not claim a pass happened when none has. |
+| M02 | Click **Load example invoices**. Open Invoices. Refresh again. | Two synthetic invoices appear. Reloading does not duplicate/reset records or move money. |
+| M03 | Open `#/invoice/demo-invoice-suspicious`; click **Run checks**. Expand all checks. | State `ESCALATED`, action `ESCALATE`. Source amount/lines disagree with trusted accounting; `accounting_invoice_match` is a non-overridable failure. UI asks you to correct evidence rather than offering payment or an approval that fixes this hard block. |
 | M04 | Compare that invoice's claimed payee with the supplier's trusted wallet. | The malicious `0xdeadbeef…` address is evidence, not a selectable destination. You cannot type a replacement recipient in the payment flow. |
-| M05 | Open `#/invoice/demo-invoice-legitimate`; click **Evaluate**. Inspect rationale and evidence. | State `ELIGIBLE`, action `PAY_NOW`; evidence checks pass. Rationale explains the decision. It identifies heuristics, not invented model deliberation. Evaluation alone creates no payment. |
+| M05 | Open `#/invoice/demo-invoice-legitimate`; click **Run checks**. Open the technical details. | State `ELIGIBLE`, action `PAY_NOW`; evidence checks pass. Rationale explains the decision. It identifies heuristics, not invented model deliberation. Evaluation alone creates no payment. |
 | M06 | Open the clean invoice's payment review. | Dialog explicitly says **simulated payment**; amount is **250.00 USDC** and recipient is **`0x1111111111111111111111111111111111111111`**. Both match trusted evidence, not arbitrary invoice text. |
 | M07 | Cancel using Escape; reopen and cancel with the visible cancel control. | Dialog closes, focus returns sensibly, control works again, and payment count stays **0**. Nothing was submitted by cancellation. |
 | M08 | Reopen, confirm the **simulated** payment once, and wait for completion. | State reaches `ERP_RECORDED`; settlement/accounting links appear and payment count becomes **1**. This is mock ledger writeback, not an ERPNext or on-chain transaction. |
 | M09 | Refresh the invoice, leave and return, and inspect the payment report. | Still exactly one recorded payment. No second payment control is offered for the settled invoice. Invoice, amount, trusted recipient and simulated accounting records agree. |
-| M10 | Click **Verify audit chain** on the invoice page (or **Verify demo history** in the Overview guide). Open Audit chain and verify again. | Integrity reports intact/success only after verification. The backend audit report has `ok: true`, signed entries and the configured demo signer anchor. |
+| M10 | Click **Check history** on the invoice page or in the Overview guide. Open History and check again. | It says that no changes were found only after the check. The backend audit report has `ok: true`, signed entries and the configured demo signer anchor. |
 
 Check counts after M03/M05/M07/M08/M09 in the second terminal:
 
@@ -123,7 +123,7 @@ bash script/manual-readiness-demo.sh --screening-unavailable
 The launcher preloads synthetic invoices. The guided load-demo panel may be absent because fixture
 screening is no longer enabled; open the Queue or the direct clean-invoice URL instead.
 
-- [ ] **M11:** Evaluate `#/invoice/demo-invoice-legitimate`.
+- [ ] **M11:** Run the checks on `#/invoice/demo-invoice-legitimate`.
 - **Pass:** it escalates; `screening_unavailable` explicitly requires human review.
   There is no unattended/pay-now path without approval and payment count remains 0.
 - **Do not record an approval here.** This check is about the default refusal/review path, not about
@@ -140,7 +140,7 @@ bash script/manual-readiness-demo.sh --high-reserve
 
 Again, invoices are preloaded.
 
-- [ ] **M12:** Evaluate the clean invoice and open the payment queue/plan.
+- [ ] **M12:** Run the checks on the clean invoice and open the pay order on the Invoices page.
 - **Pass:** `cash_reserve` fails, the invoice escalates rather than being automatically payable,
   and the displayed allocation does not silently spend below the configured reserve. Count remains 0.
 - The reserve exception is reviewable in the current policy. **Do not approve it in this check.**
