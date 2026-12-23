@@ -24,8 +24,9 @@ from typing import Any
 
 from eth_utils import is_checksum_address
 
-from .domain import USDC_SCALE, InvoiceLine, WorkflowState, is_evm_address, units_to_usdc
+from .domain import USDC_SCALE, InvoiceLine, WorkflowState, is_evm_address, units_to_usdc, utcnow
 from .mock_adapters import MockAccountingConnector
+from .policy import normalize_invoice_number
 from .service import APWorkflow, ReviewerRevoked, WorkflowError
 from .store import SQLiteEvidenceStore
 
@@ -133,6 +134,10 @@ def _digest(*parts: str) -> str:
 def _name_key(name: str) -> str:
     # One name can be typed with different characters, such as an umlaut in one piece or in two.
     return " ".join(unicodedata.normalize("NFKC", name).split()).casefold()
+
+
+def _invoice_key(supplier_id: str, number: str) -> tuple[str, str]:
+    return supplier_id, normalize_invoice_number(number) or number
 
 
 def _slug(text: str) -> str:
@@ -247,12 +252,19 @@ def plan_import(
         ignored_columns=[name or "(no name)" for name in names if name not in known],
     )
     on_record = store.list_fixtures("supplier")
+    # Compared as the duplicate check does it. That one holds both invoices, and no reviewer can release them.
     in_ledger = {
-        (payable["supplier_id"], payable["invoice_number"]): str(payable["invoice_id"])
+        _invoice_key(payable["supplier_id"], payable["invoice_number"]): (
+            str(payable["invoice_id"]),
+            str(payable["invoice_number"]),
+        )
         for payable in store.list_fixtures("erp_payable")
     }
+    captured = {
+        _invoice_key(invoice.supplier_id, invoice.invoice_number): invoice for invoice, _state in store.list_invoices()
+    }
     suppliers: dict[str, _SupplierCells] = {}
-    first_line: dict[str, int] = {}
+    first_line: dict[tuple[str, str], tuple[int, str]] = {}
 
     for line, values in records:
 
@@ -290,17 +302,24 @@ def plan_import(
             seen.verified, seen.verified_line = verified, line
 
         external_id = f"CSV-{_slug(number)}-{_digest(supplier_id, number)}"
-        if external_id in first_line:
-            problem("invoice_number", f"Line {first_line[external_id]} already has this invoice.")
+        key = _invoice_key(supplier_id, number)
+        if key in first_line:
+            problem("invoice_number", "Line {} already has this invoice, as {}.".format(*first_line[key]))
             continue
-        first_line[external_id] = line
+        first_line[key] = line, number
         payable = accounting.payable(external_id)
         invoice = store.find_invoice_by_number(supplier_id, number)
-        other = in_ledger.get((supplier_id, number), external_id)
-        if other != external_id:
-            problem("invoice_number", f"The simulated accounting system already has this invoice, as {other}.")
+        other_id, other_number = in_ledger.get(key, (external_id, number))
+        similar = captured.get(key)
+        if payable is None and other_id != external_id:
+            problem(
+                "invoice_number",
+                f"The simulated accounting system already has this invoice, as {other_number} ({other_id}).",
+            )
         elif invoice and invoice.purchase_invoice_id != external_id:
             problem("invoice_number", "This supplier already has an invoice with this number.")
+        elif invoice is None and similar:
+            problem("invoice_number", f"This supplier already has this invoice, as {similar.invoice_number}.")
         if payable and payable["currency"] != plan.currency:
             problem("amount", f"This invoice was imported before in {payable['currency']}, not in {plan.currency}.")
         elif payable:
@@ -381,7 +400,8 @@ def _settle_suppliers(plan: ImportPlan, suppliers: dict[str, _SupplierCells]) ->
                 **current,
                 "approved_wallet": (stored if same_wallet else wallet) or None,
                 "wallet_verified": verified,
-                "wallet_version": f"csv-{_digest(wallet.lower())}",
+                # When the record changed, as ERPNext says it. A recent change can ask for a reviewer.
+                "wallet_version": utcnow().isoformat(),
             }
         plan.rows = [
             replace(row, wallet=wallet or None, wallet_verified=verified) if row.supplier_id == supplier_id else row

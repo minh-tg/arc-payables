@@ -204,6 +204,7 @@ def test_a_cell_that_cannot_be_used_is_named_with_its_line(empty, row, problem):
     "second,problem",
     [
         (f"INV-1,NORTHWIND,250.00,{TODAY},,", "invoice_number"),
+        (f"inv 001,Northwind,99.00,{TODAY},,", "invoice_number"),
         (f"INV-3,Northwind,1.00,{TODAY},{OTHER_WALLET},", "supplier_wallet"),
         (f"INV-3,Northwind,1.00,{TODAY},,no", "wallet_verified"),
     ],
@@ -433,3 +434,26 @@ def test_one_supplier_typed_in_two_ways_stays_one_supplier(empty, runtime):
     number = runtime["store"].get_invoice(runtime["legitimate_id"]).invoice_number
     row = f"{number},{SUPPLIER_ID.lower()},1.00,{TODAY},,\n"
     assert _problems(runtime, HEADER + row) == [(2, "invoice_number")]
+
+
+def test_another_spelling_of_an_imported_number_is_refused_in_a_later_file(empty):
+    _import(empty, GOOD)
+    assert _problems(empty, HEADER + f"INV-001,Northwind,250.00,{TODAY},,\n") == [(2, "invoice_number")]
+    assert _problems(empty, HEADER + f"INV-001,Contoso Ltd West,250.00,{TODAY},,\n") == []
+
+
+def test_a_wallet_a_file_changed_counts_as_a_recent_change_of_the_supplier(empty):
+    empty["settings"].risk_supplier_record_review_days = 7
+    (invoice_id, _other) = _import(empty, GOOD)["invoice_ids"]
+    checks = empty["store"].get_decision(invoice_id)["policy_checks"]
+    assert "supplier_record_changed" in {check["code"] for check in checks if not check["passed"]}
+
+
+def test_an_approval_after_a_rejection_makes_the_invoice_count_again(empty):
+    store, approval = empty["store"], {"reviewer": "Ana", "note": "x", "acknowledged_checks": []}
+    invoice_id = _import(empty, GOOD)["invoice_ids"][1]
+    content = HEADER + f"INV-2,Contoso Ltd,85.50,{TODAY},{OTHER_WALLET},yes\n"
+    store.record_approval(invoice_id, {**approval, "approved": False}, rejected=store.get_decision(invoice_id))
+    assert _check(empty, content)["to_recheck"] == 0
+    store.record_approval(invoice_id, {**approval, "approved": True})
+    assert _check(empty, content)["to_recheck"] == 1
