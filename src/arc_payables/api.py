@@ -481,7 +481,7 @@ def create_app(
         """
         from .cases import add_case_summaries
 
-        result = add_case_summaries(workflow.store, build_attention(workflow))
+        result = add_case_summaries(workflow, build_attention(workflow))
         simulated = settings.payment_provider == "mock"
         for item in result.get("items", []):
             for payment in item.get("detail", {}).get("payments", []):

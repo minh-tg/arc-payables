@@ -10,7 +10,7 @@ from contextlib import contextmanager
 from dataclasses import asdict
 from datetime import UTC, date, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 from .domain import InvoiceLine, InvoiceRecord, WorkflowState, utcnow
 from .security import recover_digest_signer
@@ -124,6 +124,34 @@ class NetworkMismatch(RuntimeError):
 
 class PaymentAttemptChanged(ValueError):
     """The invoice's live payment is no longer the attempt a write was about."""
+
+
+def payment_progress(payment: dict) -> tuple:
+    """What changes when a payment is sent, confirmed or recorded in the ledger."""
+    return tuple(
+        payment.get(key)
+        for key in (
+            "payment_id",
+            "state",
+            "confirmation_status",
+            "provider_transaction_id",
+            "transaction_hash",
+            # Counts every decision to send or withhold, because withholding again changes nothing else.
+            "resume_decisions",
+        )
+    )
+
+
+class ReviewPosition(NamedTuple):
+    """Where an invoice stood when it was read: enough to notice that a person or a request moved it."""
+
+    state: str | None
+    reviews: str | None
+    decision: str | None
+
+
+class InvoiceMovedOn(ValueError):
+    """The invoice was reviewed, evaluated or paid by someone else before this write."""
 
 
 class DuplicateInvoiceNumber(ValueError):
@@ -466,15 +494,53 @@ class SQLiteEvidenceStore:
             row = connection.execute("SELECT decision_json FROM invoices WHERE id=?", (invoice_id,)).fetchone()
         return json.loads(row["decision_json"]) if row and row["decision_json"] else None
 
+    def decisions_with_check(self, code: str) -> list[tuple[str, dict]]:
+        """Every stored decision that recorded this check, whatever its result, oldest invoice first."""
+        with self._connect() as connection:
+            rows = connection.execute(
+                "SELECT id,decision_json FROM invoices WHERE instr(decision_json, ?) > 0 ORDER BY rowid",
+                (f'"{code}"',),
+            ).fetchall()
+        found = [(row["id"], json.loads(row["decision_json"])) for row in rows]
+        return [
+            (invoice_id, decision)
+            for invoice_id, decision in found
+            if any(check.get("code") == code for check in decision.get("policy_checks", []))
+        ]
+
     def get_evidence_snapshot(self, invoice_id: str) -> dict | None:
         with self._connect() as connection:
             row = connection.execute("SELECT evidence_snapshot_json FROM invoices WHERE id=?", (invoice_id,)).fetchone()
         return json.loads(row["evidence_snapshot_json"]) if row and row["evidence_snapshot_json"] else None
 
-    def save_evaluation(self, invoice_id: str, decision: dict, state: str, evidence_snapshot: dict) -> None:
+    def review_position(self, invoice_id: str) -> ReviewPosition:
+        """The invoice's state, approvals and decision as stored, to hand back with a later write."""
+        with self._connect() as connection:
+            return self._review_position(connection, invoice_id)
+
+    @staticmethod
+    def _review_position(connection: sqlite3.Connection, invoice_id: str) -> ReviewPosition:
+        row = connection.execute(
+            "SELECT state,approval_json,decision_json FROM invoices WHERE id=?", (invoice_id,)
+        ).fetchone()
+        return ReviewPosition(*row) if row else ReviewPosition(None, None, None)
+
+    def save_evaluation(
+        self,
+        invoice_id: str,
+        decision: dict,
+        state: str,
+        evidence_snapshot: dict,
+        *,
+        unchanged_since: ReviewPosition | None = None,
+    ) -> None:
+        """Store a decision. With `unchanged_since`, a review_position() read earlier, the write is refused
+        if a person or another request has moved the invoice since."""
         with self._connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
             try:
+                if unchanged_since is not None and self._review_position(connection, invoice_id) != unchanged_since:
+                    raise InvoiceMovedOn("The invoice changed while it was being evaluated")
                 existing_payment = connection.execute(
                     "SELECT state FROM payments WHERE invoice_id=?", (invoice_id,)
                 ).fetchone()
@@ -537,10 +603,22 @@ class SQLiteEvidenceStore:
         ).fetchone():
             raise ReviewerRevoked("Reviewer identity was revoked")
 
-    def record_approval(self, invoice_id: str, approval: dict) -> None:
+    def record_approval(
+        self,
+        invoice_id: str,
+        approval: dict,
+        *,
+        rejected: dict | None = None,
+        unchanged_since: ReviewPosition | None = None,
+    ) -> None:
+        """Append a review. `rejected` is the decision a rejection is about: it becomes the stored one, and
+        the invoice is held, in the same transaction, so no stop in between leaves it payable. With
+        `unchanged_since`, the position that decision was read at, a newer decision is never overwritten."""
         with self._connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
             try:
+                if unchanged_since is not None and self._review_position(connection, invoice_id) != unchanged_since:
+                    raise InvoiceMovedOn("The invoice changed while the review was being recorded")
                 row = connection.execute("SELECT approval_json FROM invoices WHERE id=?", (invoice_id,)).fetchone()
                 prior = json.loads(row["approval_json"]) if row and row["approval_json"] else []
                 if approval.get("reviewer_identity"):
@@ -560,10 +638,61 @@ class SQLiteEvidenceStore:
                 self._append_event(
                     connection, invoice_id, "HUMAN_APPROVAL_RECORDED", self._state(connection, invoice_id), payload
                 )
+                if rejected is not None:
+                    held = self._held_state(connection, invoice_id)
+                    connection.execute(
+                        "UPDATE invoices SET decision_json=?, state=? WHERE id=?",
+                        (canonical_json(rejected), held, invoice_id),
+                    )
+                    self._append_event(
+                        connection,
+                        invoice_id,
+                        "HUMAN_REJECTED",
+                        held,
+                        {
+                            "reviewer": approval["reviewer"],
+                            "action": rejected["action"],
+                            "evidence_hash": rejected["evidence_hash"],
+                        },
+                    )
                 connection.commit()
             except Exception:
                 connection.rollback()
                 raise
+
+    @staticmethod
+    def _held_state(connection: sqlite3.Connection, invoice_id: str) -> str:
+        """The state of a rejected invoice. A payment that can still settle keeps its own state on it, as it
+        does for a decision, because that is what offers to reconcile the payment."""
+        payment = connection.execute("SELECT state FROM payments WHERE invoice_id=?", (invoice_id,)).fetchone()
+        if payment and payment["state"] != WorkflowState.FAILED.value:
+            return payment["state"]
+        return WorkflowState.HELD.value
+
+    def restore_rejection(self, invoice_id: str) -> None:
+        """Hold a rejected invoice again after an evaluation took its place in the state."""
+        with self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            state = self._held_state(connection, invoice_id)
+            connection.execute(
+                "UPDATE invoices SET state=?, updated_at=? WHERE id=?", (state, utcnow().isoformat(), invoice_id)
+            )
+            self._append_event(connection, invoice_id, "REJECTION_KEPT", state, {})
+            connection.commit()
+
+    def rejection_stands(self, invoice_id: str) -> bool:
+        """Whether a reviewer rejected this invoice and no decision has been recorded since.
+
+        Read from the events, because the state cannot tell: a decision to hold leaves the same state as a
+        rejection, and an evaluation that fails replaces it.
+        """
+        with self._connect() as connection:
+            row = connection.execute(
+                "SELECT event_type FROM audit_events WHERE invoice_id=? "
+                "AND event_type IN ('HUMAN_REJECTED','DECISION_RECORDED') ORDER BY id DESC LIMIT 1",
+                (invoice_id,),
+            ).fetchone()
+        return bool(row) and row["event_type"] == "HUMAN_REJECTED"
 
     def get_approval(self, invoice_id: str) -> list | None:
         with self._connect() as connection:
@@ -902,7 +1031,12 @@ class SQLiteEvidenceStore:
         payload: dict | None = None,
         *,
         expected_payment_id: str | None = None,
+        unchanged_since: dict | None = None,
+        reviewed_as: ReviewPosition | None = None,
     ) -> None:
+        """Merge `updates` into the invoice's payment. `unchanged_since` is the payment as the caller read
+        it: the write is refused if another request has moved that payment on in the meantime. `reviewed_as`
+        is a review_position() read earlier, and refuses the write if a reviewer has decided since."""
         with self._connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
             try:
@@ -915,6 +1049,13 @@ class SQLiteEvidenceStore:
                     # Another request replaced the attempt this write was about.
                     raise PaymentAttemptChanged("The invoice's payment attempt changed before this update")
                 record = json.loads(row["record_json"])
+                if unchanged_since is not None and payment_progress(record) != payment_progress(unchanged_since):
+                    raise PaymentAttemptChanged("Another request moved this payment on before this update")
+                if (
+                    reviewed_as is not None
+                    and self._review_position(connection, invoice_id).reviews != reviewed_as.reviews
+                ):
+                    raise PaymentAttemptChanged("A reviewer decided on the invoice before this update")
                 record.update(updates)
                 record["state"] = state
                 connection.execute(
@@ -929,6 +1070,29 @@ class SQLiteEvidenceStore:
             except Exception:
                 connection.rollback()
                 raise
+
+    def failed_payments_to_evaluate(self) -> list[str]:
+        """Invoices whose withheld payment has closed, and that nothing has evaluated since."""
+        with self._connect() as connection:
+            rows = connection.execute(
+                "SELECT invoice_id,record_json FROM payments WHERE state='FAILED' ORDER BY rowid"
+            ).fetchall()
+        return [row["invoice_id"] for row in rows if json.loads(row["record_json"]).get("needs_evaluation")]
+
+    def mark_payment_evaluated(self, invoice_id: str, payment_id: str) -> None:
+        """Drop the marker above. It moves nothing, so it is no event and touches no state."""
+        with self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            row = connection.execute(
+                "SELECT record_json FROM payments WHERE invoice_id=? AND payment_id=?", (invoice_id, payment_id)
+            ).fetchone()
+            if row:
+                record = {**json.loads(row["record_json"]), "needs_evaluation": False}
+                connection.execute(
+                    "UPDATE payments SET record_json=? WHERE invoice_id=? AND payment_id=?",
+                    (canonical_json(record), invoice_id, payment_id),
+                )
+            connection.commit()
 
     def claim_circle_notification(
         self,
@@ -1211,11 +1375,12 @@ class SQLiteEvidenceStore:
             for row in rows
         ]
 
-    def open_case(self, invoice_id: str, fingerprint: str, items: list[dict]) -> bool:
+    def open_case(self, invoice_id: str, fingerprint: str, items: list[dict], *, event: str | None = None) -> bool:
         """Insert a case for this invoice unless one already exists. Returns whether it was created.
 
         INSERT OR IGNORE on the primary key is what keeps two processes evaluating the same invoice
-        at the same moment from opening two cases, and therefore from sending two alerts.
+        at the same moment from opening two cases, and therefore from sending two alerts. The event is
+        written with the case, so a process that stops cannot leave one that nobody is told about.
         """
         now = utcnow().isoformat()
         with self._connect() as connection:
@@ -1229,14 +1394,17 @@ class SQLiteEvidenceStore:
                 created = cursor.rowcount > 0
                 if created:
                     self._replace_case_items(connection, invoice_id, items)
+                    self._add_case_event(connection, invoice_id, event)
                 connection.commit()
             except Exception:
                 connection.rollback()
                 raise
         return created
 
-    def replace_case(self, invoice_id: str, status: str, fingerprint: str, items: list[dict]) -> None:
-        """Rewrite a case's status, evidence fingerprint and items in one transaction.
+    def replace_case(
+        self, invoice_id: str, status: str, fingerprint: str, items: list[dict], *, event: str | None = None
+    ) -> None:
+        """Rewrite a case's status, evidence fingerprint and items, and add its event, in one transaction.
 
         The stored draft is cleared here: it described the items being replaced, so keeping it
         would leave a note pointing at a check the case no longer fails.
@@ -1250,6 +1418,7 @@ class SQLiteEvidenceStore:
                     (status, fingerprint, now, invoice_id),
                 )
                 self._replace_case_items(connection, invoice_id, items)
+                self._add_case_event(connection, invoice_id, event)
                 connection.commit()
             except Exception:
                 connection.rollback()
@@ -1291,12 +1460,19 @@ class SQLiteEvidenceStore:
                 (checked_at or now, now, invoice_id),
             )
 
-    def record_case_event(self, invoice_id: str, event_type: str, detail: str | None = None) -> None:
-        with self._connect() as connection:
+    @staticmethod
+    def _add_case_event(
+        connection: sqlite3.Connection, invoice_id: str, event_type: str | None, detail: str | None = None
+    ) -> None:
+        if event_type is not None:
             connection.execute(
                 "INSERT INTO exception_case_events(invoice_id,event_type,detail,created_at) VALUES(?,?,?,?)",
                 (invoice_id, event_type, detail, utcnow().isoformat()),
             )
+
+    def record_case_event(self, invoice_id: str, event_type: str, detail: str | None = None) -> None:
+        with self._connect() as connection:
+            self._add_case_event(connection, invoice_id, event_type, detail)
 
     def case_row(self, invoice_id: str) -> dict | None:
         with self._connect() as connection:
@@ -1321,13 +1497,14 @@ class SQLiteEvidenceStore:
 
         The comparison is against the newest `case_opened` rather than any alert event at all: a
         case that clears and then fails again is a new opening, and the operator is told about it
-        again. A case whose events were never written from the service still counts as unalerted.
+        again. So is a sanctions match nobody may accept, which turns the request into "do not pay". A case whose events were never written from the service still counts as unalerted.
         """
         with self._connect() as connection:
             rows = connection.execute(
                 "SELECT c.invoice_id,c.status,c.fingerprint,c.opened_at,c.last_checked_at,c.updated_at "
                 "FROM exception_cases c WHERE c.status='open' AND COALESCE((SELECT MAX(id) FROM "
-                "exception_case_events e WHERE e.invoice_id=c.invoice_id AND e.event_type='case_opened'),0) "
+                "exception_case_events e WHERE e.invoice_id=c.invoice_id "
+                "AND e.event_type IN ('case_opened','screening_match_blocks')),0) "
                 ">= COALESCE((SELECT MAX(id) FROM exception_case_events e WHERE e.invoice_id=c.invoice_id "
                 "AND e.event_type IN ('alert_sent','alert_failed')),0) ORDER BY c.opened_at, c.invoice_id",
             ).fetchall()

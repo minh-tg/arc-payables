@@ -59,6 +59,8 @@ function caseCard(caseFile, blocked, approvalOn = true, approvable = true) {
   const waits = (item) => open && flagged && item.check_code !== 'screening_flagged';
   const lead = open && flagged
     ? 'Do not pay this supplier while the match stands. No approval can clear it. Investigate the match first.'
+    : open && caseFile.rejected
+    ? 'A reviewer rejected this invoice, so the worker does not check it again. After a correction, a person has to re-evaluate the evidence.'
     : open
     ? allReview && !reviewOnly
       ? 'Each check below is one a reviewer can accept, but this invoice is held for another reason first. Your next action above says what clears it.'
@@ -79,7 +81,7 @@ function caseCard(caseFile, blocked, approvalOn = true, approvable = true) {
       'div',
       { class: 'finding-head' },
       badge(status, open ? 'warn' : 'neutral'),
-      h('span', { class: 'finding-code' }, caseFile.last_checked_at ? `Rechecked ${formatTimestamp(caseFile.last_checked_at)}` : 'Not rechecked by the worker yet'),
+      h('span', { class: 'finding-code' }, caseFile.last_checked_at ? `Rechecked ${formatTimestamp(caseFile.last_checked_at)}` : open && caseFile.rejected ? 'Not rechecked while rejected' : 'Not rechecked by the worker yet'),
     ),
     lead ? h('p', {}, lead) : null,
     table(
@@ -144,9 +146,12 @@ function casePanel(result, blocked, approvalOn = true, approvable = true) {
 function nextActionText(detail, actions, flagged, approval) {
   if (detail.state === 'ERP_RECORDED') return 'Settlement and ledger writeback are complete. You can inspect the entries and verify the history below.';
   if (actions.writeback) return 'The payment settled. Retry only the ledger writeback; this cannot send funds again.';
+  // Authorized, no transaction on record, and not going out now. The server knows which of the reasons it is.
+  if (actions.reconcile && detail.payment.withheld_reason) return detail.next_actions[0].reason;
   if (actions.reconcile) return 'The payment outcome is uncertain. Reconcile the existing attempt before doing anything else.';
   if (detail.payment && detail.payment.state !== 'FAILED') return 'A payment for this invoice is already under way. The settlement below shows where it stands.';
   if (flagged) return 'Do not pay. Screening flagged this supplier. Investigate the match against the original list; approval cannot override it.';
+  if (detail.rejected) return `A reviewer rejected this invoice. It stays rejected until a person re-evaluates the evidence${actions.approve && approval !== 'off' ? ' or approves it below' : ''}.`;
   if (actions.blocking.some((check) => check.code === 'erp_link_required')) return 'Link this invoice to its payable in the accounting system, then evaluate it again. Until then nothing can be paid, and approval cannot replace the link.';
   if (actions.blocking.length) return 'Correct the conflicting or missing evidence before payment. Human approval cannot override these blocks.';
   if (actions.pay) return 'Checks passed. Review the exact amount and trusted destination before confirming.';

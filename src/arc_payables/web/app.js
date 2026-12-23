@@ -464,6 +464,7 @@ const HUMAN_TERMS = {
   alert_sent: 'Alert sent',
   alert_failed: 'Alert not delivered',
   source_changed: 'Accounting record changed',
+  screening_match_blocks: 'Sanctions match found, do not pay',
   recheck_still_failing: 'Rechecked, still failing',
   recheck_cleared: 'Rechecked, checks now pass',
 

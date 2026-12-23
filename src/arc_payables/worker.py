@@ -266,7 +266,7 @@ def _deliver_case_alerts(
         invoice = workflow.store.get_invoice(row["invoice_id"])
         alert = case_alert(
             row,
-            workflow.store.case_items(row["invoice_id"]),
+            workflow.case_items(row["invoice_id"]),
             invoice.invoice_number if invoice else row["invoice_id"],
         )
         log_alerts([alert])
@@ -295,25 +295,33 @@ def _recheck_cases(
 ) -> StepReport:
     """Re-read the evidence behind open cases, then alert on the ones nobody has been told about.
 
-    Only a change in the evidence causes another evaluation, so a pass that finds nothing new
-    writes nothing. Re-evaluating is the same call a person would make; no case can approve,
+    Only a change in the evidence, or a tightened screening policy, causes another evaluation, so a
+    pass that finds nothing new writes nothing. Re-evaluating is the same call a person would make; no case can approve,
     waive or pay anything, and a case that clears only leaves the invoice in the eligible state it
     would have reached on its own.
     """
     step = StepReport(name="cases")
     try:
-        open_cases = workflow.store.open_case_rows()
+        # These can have no open case to find them by, such as a match accepted before the policy changed. They
+        # go first: every open case uses up the pass's actions, changed or not, and these are one-offs.
+        to_check = workflow.invoices_to_catch_up()
+        # A rejected invoice is not evaluated here, so its case must not take an action from one that is.
+        to_check += [
+            row["invoice_id"]
+            for row in workflow.store.open_case_rows()
+            if row["invoice_id"] not in to_check and not workflow.rejected(row["invoice_id"])
+        ]
     except Exception as exc:
         step.error = _bounded(exc)
         step.failed += 1
         return step
-    for row in open_cases:
+    for invoice_id in to_check:
         step.examined += 1
         if remaining <= 0:
             step.detail["deferred"] = step.detail.get("deferred", 0) + 1
             continue
         try:
-            outcome = workflow.recheck_case(row["invoice_id"])
+            outcome = workflow.recheck_case(invoice_id)
         except WorkflowError as exc:
             step.failed += 1
             step.detail.setdefault("refusals", {})
@@ -323,7 +331,7 @@ def _recheck_cases(
             step.failed += 1
             step.detail.setdefault("errors", [])
             if len(step.detail["errors"]) < 5:
-                step.detail["errors"].append({"invoice_id": row["invoice_id"], "error": _bounded(exc)})
+                step.detail["errors"].append({"invoice_id": invoice_id, "error": _bounded(exc)})
             continue
         remaining -= 1
         if not outcome.get("changed"):
@@ -333,7 +341,7 @@ def _recheck_cases(
         step.detail.setdefault("rechecked", [])
         if len(step.detail["rechecked"]) < 5:
             step.detail["rechecked"].append(
-                {"invoice_id": row["invoice_id"], "status": outcome.get("status"), "action": outcome.get("action")}
+                {"invoice_id": invoice_id, "status": outcome.get("status"), "action": outcome.get("action")}
             )
     _deliver_case_alerts(workflow, step, alerts_sink, alerts, delivery)
     return step
@@ -482,7 +490,8 @@ def _intake(workflow: APWorkflow, remaining: int) -> StepReport:
             continue
         try:
             invoice, _is_new = workflow.import_invoice(str(external_id), _intake_key(str(external_id)))
-            workflow.evaluate(invoice.id)
+            # The import returns an invoice it already knows, for example one relinked to another payable.
+            workflow.evaluate(invoice.id, keep_rejection=True)
             known.add(str(external_id))
             remaining -= 1
             step.acted += 1
@@ -545,7 +554,7 @@ def _reconsider(workflow: APWorkflow, step: StepReport, remaining: int, existing
             step.detail["deferred"] = step.detail.get("deferred", 0) + 1
             continue
         try:
-            workflow.evaluate(invoice.id)
+            workflow.evaluate(invoice.id, keep_rejection=True)
             remaining -= 1
             step.acted += 1
             step.detail.setdefault("reconsidered", [])
@@ -628,7 +637,7 @@ def _autopay(workflow: APWorkflow, invoices, remaining: int) -> StepReport:
             if blocked and remaining > 0:
                 remaining -= 1
                 active_invoice_id = blocked.invoice_id
-                workflow.evaluate(blocked.invoice_id)
+                workflow.evaluate(blocked.invoice_id, keep_rejection=True)
                 omitted.add(blocked.invoice_id)
                 step.detail.setdefault("reevaluated", []).append(blocked.invoice_id)
                 finish("invalidated", reason="candidate_no_longer_payable", invoice_id=blocked.invoice_id)
@@ -650,7 +659,7 @@ def _autopay(workflow: APWorkflow, invoices, remaining: int) -> StepReport:
             step.examined += 1
             # Re-evaluate using the normal agent/policy and evidence-bound human approval. In
             # particular the previous invoice's settlement changed the next invoice's evidence.
-            workflow.evaluate(selected.invoice_id)
+            workflow.evaluate(selected.invoice_id, keep_rejection=True)
             fresh = workflow.store.get_decision(selected.invoice_id) or {}
             if (
                 fresh.get("action") != DecisionAction.PAY_NOW.value

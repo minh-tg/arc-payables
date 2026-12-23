@@ -16,6 +16,7 @@ import pytest
 from arc_payables.audit_log import payment_report
 from arc_payables.domain import WorkflowState
 from arc_payables.frappe_adapter import FrappeAccountingConnector
+from arc_payables.policy import reviewable_checks
 from arc_payables.service import WorkflowError
 from arc_payables.settings import Settings
 
@@ -141,6 +142,7 @@ def test_a_decision_stored_as_reviewable_before_the_upgrade_offers_no_review(run
     )
     store.save_evaluation(invoice_id, decision, evaluated["state"], store.get_evidence_snapshot(invoice_id))
     old_item = {**store.case_items(invoice_id)[0], "check_code": "supplier_record", "fix": cases.HUMAN_REVIEW}
+    items = cases.current_items([old_item], reviewable_checks(runtime["workflow"].settings))
 
     served = runtime["workflow"].get_invoice(invoice_id)
     flags = {check["code"]: check["overridable"] for check in served["decision"]["policy_checks"]}
@@ -149,9 +151,9 @@ def test_a_decision_stored_as_reviewable_before_the_upgrade_offers_no_review(run
     assert served["next_actions"][0]["action"] == "resolve_blocking_evidence"
     # The audit report shows what was recorded, unchanged.
     assert payment_report(runtime["workflow"], invoice_id)["decision"] == store.get_decision(invoice_id)
-    payload = cases.case_payload(store.case_row(invoice_id), [old_item], [])
+    payload = cases.case_payload(store.case_row(invoice_id), items, [])
     assert payload["items"][0]["fix"] == cases.SOURCE_RECORD
-    assert cases.case_summary(store.case_row(invoice_id), [old_item])["reviews"] == 0
+    assert cases.case_summary(store.case_row(invoice_id), items)["reviews"] == 0
 
 
 @pytest.mark.parametrize("problem", ["unlinked", "cancelled"])

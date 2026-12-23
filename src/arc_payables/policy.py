@@ -64,14 +64,20 @@ OVERRIDABLE_CHECKS = {
 FLAGGED_REASON = "Do not pay. Sanctions or watchlist screening flagged this counterparty; investigate the match."
 
 
-def reviewer_may_clear(check: dict[str, Any]) -> bool:
-    """Whether approve() can accept this recorded check.
+def reviewable_checks(settings: Settings) -> frozenset[str]:
+    """The checks a reviewer may accept in this deployment, as it is configured now."""
+    if settings.screening_positive_match_policy == "review":
+        return frozenset(OVERRIDABLE_CHECKS)
+    return frozenset(OVERRIDABLE_CHECKS - {"screening_flagged"})
 
-    A stored decision or case keeps the flag of the version that wrote it, so readers ask here. The
-    deployment's screening policy is not read: a match stored as reviewable stays so until the
-    invoice is evaluated again, which every approval and payment does.
+
+def reviewer_may_clear(check: dict[str, Any], reviewable: frozenset[str]) -> bool:
+    """Whether approve() accepts this recorded check, given reviewable_checks().
+
+    A stored decision or case keeps the flag of the version and the settings that wrote it, so
+    readers ask here instead of trusting it.
     """
-    return bool(check.get("overridable")) and check.get("code") in OVERRIDABLE_CHECKS
+    return bool(check.get("overridable")) and check.get("code") in reviewable
 
 
 #: Risk signals that are notes only. A passed advisory check never opens a case, an alert or an

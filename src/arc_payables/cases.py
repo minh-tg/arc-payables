@@ -20,7 +20,6 @@ from typing import Any
 
 from .alerting import WARNING, Alert
 from .domain import InvoiceRecord
-from .policy import OVERRIDABLE_CHECKS
 
 OPEN = "open"
 CLEARED = "cleared"
@@ -161,19 +160,35 @@ def _after(refs: Any, prefix: str) -> str | None:
     return None
 
 
-def case_payload(row: dict[str, Any], items: list[dict[str, Any]], events: list[dict[str, Any]]) -> dict[str, Any]:
+def current_items(items: list[dict[str, Any]], reviewable: frozenset[str]) -> list[dict[str, Any]]:
+    """Stored items by today's rule: a review approve() would refuse is not offered as one.
+
+    An item keeps the version and the settings it was stored under, and an unchanged case is not
+    stored again, so whoever shows items reads them through here.
+    """
+    return [
+        {**item, "fix": SOURCE_RECORD} if item["fix"] == HUMAN_REVIEW and item["check_code"] not in reviewable else item
+        for item in items
+    ]
+
+
+def case_payload(
+    row: dict[str, Any], items: list[dict[str, Any]], events: list[dict[str, Any]], *, rejected: bool = False
+) -> dict[str, Any]:
     """The case as the API returns it. Only these fields, so the console has one shape to read."""
     draft_json = row.get("draft_json")
     return {
         "invoice_id": row["invoice_id"],
         "status": row["status"],
+        # The worker leaves a rejected invoice alone, so its case waits for a person and not for a recheck.
+        "rejected": rejected,
         "opened_at": row["opened_at"],
         "last_checked_at": row["last_checked_at"],
         "items": [
             {
                 "check_code": item["check_code"],
                 "detail": item["detail"],
-                "fix": _fix(item),
+                "fix": item["fix"],
                 "source_type": item["source_type"],
                 "source_id": item["source_id"],
                 "owner_role": item["owner_role"],
@@ -181,20 +196,16 @@ def case_payload(row: dict[str, Any], items: list[dict[str, Any]], events: list[
             for item in items
         ],
         # A draft stored by an older version can still ask for a flagged supplier's record to be
-        # corrected, and an unchanged case keeps its draft, so the rule applies on reading too.
-        "draft": json.loads(draft_json) if draft_json and not _screening_flagged(items) else None,
+        # corrected, and an unchanged case keeps its draft, so the rule applies on reading too. A draft
+        # asks for a correction so that the next check passes, and a rejected invoice has no next check.
+        "draft": json.loads(draft_json) if draft_json and not rejected and not _screening_flagged(items) else None,
         "events": [{"type": event["type"], "at": event["at"], "detail": event["detail"]} for event in events],
     }
 
 
 def _screening_flagged(items: list[dict[str, Any]]) -> bool:
     """Whether a sanctions match nobody may approve is among the items."""
-    return any(item["check_code"] == "screening_flagged" and _fix(item) != HUMAN_REVIEW for item in items)
-
-
-def _fix(item: dict[str, Any]) -> str:
-    """Who can act on a stored item, leaving out reviews approve() would refuse."""
-    return HUMAN_REVIEW if item["fix"] == HUMAN_REVIEW and item["check_code"] in OVERRIDABLE_CHECKS else SOURCE_RECORD
+    return any(item["check_code"] == "screening_flagged" and item["fix"] != HUMAN_REVIEW for item in items)
 
 
 def _split(items: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
@@ -202,8 +213,8 @@ def _split(items: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[dict
 
     A match is not a record to correct. Where a deployment lets a reviewer accept one, it is a review.
     """
-    reviews = [item for item in items if _fix(item) == HUMAN_REVIEW]
-    rest = [item for item in items if _fix(item) == SOURCE_RECORD]
+    reviews = [item for item in items if item["fix"] == HUMAN_REVIEW]
+    rest = [item for item in items if item["fix"] == SOURCE_RECORD]
     matches = [item for item in rest if item["check_code"] == "screening_flagged"]
     return [item for item in rest if item not in matches], reviews, matches
 
@@ -301,7 +312,7 @@ def case_summary(row: dict[str, Any], items: list[dict[str, Any]]) -> dict[str, 
     }
 
 
-def add_case_summaries(store: Any, body: dict[str, Any]) -> dict[str, Any]:
+def add_case_summaries(workflow: Any, body: dict[str, Any]) -> dict[str, Any]:
     """Attach the case counts to every attention row that lists invoices.
 
     The attention builder reads the snapshot and knows nothing about cases, so the summary is added
@@ -309,8 +320,8 @@ def add_case_summaries(store: Any, body: dict[str, Any]) -> dict[str, Any]:
     """
     for item in body.get("items", []):
         for row in (item.get("detail") or {}).get("invoices") or []:
-            case = store.case_row(row["invoice_id"])
-            row["case"] = case_summary(case, store.case_items(row["invoice_id"])) if case else None
+            case = workflow.store.case_row(row["invoice_id"])
+            row["case"] = case_summary(case, workflow.case_items(row["invoice_id"])) if case else None
     return body
 
 
@@ -339,7 +350,8 @@ def case_alert(case: dict[str, Any], items: list[dict[str, Any]], invoice_number
             "invoice_number": invoice_number,
             "items": [{"check_code": item["check_code"], "source_id": item["source_id"]} for item in items],
         },
-        key=f"exception_case:{case['invoice_id']}",
+        # Its own key, or a sink that sends each key once an hour drops it as a repeat of the last request.
+        key=f"exception_case:{case['invoice_id']}" + (":do_not_pay" if matches else ""),
     )
 
 
