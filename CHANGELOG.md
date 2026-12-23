@@ -57,7 +57,7 @@ a release renames that section to the new version.
   reopens their cases and sends the alert.
 - A payment that was refused because the evidence had changed left the invoice without an exception
   case, so no alert was sent. It now opens one, as an evaluation does.
-- A rejected invoice stays rejected until a person evaluates it again or approves it. The invoice
+- A rejected invoice stays rejected until someone approves it or asks to evaluate it again. The invoice
   page says so, and the payment plan and the forecast list it as rejected, not as payable. The worker used to evaluate it
   as soon as its evidence changed, which could make it payable again and, with automatic payments on,
   pay it.

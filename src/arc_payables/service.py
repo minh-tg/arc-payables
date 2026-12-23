@@ -469,7 +469,7 @@ class APWorkflow:
         position = self.store.review_position(invoice_id)
         case = self.store.case_row(invoice_id)
         if self.rejected(invoice_id):
-            # Only a person asking to evaluate it again reopens a rejection. Doing it here could make the
+            # Only a request to evaluate or approve it reopens a rejection. Doing it here could make the
             # invoice payable, and an automatic payment would follow without anyone having agreed to it.
             closed = self.store.get_payment(invoice_id) or {}
             if closed.get("needs_evaluation") and closed.get("state") == WorkflowState.FAILED.value:

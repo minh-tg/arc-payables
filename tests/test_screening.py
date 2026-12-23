@@ -1088,6 +1088,30 @@ def test_a_rejected_case_is_not_stamped_as_rechecked():
         assert case["last_checked_at"] == checked
 
 
+def test_rejected_cases_do_not_use_up_the_pass_before_other_open_cases():
+    from dataclasses import replace
+
+    from arc_payables import worker
+
+    with TemporaryDirectory() as tmp:
+        settings, store, payment, workflow, rejected_id = _reviewable_match(tmp)
+        workflow.approve(rejected_id, REJECTION)
+        first = store.get_invoice(rejected_id)
+        payable = store.get_fixture("erp_payable", first.purchase_invoice_id)
+        store.seed_fixture("erp_payable", "PINV-OTHER", {**payable, "invoice_number": "OTHER-1"})
+        other, _ = workflow.import_invoice("PINV-OTHER", "import-other")
+        store.update_invoice_record(replace(other, supplier_id=first.supplier_id), "TEST_SETUP")
+        workflow.evaluate(other.id)
+        assert [row["invoice_id"] for row in store.open_case_rows()] == [rejected_id, other.id]
+        before = store.case_row(other.id)["last_checked_at"]
+
+        report = worker.run_pass(workflow, rescreen=False, max_actions=1)
+
+        (step,) = [step for step in report.steps if step.name == "cases"]
+        assert (step.examined, step.detail.get("deferred")) == (1, None)
+        assert store.case_row(other.id)["last_checked_at"] != before
+
+
 def test_a_slow_recheck_does_not_replace_a_newer_decision(monkeypatch):
     """Both end escalated and nobody reviewed anything, so only the decision itself tells them apart."""
     with TemporaryDirectory() as tmp:

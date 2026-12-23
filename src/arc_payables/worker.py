@@ -305,7 +305,12 @@ def _recheck_cases(
         # These can have no open case to find them by, such as a match accepted before the policy changed. They
         # go first: every open case uses up the pass's actions, changed or not, and these are one-offs.
         to_check = workflow.invoices_to_catch_up()
-        to_check += [row["invoice_id"] for row in workflow.store.open_case_rows() if row["invoice_id"] not in to_check]
+        # A rejected invoice is not evaluated here, so its case must not take an action from one that is.
+        to_check += [
+            row["invoice_id"]
+            for row in workflow.store.open_case_rows()
+            if row["invoice_id"] not in to_check and not workflow.rejected(row["invoice_id"])
+        ]
     except Exception as exc:
         step.error = _bounded(exc)
         step.failed += 1
