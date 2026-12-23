@@ -143,7 +143,8 @@ async function renderQueue(root) {
           ? h('a', { class: 'btn', href: `#/invoice/${encodeURIComponent(invoice.id)}` }, 'View payment')
           : rejected
           ? h('a', { class: 'btn', href: `#/invoice/${encodeURIComponent(invoice.id)}` }, 'Open rejected')
-          : ['RECEIVED', 'EVIDENCE_CHECKING'].includes(state)
+          // Without a payment, NEEDS_RECONCILIATION means the evaluation itself failed and can be tried again.
+          : ['RECEIVED', 'EVIDENCE_CHECKING', 'NEEDS_RECONCILIATION'].includes(state)
           ? can('operate')
             ? actionButton('Evaluate', () => evaluate(invoice.id), feedback)
             : h('span', { class: 'muted' }, 'Operator role required')

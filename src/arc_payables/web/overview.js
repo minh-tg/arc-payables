@@ -31,19 +31,24 @@ function activityLines(status) {
 
 // The limits themselves, on the first screen. A cap of 0 is switched off in the contract, so it is not listed.
 function contractLimits(caps, deployment) {
-  const limits = caps
-    ? [
+  let text;
+  if (caps) {
+    const period = `${caps.epoch_days} ${caps.epoch_days === 1 ? 'day' : 'days'}`;
+    text = [
       caps.per_payment ? `${money(caps.per_payment)} per payment` : null,
-      caps.epoch ? `${money(caps.epoch)} every ${caps.epoch_days} ${caps.epoch_days === 1 ? 'day' : 'days'}` : null,
-      caps.recipient_epoch ? `${money(caps.recipient_epoch)} per recipient in that time` : null,
-    ].filter(Boolean).join(' · ')
-    : null;
+      caps.epoch ? `${money(caps.epoch)} every ${period}` : null,
+      caps.recipient_epoch ? `${money(caps.recipient_epoch)} per recipient every ${period}` : null,
+    ].filter(Boolean).join(' · ') || 'None are switched on, so the contract does not limit what is paid.';
+  } else if (deployment?.payment_provider === 'mock') {
+    text = 'This demo has no contract. A live deployment shows its limits per payment, per period and per recipient here.';
+  } else if (deployment?.payment_provider === 'circle') {
+    text = ['Not shown here for Circle yet. The live checks in ', h('a', { href: '#/setup' }, 'Setup'), ' read them from the contract.'];
+  } else {
+    text = 'They could not be read. Refresh to try again.';
+  }
   return h('p', { class: 'contract-limits' },
     h('strong', {}, 'Contract limits '),
-    limits
-      || (deployment?.payment_provider === 'mock'
-        ? 'This demo has no contract. A live deployment shows its limits per payment, per period and per recipient here.'
-        : 'They could not be read. Refresh to try again.'),
+    text,
     caps?.paused ? badge('Payments paused', 'bad') : null,
   );
 }
