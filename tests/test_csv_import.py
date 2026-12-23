@@ -601,3 +601,11 @@ def test_a_part_that_is_left_out_is_not_written_as_null(tmp_path):
     result = subprocess.run([NODE, str(script)], capture_output=True, text=True, timeout=15)
     assert result.returncode == 0, result.stderr
     assert re.findall(r"replaceChildren\([^)]", source) == ["replaceChildren(."], "only fill() passes children"
+
+
+def test_two_spellings_of_a_number_are_refused_with_a_future_invoice_date_too(empty):
+    header, day = "invoice_number,supplier,amount,due_date,invoice_date\n", date.today() + timedelta(days=1)
+    rows = [f"{number},N,1.00,{day},{day}\n" for number in ("A-1", "A1")]
+    assert _problems(empty, header + "".join(rows)) == [(3, "invoice_number")]
+    _import(empty, header + rows[0])
+    assert _problems(empty, header + rows[1]) == [(2, "invoice_number")]

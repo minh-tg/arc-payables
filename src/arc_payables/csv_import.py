@@ -273,7 +273,7 @@ def plan_import(
     on_record = store.list_fixtures("supplier")
 
     def recent(day: date) -> bool:
-        return 0 <= (today - day).days <= duplicate_window_days
+        return (today - day).days <= duplicate_window_days
 
     payables = store.list_fixtures("erp_payable")
     still_open = set(accounting.list_open_payables())
