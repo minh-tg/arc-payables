@@ -853,6 +853,26 @@ def test_entries_are_booked_on_the_sites_calendar_whatever_this_server_uses(answ
     assert fee_entries["JV-1"]["posting_date"] == booked
 
 
+@pytest.mark.parametrize("status", [429, 502, 503, 504])
+def test_a_busy_site_delays_the_entry_instead_of_dating_it_wrong(status):
+    entries: dict[str, dict] = {}
+    counters = {"create": 0, "submit": 0, "fee_create": 0}
+    ledger = _payment_handler(entries, counters)
+    zone = [httpx.Response(status, json={}), httpx.Response(200, json={"message": {"time_zone": "Asia/Tokyo"}})]
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return zone.pop(0) if _path(request).endswith("get_time_zone") else ledger(request)
+
+    connector = FrappeAccountingConnector(_settings(), httpx.Client(transport=httpx.MockTransport(handler)))
+    settled = date(2026, 10, 31), datetime(2026, 10, 31, 20, tzinfo=UTC)
+    with pytest.raises(FrappeAdapterError):
+        connector.create_payment_entry(_invoice(), "0x" + "ab" * 32, _mapping(), settled[0], settled_at=settled[1])
+    assert counters["create"] == 0
+
+    connector.create_payment_entry(_invoice(), "0x" + "ab" * 32, _mapping(), settled[0], settled_at=settled[1])
+    assert entries["PE-1"]["posting_date"] == "2026-11-01"
+
+
 def test_a_failed_zone_lookup_is_not_remembered(monkeypatch):
     connector = FrappeAccountingConnector(_settings())
     answers = [FrappeAdapterError(404, "REST request"), {"message": {"time_zone": "Asia/Tokyo"}}]

@@ -137,9 +137,10 @@ def local_day(value: object) -> date | None:
     """
     try:
         moment = datetime.fromisoformat(str(value).strip())
-    except ValueError:
+        return (moment.astimezone() if moment.tzinfo else moment).date()
+    except (ValueError, OverflowError):
+        # The first and last representable days have no neighbour to move to in another time zone.
         return None
-    return (moment.astimezone() if moment.tzinfo else moment).date()
 
 
 def usdc_to_units(value: Decimal | str | int) -> int:

@@ -567,13 +567,14 @@ class FrappeAccountingConnector:
         """The site's time zone, or None when ERPNext does not state one this server knows.
 
         Asked for every entry, because an answer kept for the life of the process could be a passing error.
-        The money has already moved, so an answer that is no use must not stop the entry: the write that
-        follows decides that. Only an unreachable site raises, as that write would.
+        A site that is unreachable or busy raises, and the entry is retried, because a submitted entry keeps
+        its date. Any other answer that is no use may never change, and must not stop the entry for good: the
+        money has already moved.
         """
         try:
             message = self._request("GET", "/api/method/frappe.client.get_time_zone").get("message")
         except FrappeAdapterError as exc:
-            if exc.status_code is None:
+            if exc.status_code is None or exc.status_code in {429, 502, 503, 504}:
                 raise
             message = None
         name = message.get("time_zone") if isinstance(message, dict) else message

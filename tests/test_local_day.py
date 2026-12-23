@@ -47,6 +47,15 @@ def test_what_is_not_a_date_has_no_day(value):
     assert local_day(value) is None
 
 
+@pytest.mark.parametrize(
+    "name,moment", [(FAR_WEST, "0001-01-01T00:00:00+00:00"), (FAR_EAST, "9999-12-31T23:00:00+00:00")]
+)
+def test_a_moment_at_the_edge_of_the_calendar_has_no_day(zone, name, moment):
+    """An accounting system can send the first day there is for a date nobody set."""
+    zone(name)
+    assert local_day(moment) is None
+
+
 @pytest.mark.parametrize("name", [FAR_WEST, "UTC", FAR_EAST])
 def test_payments_settled_just_now_count_as_history_in_every_time_zone(zone, name, tmp_path):
     """At any hour, one of the two far zones is on another day than UTC."""
