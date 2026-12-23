@@ -42,6 +42,7 @@ from pathlib import Path
 from typing import Any
 
 from .security import recover_digest_signer
+from .store import SQLiteEvidenceStore
 
 MANIFEST_SUFFIX = ".manifest.json"
 BACKUP_SUFFIX = ".sqlite3"
@@ -126,7 +127,8 @@ def _audit_self_consistency(connection: sqlite3.Connection) -> dict[str, Any]:
     """
     try:
         rows = connection.execute(
-            "SELECT id,prev_hash,event_hash,signature,signer FROM audit_events ORDER BY id"
+            "SELECT id,invoice_id,event_type,state,payload_json,created_at,prev_hash,event_hash,signature,signer "
+            "FROM audit_events ORDER BY id"
         ).fetchall()
     except sqlite3.Error as exc:
         return {"ok": False, "reason": f"audit_events unreadable: {type(exc).__name__}"}
@@ -140,8 +142,9 @@ def _audit_self_consistency(connection: sqlite3.Connection) -> dict[str, Any]:
                 return {"ok": False, "reason": "entry_is_not_in_the_chain", "first_broken_id": row["id"]}
             continue
         chained = True
-        if row["prev_hash"] != expected_prev:
-            return {"ok": False, "reason": "prev_hash_does_not_match_the_previous_entry", "first_broken_id": row["id"]}
+        problem = SQLiteEvidenceStore._chain_problem(row, expected_prev)
+        if problem:
+            return {"ok": False, "reason": problem, "first_broken_id": row["id"]}
         if row["signature"]:
             signed += 1
             recovered = recover_digest_signer(bytes.fromhex(row["event_hash"][2:]), row["signature"])
