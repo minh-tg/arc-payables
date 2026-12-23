@@ -362,6 +362,7 @@ class SQLiteEvidenceStore:
                     WorkflowState.RECEIVED.value,
                     {
                         "source_document_hash": invoice.source_document_hash,
+                        **({"purchase_invoice_id": invoice.purchase_invoice_id} if invoice.purchase_invoice_id else {}),
                         **({"uploaded_by": uploaded_by} if uploaded_by else {}),
                     },
                 )
@@ -371,14 +372,17 @@ class SQLiteEvidenceStore:
                 connection.rollback()
                 raise
 
-    def invoice_created_with(self, idempotency_key: str) -> InvoiceRecord | None:
-        """The invoice an earlier import with this key created or found, whatever has changed on it since."""
+    def invoices_by_source(self) -> dict[str, str]:
+        """The invoice first created from each payable of the accounting system, by payable id.
+
+        Taken from the audit events, because linking an invoice changes the payable and number on its record.
+        """
         with self._connect() as connection:
-            row = connection.execute(
-                "SELECT resource_id FROM request_idempotency WHERE scope='create_invoice' AND idempotency_key=?",
-                (idempotency_key,),
-            ).fetchone()
-        return self.get_invoice(row["resource_id"]) if row else None
+            rows = connection.execute(
+                "SELECT invoice_id,json_extract(payload_json,'$.purchase_invoice_id') AS payable FROM audit_events "
+                "WHERE event_type='INVOICE_RECEIVED' ORDER BY id DESC"
+            ).fetchall()
+        return {row["payable"]: row["invoice_id"] for row in rows if row["payable"]}
 
     def get_invoice(self, invoice_id: str) -> InvoiceRecord | None:
         with self._connect() as connection:

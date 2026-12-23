@@ -327,6 +327,7 @@ def plan_import(
             similar.setdefault(_invoice_key(item["supplier_id"], item["invoice_number"]), []).append(
                 _Similar(str(item["invoice_number"]), recent(date.fromisoformat(item["invoice_date"])))
             )
+    sources = store.invoices_by_source()
     suppliers: dict[str, _SupplierCells] = {}
     lines: dict[tuple[str, str], int] = {}
     spellings: dict[tuple[str, str], list[_Similar]] = {}
@@ -391,7 +392,7 @@ def plan_import(
         key = _invoice_key(supplier_id, number)
         payable = accounting.payable(external_id)
         # An earlier import can have another number by now, because linking it adopts the number of the payable.
-        earlier = store.invoice_created_with(intake_key(external_id))
+        earlier = store.get_invoice(sources[external_id]) if external_id in sources else None
         invoice = earlier or store.find_invoice_by_number(supplier_id, number)
         this = _Similar(
             number,

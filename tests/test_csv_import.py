@@ -466,17 +466,21 @@ def test_a_non_breaking_space_is_read_as_a_space(empty):
     assert (checked["ready"], {row["supplier"] for row in checked["rows"]}) == (True, {"Contoso Ltd"})
 
 
-@pytest.mark.parametrize("by_worker", [False, True])
-def test_an_invoice_linked_to_another_payable_since_is_not_reported_as_new(empty, by_worker):
+@pytest.mark.parametrize("brought_in_by", ["file", "worker", "console"])
+def test_an_invoice_linked_to_another_payable_since_is_not_reported_as_new(empty, brought_in_by):
     store, workflow = empty["store"], empty["workflow"]
     content = HEADER + f"A,Northwind,1.00,{TODAY},,\n"
-    if by_worker:
+    if brought_in_by == "file":
+        _import(empty, content)
+    else:
+        # The import stopped after its records were written.
         plan = csv_import.plan_import(store, workflow.accounting, content)
         store.seed_fixtures(csv_import._records(workflow.accounting, plan, None))
-        worker.run_pass(workflow, rescreen=False, intake=True)
-        ((invoice, _state),) = store.list_invoices()
-    else:
-        invoice = store.get_invoice(_import(empty, content)["invoice_ids"][0])
+        if brought_in_by == "worker":
+            worker.run_pass(workflow, rescreen=False, intake=True)
+        else:
+            workflow.import_invoice(plan.rows[0].external_id, "a-random-key-of-the-console")
+    ((invoice, _state),) = store.list_invoices()
     payable = store.get_fixture("erp_payable", invoice.purchase_invoice_id)
     store.seed_fixture("erp_payable", "P2", {**payable, "invoice_id": "P2", "invoice_number": "B9"})
     workflow.link_to_purchase_invoice(invoice.id, "P2", "Ana")
