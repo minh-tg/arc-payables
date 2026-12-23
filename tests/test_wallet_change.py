@@ -156,10 +156,10 @@ def test_two_wallets_paid_before_the_order_was_stored_need_a_person(runtime, wal
     [
         ("authorized before the upgrade", None),
         ("and the wallet changed since", "WITHHELD_WALLET_CHANGED"),
-        ("authorized after it, and its review no longer counts", "WITHHELD_CHECKS_FAILED"),
+        ("but its wallet review no longer counts", "WITHHELD_CHECKS_FAILED"),
     ],
 )
-def test_the_upgrade_does_not_withhold_a_payment_authorized_before_it(runtime, case, reason):
+def test_the_upgrade_does_not_withhold_a_payment_authorized_before_it(runtime, monkeypatch, case, reason):
     workflow, store, provider = runtime["workflow"], runtime["store"], runtime["payment"]
     live = _payable(runtime, "PINV-LIVE")
     review = _paid_at_two_wallets_before_the_upgrade(runtime, "the second")
@@ -169,12 +169,13 @@ def test_the_upgrade_does_not_withhold_a_payment_authorized_before_it(runtime, c
     provider.submit_authorized = _unreachable
     workflow.submit_payment(live)
     provider.submit_authorized = send
-    if not case.startswith("authorized after"):
-        store.update_payment(live, {"authorized_at": None}, store.get_payment(live)["state"], "TEST_SETUP")
-    # Before the upgrade nobody had to review this wallet. After it, a reviewer's access can be revoked.
-    with store._connect() as connection:
-        connection.execute("UPDATE invoices SET approval_json=NULL WHERE id=?", (live,))
-        connection.commit()
+    store.update_payment(live, {"authorized_at": None}, store.get_payment(live)["state"], "TEST_SETUP")
+    if "review no longer counts" in case:
+        monkeypatch.setattr(workflow, "_active_approval", lambda _invoice_id: [])  # the reviewer was revoked
+    else:
+        with store._connect() as connection:  # before the upgrade nobody had to review this wallet
+            connection.execute("UPDATE invoices SET approval_json=NULL WHERE id=?", (live,))
+            connection.commit()
     if "wallet changed" in case:
         supplier_id = store.get_invoice(live).supplier_id
         supplier = store.get_fixture("supplier", supplier_id)
