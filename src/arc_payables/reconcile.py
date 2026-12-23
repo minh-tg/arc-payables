@@ -723,18 +723,21 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     settings = get_settings()
-    from .runtime import build_workflow
+    from .store import NetworkMismatch, SQLiteEvidenceStore
 
-    workflow = build_workflow(settings)
+    # Only the database: the report needs no key and no provider, so it also runs when those are gone.
+    store = SQLiteEvidenceStore(settings.database_path)
+    store.initialize()
     try:
+        store.check_network(settings.network.name, settings.network.chain_id, settings.network.label)
         report = reconcile(
-            workflow.store,
+            store,
             settings,
             from_block=args.from_block,
             to_block=args.to_block,
             lookback_blocks=args.lookback_blocks,
         )
-    except ReconciliationUnavailable as exc:
+    except (NetworkMismatch, ReconciliationUnavailable) as exc:
         print(f"FAIL  {exc}", file=sys.stderr)
         return 2
     if args.json:

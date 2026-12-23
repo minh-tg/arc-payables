@@ -105,6 +105,11 @@ by the factory outright. It exists to make "this is not a real HSM" explicit rat
 a configuration rule, not a claim of production readiness: the other production gates below still
 apply, and nothing here enables mainnet.
 
+The same key signs the audit history. Set it before the first invoice: entries written without a key
+stay unsigned, and `GET /audit/verify` fails on them with `signature_is_missing` once a key is
+configured. Until then it reports `signature_anchor: not_configured`. A history that is already signed is
+never continued without a key: the service refuses to start.
+
 ## Rotation and compromise recovery
 
 `policySigner` is immutable in the guard, so **rotating the policy key requires deploying a new

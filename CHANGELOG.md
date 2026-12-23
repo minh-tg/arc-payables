@@ -16,6 +16,13 @@ a release renames that section to the new version.
   before this version reports `signature_is_missing` and raises the `audit_chain_broken` alert, and its
   backups fail if the command ran after other entries were written. Start those deployments with a new
   database.
+- With `PAYMENT_PROVIDER=circle` or `local` and incomplete payment settings, earlier versions signed the
+  history with the public key of the demo. Those entries fail `GET /audit/verify` with
+  `signature_is_not_from_the_configured_signer` once your own key is configured, so start such a deployment
+  with a new database and set `PERMIT_SIGNING_PRIVATE_KEY`, or the PKCS#11 settings, before the first invoice.
+- The service no longer starts with these providers when its history is signed, or
+  `PERMIT_SIGNING_RETIRED_ADDRESSES` is set, and no signing key is configured. It also no longer starts with a
+  signing key it cannot use, even if other payment settings are still missing. The error names the setting.
 - `POST /invoices/{id}/evaluate` and `/link` answer 409 `rejected_by_reviewer` for an invoice a reviewer
   rejected. Taking a rejection back now needs a reviewer: `POST /invoices/{id}/reopen` with a `note`, and
   the approval token or the approver role. It evaluates the invoice and accepts no exception.
@@ -63,6 +70,14 @@ a release renames that section to the new version.
 
 ### Fixed
 
+- `arc-payables-reconcile` set up the payment provider and the signing key although it only reads. It now needs
+  the database and the RPC endpoint only, so it also runs after a key was lost or withdrawn. A database of
+  another Arc network exits with 2 instead of 1, the code for a disagreement between the books and the chain.
+- A deployment set up for real payments but with a payment setting missing signed its history with the public
+  key of the demo, even when its own signing key was set. Anyone can sign with that key, so
+  `GET /audit/verify` confirmed entries that anyone with access to the database could have written. The
+  history is now signed with the configured key. Without one it stays unsigned, and the check reports
+  `signed: 0` and `signature_anchor: not_configured`.
 - With 1,000 sign-ins waiting to be finished, `/auth/login` answered with a bare 500. It now answers 503 with
   the code `login_capacity` and says to try again in a few minutes.
 - The README and the docs said a compromised server could not spend past the guard's caps. The caps only

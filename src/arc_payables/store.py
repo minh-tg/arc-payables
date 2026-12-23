@@ -1337,6 +1337,11 @@ class SQLiteEvidenceStore:
             "reason": None,
         }
 
+    def has_signed_entries(self) -> bool:
+        with self._connect() as connection:
+            row = connection.execute("SELECT 1 FROM audit_events WHERE signature IS NOT NULL LIMIT 1").fetchone()
+        return row is not None
+
     def audit_head(self) -> str:
         with self._connect() as connection:
             row = connection.execute("SELECT event_hash FROM audit_events ORDER BY id DESC LIMIT 1").fetchone()

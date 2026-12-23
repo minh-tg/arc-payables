@@ -17,7 +17,7 @@ from .mock_adapters import MockPaymentProvider
 from .policy import DeterministicPolicy
 from .ports import CurrencyConverter
 from .screening import build_screening_provider
-from .security import EIP712PermitSigner, build_permit_signer
+from .security import EIP712PermitSigner, SignerBackendUnavailable, build_permit_signer
 from .service import APWorkflow
 from .settings import Settings
 from .store import SQLiteEvidenceStore
@@ -40,6 +40,26 @@ class DisabledPaymentProvider:
 
     def submit_authorized(self, payment, on_transaction=None):
         raise RuntimeError("Circle payment configuration is incomplete")
+
+
+class MissingPermitSigner:
+    """Stands in while no policy signing key is configured. It signs nothing."""
+
+    address = ""
+
+    def sign(self, permit) -> str:
+        raise SignerBackendUnavailable("No policy signing key is configured.")
+
+    def verify(self, permit, signature: str) -> bool:
+        return False
+
+    def sign_digest(self, digest: bytes) -> str:
+        raise SignerBackendUnavailable("No policy signing key is configured.")
+
+
+#: Public, test-only key: default mock API and worker processes must share an audit key across restarts.
+#: Anyone can sign with it, so a deployment set up for real payments never uses it.
+MOCK_SIGNING_KEY = "0x" + "01".zfill(64)
 
 
 def build_workflow(
@@ -82,15 +102,14 @@ def build_workflow(
             else:
                 payment_provider = DisabledPaymentProvider()
         else:
-            # Public, test-only key: default mock API/worker processes must share an
-            # audit anchor across restarts. Never used to construct a live provider.
-            mock_signer = signer or EIP712PermitSigner("0x" + "01".zfill(64))
-            payment_provider = MockPaymentProvider(store, signer=mock_signer)
+            payment_provider = MockPaymentProvider(store, signer=signer or EIP712PermitSigner(MOCK_SIGNING_KEY))
     if signer is None:
         signer = getattr(payment_provider, "signer", None)
-    if signer is None:
-        # A throwaway signer keeps the non-payment demo constructible; it cannot authorize a payment.
-        signer = EIP712PermitSigner("0x" + "01".zfill(64))
+    if signer is None and settings.payment_provider == "mock":
+        signer = EIP712PermitSigner(MOCK_SIGNING_KEY)
+    elif signer is None and settings.policy_signing_configured:
+        # Other payment settings are missing, so nothing can be paid yet. The history is signed all the same.
+        signer = build_permit_signer(settings)
 
     retired = tuple(getattr(settings, "permit_signing_retired_addresses", ()) or ())
     if settings.payment_provider == "mock" and not retired:
@@ -98,6 +117,13 @@ def build_workflow(
             "0x1adA8458F97B5C14Ed9bd348befaf5028F444249",
             "0x05126eA45959249eA33ef8998EB71698c01ABd2b",
         )
+    if signer is None and (retired or store.has_signed_entries()):
+        # Unsigned entries after signed ones break the audit check and every later backup for good.
+        raise SignerBackendUnavailable(
+            "The audit history is signed, but no signing key is configured. Set PERMIT_SIGNING_PRIVATE_KEY or the "
+            "PKCS#11 settings, or start with a new DATABASE_PATH and without PERMIT_SIGNING_RETIRED_ADDRESSES."
+        )
+    # Without a key the entries stay unsigned, and the audit check reports that instead of vouching for them.
     store.set_audit_signer(signer, retired_addresses=retired)
     if converter is None:
         converter = USDCOnlyConverter(
@@ -109,7 +135,7 @@ def build_workflow(
         store,
         accounting,
         payment_provider,
-        signer,
+        signer or MissingPermitSigner(),
         policy,
         settings,
         screener=build_screening_provider(settings, store),

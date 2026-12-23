@@ -120,6 +120,10 @@ def build_permit_signer(settings, private_key: str | None = None) -> PermitSigne
     key = private_key or getattr(settings, "permit_signing_private_key", None)
     if not key:
         raise SignerBackendUnavailable("PERMIT_SIGNING_PRIVATE_KEY is required when SIGNER_BACKEND=env.")
-    signer = EIP712PermitSigner(key)
+    try:
+        signer = EIP712PermitSigner(key)
+    except Exception:
+        # Named without the cause: the library's message may quote part of the value.
+        raise SignerBackendUnavailable("PERMIT_SIGNING_PRIVATE_KEY is not a valid 32-byte hex key.") from None
     _check_pinned_address(settings, signer.address)
     return signer
