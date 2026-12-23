@@ -61,7 +61,8 @@ With no settings the container runs the same mock deployment, and its data is lo
 `deploy/arc-payables/docker-compose.demo.yml` builds the image from source instead.
 
 [docs/demo.md](docs/demo.md) walks through the same flow with curl, and
-[docs/try-it.md](docs/try-it.md) is a 15-minute trial with a feedback form at the end.
+[docs/try-it.md](docs/try-it.md) is a 15-minute trial with a feedback form at the end. It also shows how to
+upload a CSV list of your own invoices, with simulated payments and no accounting system.
 
 ## Run it for real
 
