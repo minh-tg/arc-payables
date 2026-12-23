@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from functools import lru_cache
 from typing import TYPE_CHECKING
 
 from eth_account import Account
@@ -90,8 +91,13 @@ def _check_pinned_address(settings, address: str) -> None:
         )
 
 
+@lru_cache(maxsize=100_000)
 def recover_digest_signer(digest: bytes, signature: str) -> str | None:
-    """Address that signed a 32-byte digest, or None when the signature is unusable."""
+    """Address that signed a 32-byte digest, or None when the signature is unusable.
+
+    One recovery takes milliseconds and the console verifies the whole history on every page, so answers are
+    kept. The answer depends on nothing but the two arguments, and callers compute the digest anew each time.
+    """
     try:
         return Account.recover_message(encode_defunct(primitive=digest), signature=signature)
     except (ValueError, TypeError):
