@@ -48,6 +48,7 @@ from .store import (
     SQLiteEvidenceStore,
     canonical_json,
     invoice_to_dict,
+    payment_progress,
 )
 
 
@@ -926,17 +927,25 @@ class APWorkflow:
                 {"expiry": expiry},
             )
             return self.get_invoice(invoice.id)
-        if not self._screening_still_allows(invoice, payment):
-            # Authorized, never sent, and its supplier no longer passes screening. The permit stays valid until it
-            # expires, so the attempt stays unresolved, and the expiry branch above closes it.
-            self._update_payment(
-                invoice.id,
-                payment,
-                {"confirmation_status": "UNCERTAIN", "failure_code": "SCREENING_NOT_CLEARED"},
-                WorkflowState.NEEDS_RECONCILIATION.value,
-                "PERMIT_WITHHELD_FOR_SCREENING",
-                {"expiry": expiry},
-            )
+        allowed = self._screening_still_allows(invoice, payment)
+        # That took a few requests. If another one moved the payment on meanwhile, its answer stands.
+        latest = self.store.get_payment(invoice.id)
+        if latest is None or payment_progress(latest) != payment_progress(payment):
+            return self.get_invoice(invoice.id)
+        if not allowed:
+            # Authorized, never sent, and its supplier no longer passes screening. The permit stays valid
+            # until it expires, so the attempt stays unresolved, and the expiry branch above closes it.
+            try:
+                self.store.update_payment(
+                    invoice.id,
+                    {"confirmation_status": "UNCERTAIN", "failure_code": "SCREENING_NOT_CLEARED"},
+                    WorkflowState.NEEDS_RECONCILIATION.value,
+                    "PERMIT_WITHHELD_FOR_SCREENING",
+                    {"expiry": expiry},
+                    unchanged_since=payment,
+                )
+            except PaymentAttemptChanged:
+                pass
             return self.get_invoice(invoice.id)
         return self._send_existing_permit(invoice, payment)
 
@@ -952,7 +961,13 @@ class APWorkflow:
             context = self._load_context(invoice)
             # The recommendation only chooses between actions; the checks do not depend on it.
             neutral = AgentRecommendation(DecisionAction.ESCALATE.value, "Screening before a resend.", ())
-            decision = self._decide(invoice, context, neutral, self._active_approval(invoice.id))
+            # Without its reserve waiver the approval is bound to what the reviewer judged, not to the exact
+            # balance, which the attempt itself may have changed by paying for gas.
+            approvals = [
+                {**item, "acknowledged_checks": [c for c in item["acknowledged_checks"] if c != "cash_reserve"]}
+                for item in self._active_approval(invoice.id) or []
+            ]
+            decision = self._decide(invoice, context, neutral, approvals)
         except Exception:
             return False
         supplier = context["accounting"].supplier

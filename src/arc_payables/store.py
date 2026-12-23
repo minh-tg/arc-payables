@@ -126,6 +126,14 @@ class PaymentAttemptChanged(ValueError):
     """The invoice's live payment is no longer the attempt a write was about."""
 
 
+def payment_progress(payment: dict) -> tuple:
+    """What changes when a payment is sent, confirmed or recorded in the ledger."""
+    return tuple(
+        payment.get(key)
+        for key in ("payment_id", "state", "confirmation_status", "provider_transaction_id", "transaction_hash")
+    )
+
+
 class DuplicateInvoiceNumber(ValueError):
     """Raised when a supplier invoice number is already used by another invoice."""
 
@@ -916,7 +924,10 @@ class SQLiteEvidenceStore:
         payload: dict | None = None,
         *,
         expected_payment_id: str | None = None,
+        unchanged_since: dict | None = None,
     ) -> None:
+        """Merge `updates` into the invoice's payment. `unchanged_since` is the payment as the caller read
+        it: the write is refused if another request has moved that payment on in the meantime."""
         with self._connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
             try:
@@ -929,6 +940,8 @@ class SQLiteEvidenceStore:
                     # Another request replaced the attempt this write was about.
                     raise PaymentAttemptChanged("The invoice's payment attempt changed before this update")
                 record = json.loads(row["record_json"])
+                if unchanged_since is not None and payment_progress(record) != payment_progress(unchanged_since):
+                    raise PaymentAttemptChanged("Another request moved this payment on before this update")
                 record.update(updates)
                 record["state"] = state
                 connection.execute(

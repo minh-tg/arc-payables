@@ -587,6 +587,67 @@ def test_an_unsent_payment_is_withheld_when_the_supplier_has_a_new_wallet():
         assert store.get_payment(invoice_id)["failure_code"] == "SCREENING_NOT_CLEARED"
 
 
+def test_a_changed_balance_does_not_void_an_accepted_screening_exception_before_a_resend():
+    """A reserve waiver ties an approval to the exact balance, and a failed attempt can spend gas."""
+    from dataclasses import replace
+
+    with TemporaryDirectory() as tmp:
+        settings, store, payment, workflow, invoice_id = _workflow(tmp, _result(ScreeningStatus.UNAVAILABLE))
+        settings.min_reserve_usdc = Decimal("1000000")
+        workflow.evaluate(invoice_id)
+        accepted = {**ACCEPT_MATCH, "acknowledged_checks": ["cash_reserve", "screening_unavailable"]}
+        workflow.approve(invoice_id, accepted)
+        sent = _authorize_without_sending(workflow, payment, invoice_id)
+        balance = payment.get_balance
+        payment.get_balance = lambda: replace(balance(), balance_units=balance().balance_units - 1)
+
+        workflow.submit_payment(invoice_id)
+
+        assert payment.submission_calls == sent + 1
+
+
+@pytest.mark.parametrize(
+    ("screens", "settles"),
+    [
+        (ScreeningStatus.CLEAR, "during the check"),
+        (ScreeningStatus.FLAGGED, "during the check"),
+        (ScreeningStatus.FLAGGED, "just before the write"),
+    ],
+)
+def test_a_payment_that_settles_while_a_resend_is_checked_keeps_its_result(screens, settles, monkeypatch):
+    with TemporaryDirectory() as tmp:
+        settings, store, payment, workflow, invoice_id = _workflow(tmp, _result(ScreeningStatus.CLEAR))
+        workflow.evaluate(invoice_id)
+        sent = _authorize_without_sending(workflow, payment, invoice_id)
+        workflow.screener = _StubScreener(_result(screens))
+
+        def settle():
+            store.update_payment(
+                invoice_id,
+                {"confirmation_status": "CONFIRMED", "transaction_hash": "0x" + "ab" * 32},
+                "ERP_RECORDED",
+                "TEST_SETTLED",
+            )
+
+        if settles == "during the check":
+            real = workflow._load_context
+            monkeypatch.setattr(workflow, "_load_context", lambda invoice: (settle(), real(invoice))[1])
+        else:
+            write = store.update_payment
+
+            def late(*args, **kwargs):
+                monkeypatch.setattr(store, "update_payment", write)
+                settle()
+                return write(*args, **kwargs)
+
+            monkeypatch.setattr(store, "update_payment", late)
+        workflow.submit_payment(invoice_id)
+
+        assert store.get_payment(invoice_id)["confirmation_status"] == "CONFIRMED"
+        assert store.get_state(invoice_id) == "ERP_RECORDED"
+        assert payment.submission_calls == sent
+
+
 @pytest.mark.parametrize("opened_for", ["another check, after the match was accepted", "an unclear result"])
 def test_a_case_open_for_something_else_alerts_when_a_match_starts_to_block(opened_for):
     from arc_payables import worker
