@@ -654,3 +654,33 @@ def test_a_screening_result_on_the_supplier_itself_goes_to_its_first_wallet(empt
     checks = empty["store"].get_decision(invoice_id)["policy_checks"]
     failing = {check["code"] for check in checks if not check["passed"]}
     assert any(code.startswith("screening") for code in failing) is (status != "CLEAR"), failing
+
+
+@pytest.mark.parametrize(
+    "own,on_wallet,expected",
+    [
+        ("FLAGGED", None, "FLAGGED"),
+        ("FLAGGED", "CLEAR", "FLAGGED"),
+        (None, None, "UNAVAILABLE"),
+        ("CLEAR", "CLEAR", "CLEAR"),
+    ],
+)
+@pytest.mark.parametrize("new_wallet", [WALLET, OTHER_WALLET])
+def test_the_worst_screening_result_of_a_supplier_counts(empty, own, on_wallet, expected, new_wallet):
+    store = empty["store"]
+    record = {"id": "SUP-F", "name": "Known Ltd", "approved_wallet": WALLET, "wallet_verified": False}
+    store.seed_fixture("supplier", "SUP-F", record | ({"screening": own} if own else {}))
+    if on_wallet:
+        store.seed_fixture("screening", WALLET, {"status": on_wallet})
+    _import(empty, HEADER + f"A,Known Ltd,1.00,{TODAY},{new_wallet},yes\n")
+    assert store.get_fixture("screening", new_wallet)["status"] == expected
+
+
+def test_an_exact_supplier_id_is_never_taken_for_another_one(empty):
+    for supplier_id, wallet in (("SUP-A", WALLET), ("sup-a", OTHER_WALLET)):
+        record = {"id": supplier_id, "name": f"Name {wallet[-1]}", "approved_wallet": wallet, "wallet_verified": True}
+        empty["store"].seed_fixture("supplier", supplier_id, record)
+    for supplier_id, wallet in (("SUP-A", WALLET), ("sup-a", OTHER_WALLET)):
+        (row,) = _check(empty, HEADER + f"A,{supplier_id},1.00,{TODAY},,\n")["rows"]
+        assert row["supplier_wallet"] == wallet
+    assert _problems(empty, HEADER + f"A,Sup-A,1.00,{TODAY},,\n") == [(2, "supplier")]

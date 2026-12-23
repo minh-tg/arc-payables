@@ -215,12 +215,11 @@ def _read(text: str) -> tuple[list[str], list[tuple[int, list[str]]], str]:
 
 
 def _find_supplier(name: str, records: list[dict[str, Any]]) -> tuple[dict[str, Any] | None, bool]:
-    """The supplier on record with this id or name, and whether more than one has the name."""
-    for record in records:
-        if _name_key(str(record["id"])) == _name_key(name):
-            return record, False
-    named = [record for record in records if _name_key(str(record.get("name") or "")) == _name_key(name)]
-    return (named[0] if len(named) == 1 else None), len(named) > 1
+    """The supplier on record with this id or name, and whether more than one matches."""
+    matches = [record for record in records if record["id"] == name]
+    for column in ("id", "name"):
+        matches = matches or [r for r in records if _name_key(str(r.get(column) or "")) == _name_key(name)]
+    return (matches[0] if len(matches) == 1 else None), len(matches) > 1
 
 
 def _text(cells: dict[str, str], column: str, problem) -> str:
@@ -363,7 +362,7 @@ def plan_import(
         verified = _verified(cells["wallet_verified"], problem)
         record, ambiguous = _find_supplier(name, on_record)
         if ambiguous:
-            problem("supplier", "More than one supplier has this name. Use the supplier id.")
+            problem("supplier", "More than one supplier has this name. Use the exact supplier id.")
         if len(plan.problems) > before or due is None:
             continue
 
@@ -515,7 +514,7 @@ def _records(
         ("supplier", key, supplier) for key, supplier in plan.suppliers.items()
     ]
     # Screening is simulated here as well. A new wallet counts as clear, but a result that is not clear stays
-    # on its wallet and follows a supplier to the next one, whoever else uses that.
+    # on its wallet and follows a supplier to the next one, whoever else uses that. The worst of them counts.
     screening: dict[str, dict[str, Any]] = {}
     for supplier in plan.suppliers.values():
         wallet = (supplier["approved_wallet"] or "").lower()
@@ -525,9 +524,9 @@ def _records(
         before = str(on_record.get("approved_wallet") or "").lower()
         results = [screening.get(wallet), store.get_fixture("screening", wallet)]
         if before:
-            results.append(store.get_fixture("screening", before))
-        elif on_record.get("screening"):
-            # Without a wallet, the result on the supplier's own record is the one that counts.
+            # A wallet that was never screened is not clear either.
+            results.append(store.get_fixture("screening", before) or {"status": "UNAVAILABLE"})
+        if on_record.get("screening"):
             results.append({"status": on_record["screening"]})
         screening[wallet] = max((result for result in results if result), key=_severity, default={"status": "CLEAR"})
     records += [("screening", wallet, result) for wallet, result in screening.items()]
