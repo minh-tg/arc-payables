@@ -12,6 +12,7 @@ import json
 from pathlib import Path
 
 import pytest
+from eth_account import Account
 
 from arc_payables.backup import verify_database
 from arc_payables.currency import USDCOnlyConverter
@@ -376,3 +377,51 @@ def test_the_seed_command_refuses_a_database_signed_by_another_key(tmp_path, mon
         seed.main()
     assert "not from a mock deployment" in capsys.readouterr().err
     assert _chain_rows(store) == before
+
+
+def test_each_signature_is_recovered_once_and_a_later_edit_is_still_found(tmp_path, monkeypatch):
+    """The console verifies the whole history on every page, and one recovery takes milliseconds."""
+    store, _, _ = _runtime(tmp_path)
+    recovered = []
+    recover = Account.recover_message
+    monkeypatch.setattr(
+        Account, "recover_message", lambda *args, **kwargs: recovered.append(1) or recover(*args, **kwargs)
+    )
+    first = store.verify_audit_chain()
+    assert first["ok"] and len(recovered) == first["signed"] > 1
+    assert store.verify_audit_chain() == first
+    assert len(recovered) == first["signed"]
+
+    rows = _chain_rows(store)
+    with store._connect() as connection:
+        connection.execute("UPDATE audit_events SET signature=? WHERE id=?", (rows[0]["signature"], rows[1]["id"]))
+    assert store.verify_audit_chain()["reason"] == "signature_is_not_from_the_configured_signer"
+    with store._connect() as connection:
+        connection.execute("UPDATE audit_events SET payload_json='{}' WHERE id=?", (rows[0]["id"],))
+    assert store.verify_audit_chain()["reason"] == "entry_contents_do_not_match_its_hash"
+
+
+@pytest.mark.parametrize(
+    "signature",
+    [
+        "0x" + "00" * 65,
+        "0x" + "ff" * 65,
+        "0x" + "11" * 64 + "63",
+        "0x" + "ff" * 32 + "11" * 32 + "1b",
+        "0x" + "00" * 64 + "1b",
+        "0x1234",
+        "0x",
+        "not hex",
+    ],
+    ids=["zeros", "ones", "bad-v", "large-r", "zero-r-and-s", "short", "empty", "not-hex"],
+)
+def test_a_signature_overwritten_with_garbage_is_reported_not_raised(tmp_path, signature):
+    store, _, _ = _runtime(tmp_path)
+    broken = _chain_rows(store)[1]["id"]
+    with store._connect() as connection:
+        connection.execute("UPDATE audit_events SET signature=? WHERE id=?", (signature, broken))
+
+    result = store.verify_audit_chain()
+    assert (result["ok"], result["first_broken_id"]) == (False, broken)
+    assert result["reason"] == "signature_is_not_from_the_configured_signer"
+    assert verify_database(Path(store.path))["audit"]["ok"] is False

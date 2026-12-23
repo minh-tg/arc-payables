@@ -70,6 +70,13 @@ a release renames that section to the new version.
 
 ### Fixed
 
+- The audit check crashed on some overwritten signatures instead of naming the entry. `GET /audit/verify`, the
+  metrics and the backup check now report it as not signed by the configured key. Checking a payment dossier
+  or a permit with such a signature fails the check instead of crashing too.
+- The console got slower with every audit entry. Each page, and a refresh every 30 seconds, checked all
+  signatures of the history again: 1.4 seconds for 400 entries on a fast computer. The service now keeps the
+  result per signature and still recomputes every hash. Pages also no longer request the same data twice at
+  the same moment.
 - `arc-payables-reconcile` set up the payment provider and the signing key although it only reads. It now needs
   the database and the RPC endpoint only, so it also runs after a key was lost or withdrawn. A database of
   another Arc network exits with 2 instead of 1, the code for a disagreement between the books and the chain.
