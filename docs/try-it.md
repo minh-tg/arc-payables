@@ -31,7 +31,14 @@ stop it with Ctrl-C. You can also use the hosted mock demo at https://arc-payabl
 
 ## Try it with your own invoices
 
-You need no accounting system for this. In Payment queue, open **Add a payable** and choose a CSV file
+You need no accounting system for this. Start the script with reviews on, because most uploaded invoices
+wait for a reviewer:
+
+```
+bash script/manual-readiness-demo.sh --approvals
+```
+
+It prints an approval token. Enter it under **Access keys** in the sidebar. In Payment queue, open **Add a payable** and choose a CSV file
 under **Upload a list of your invoices**. The payments stay simulated.
 
 | Column | Needed | What to write |
@@ -53,13 +60,13 @@ semicolons and tabs all work as separators.
   supplier, and that supplier's unpaid invoices are checked again. It cannot change the amount or a date of an invoice that was imported before.
 - An invoice without a verified wallet is checked but cannot be paid.
 - Most invoices wait for a reviewer, because a list has no purchase orders or receipts to check
-  against. To approve them, set `APPROVAL_TOKEN`.
+  against. Open one, acknowledge the missing documents and approve it, then confirm the payment.
 - The simulated balance is 5,000 USDC, and the default limits hold larger invoices for a reviewer.
 - Wallets from a file count as screened and clear with the default simulated screening.
 
 The upload is off on the hosted demo, where every visitor sees the same records, and wherever
-accounting, payments or screening are real or an external planner is set up. With an API, send `{"content": "<the file>"}` to
-`POST /invoices/csv` to check a file, and add `"confirm": true` to import it.
+accounting, payments or screening are real or an external planner is set up. Over the API, send
+`{"content": "<the file>"}` to `POST /invoices/csv` to check a file, and add `"confirm": true` to import it.
 
 ## Send what you found
 

@@ -18,6 +18,7 @@ LAUNCHER = ROOT / "script/manual-readiness-demo.sh"
     ("args", "screening", "reserve"),
     [
         ([], "fixture", "2000"),
+        (["--approvals"], "fixture", "2000"),
         (["--screening-unavailable"], "unavailable", "2000"),
         (["--high-reserve"], "fixture", "1000000000"),
     ],
@@ -50,14 +51,16 @@ def test_manual_launcher_isolates_credentials_dotenv_and_database(tmp_path, args
             "PERMIT_SIGNING_PRIVATE_KEY": "must-not-be-forwarded",
             "FRAPPE_API_SECRET": "must-not-be-forwarded",
             "ALERT_WEBHOOK_URL": "https://invalid.example",
+            "APPROVAL_TOKEN": "must-not-be-forwarded",
             "PORT": "8099",
         },
     )
     probes = [
         json.loads(line.removeprefix("PROBE=")) for line in result.stdout.splitlines() if line.startswith("PROBE=")
     ]
-    assert len(probes) == (2 if args else 1)
-    if args:
+    seeded = bool(args) and args != ["--approvals"]
+    assert len(probes) == (2 if seeded else 1)
+    if seeded:
         assert probes[0]["args"] == ["run", "--project", str(ROOT), "--frozen", "arc-payables-seed"]
     probe = probes[-1]
     env = probe["env"]
@@ -66,6 +69,8 @@ def test_manual_launcher_isolates_credentials_dotenv_and_database(tmp_path, args
     assert env["SCREENING_PROVIDER"] == screening
     assert env["MIN_RESERVE_USDC"] == reserve
     assert env["DECISION_LAYER"] == "heuristics"
+    assert env["APPROVAL_TOKEN"] == ("trial" if args == ["--approvals"] else "")
+    assert ("Approval token" in result.stdout) is (args == ["--approvals"])
     for key in ("CIRCLE_API_KEY", "PERMIT_SIGNING_PRIVATE_KEY", "FRAPPE_API_SECRET", "ALERT_WEBHOOK_URL"):
         assert key not in env
     assert not probe["dotenv"]
