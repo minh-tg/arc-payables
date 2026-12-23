@@ -548,7 +548,7 @@ def _reconsider(workflow: APWorkflow, step: StepReport, remaining: int, existing
             step.detail["deferred"] = step.detail.get("deferred", 0) + 1
             continue
         try:
-            workflow.evaluate(invoice.id)
+            workflow.evaluate(invoice.id, keep_rejection=True)
             remaining -= 1
             step.acted += 1
             step.detail.setdefault("reconsidered", [])
@@ -631,7 +631,7 @@ def _autopay(workflow: APWorkflow, invoices, remaining: int) -> StepReport:
             if blocked and remaining > 0:
                 remaining -= 1
                 active_invoice_id = blocked.invoice_id
-                workflow.evaluate(blocked.invoice_id)
+                workflow.evaluate(blocked.invoice_id, keep_rejection=True)
                 omitted.add(blocked.invoice_id)
                 step.detail.setdefault("reevaluated", []).append(blocked.invoice_id)
                 finish("invalidated", reason="candidate_no_longer_payable", invoice_id=blocked.invoice_id)
@@ -653,7 +653,7 @@ def _autopay(workflow: APWorkflow, invoices, remaining: int) -> StepReport:
             step.examined += 1
             # Re-evaluate using the normal agent/policy and evidence-bound human approval. In
             # particular the previous invoice's settlement changed the next invoice's evidence.
-            workflow.evaluate(selected.invoice_id)
+            workflow.evaluate(selected.invoice_id, keep_rejection=True)
             fresh = workflow.store.get_decision(selected.invoice_id) or {}
             if (
                 fresh.get("action") != DecisionAction.PAY_NOW.value

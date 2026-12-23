@@ -58,6 +58,7 @@ WITHHELD_SCREENING = "WITHHELD_SCREENING"
 WITHHELD_WALLET_CHANGED = "WITHHELD_WALLET_CHANGED"
 WITHHELD_CHECK_UNAVAILABLE = "WITHHELD_CHECK_UNAVAILABLE"
 WITHHELD_CHECKS_FAILED = "WITHHELD_CHECKS_FAILED"
+WITHHELD_REJECTED = "WITHHELD_REJECTED"
 #: Checks an unsent payment does not have to pass again. When to pay was settled when it was authorized,
 #: and so was the reserve, with this payment's amount counted.
 NOT_ASKED_BEFORE_A_RESEND = {"payment_timing", "cash_reserve", "treasury_fresh"}
@@ -72,6 +73,8 @@ WITHHELD_REASONS = {
     "authorized." + _WITHHELD_OUTLOOK + " The invoice is then checked again with the new wallet.",
     WITHHELD_CHECKS_FAILED: "Do not pay. This payment is on hold, because the invoice or its supplier no longer "
     "passes a check it passed when it was authorized." + _WITHHELD_OUTLOOK + " The invoice then says which check.",
+    WITHHELD_REJECTED: "Do not pay. This payment is on hold, because a reviewer rejected the invoice."
+    + _WITHHELD_OUTLOOK,
     WITHHELD_CHECK_UNAVAILABLE: "This payment is on hold, because the invoice and its supplier could not be checked again. "
     "It is retried until its authorization expires. Check the accounting and screening connections."
     + _WITHHELD_OUTLOOK,
@@ -221,10 +224,19 @@ class APWorkflow:
             ) from exc
         return self.create_invoice(invoice, idempotency_key)
 
-    def evaluate(self, invoice_id: str) -> dict[str, Any]:
+    def evaluate(self, invoice_id: str, *, keep_rejection: bool = False) -> dict[str, Any]:
+        """Evaluate an invoice on fresh evidence.
+
+        A person who asks for it ends an earlier rejection. The worker passes `keep_rejection`, because
+        only a person may do that.
+        """
         invoice = self._invoice_or_404(invoice_id)
+        # Read before the state is touched, so a rejection made from here on is seen as a new one.
+        reviews = self.store.review_position(invoice_id)[1]
+        if keep_rejection and self._rejected(invoice_id):
+            return self.get_invoice(invoice_id)
         self.store.set_state(invoice_id, WorkflowState.EVIDENCE_CHECKING.value, "EVIDENCE_CHECKING_STARTED", {})
-        position = self.store.review_position(invoice_id)
+        position = (WorkflowState.EVIDENCE_CHECKING.value, reviews)
         try:
             context = self._load_context(invoice)
             decision = self._decide_now(invoice, context)
@@ -266,22 +278,41 @@ class APWorkflow:
         self, invoice: InvoiceRecord, decision: Any, context: dict[str, Any], position: tuple[str | None, str | None]
     ) -> None:
         """Store a decision, unless a reviewer rejected the invoice after `position` was read."""
-        try:
-            self._record_decision(invoice, decision, context, unchanged_since=position)
-        except InvoiceMovedOn:
-            reviewed = self.store.review_position(invoice.id)[1] != position[1]
-            if not (reviewed and self._rejected(invoice.id)):
-                self._record_decision(invoice, decision, context)
+        reviews = position[1]
+        while True:
+            try:
+                self._record_decision(invoice, decision, context, unchanged_since=position)
+                return
+            except InvoiceMovedOn:
+                # Read again before asking, so a rejection that lands after the answer refuses the next write.
+                position = self.store.review_position(invoice.id)
+                if self._rejected_since(invoice.id, reviews):
+                    return
 
     def _rejected(self, invoice_id: str) -> bool:
-        """Whether a reviewer's rejection is the last word on this invoice. Evaluating it again ends that."""
-        return self.store.rejection_stands(invoice_id)
+        """Whether a reviewer's rejection is the last word on this invoice.
+
+        A later decision or a later approval ends it. The approval counts at once, because the evaluation
+        that follows it can fail.
+        """
+        approvals = self.store.get_approval(invoice_id) or []
+        return bool(approvals) and not approvals[-1].get("approved") and self.store.rejection_stands(invoice_id)
+
+    def _rejected_since(self, invoice_id: str, reviews: str | None) -> bool:
+        """Whether a rejection arrived after `reviews` was read. If so, the invoice is held again."""
+        state, current = self.store.review_position(invoice_id)
+        if current == reviews or not self._rejected(invoice_id):
+            return False
+        if state == WorkflowState.EVIDENCE_CHECKING.value:
+            # An evaluation started between the rejection and now, and took its place in the state.
+            self.store.set_state(invoice_id, WorkflowState.HELD.value, "REJECTION_KEPT", {})
+        return True
 
     def _evaluation_failed(
         self, invoice_id: str, event: str, error: Exception, position: tuple[str | None, str | None]
     ) -> None:
         """Mark an invoice whose evidence could not be read, unless a reviewer rejected it meanwhile."""
-        if self._rejected(invoice_id) and self.store.review_position(invoice_id)[1] != position[1]:
+        if self._rejected_since(invoice_id, position[1]):
             return
         self.store.set_state(
             invoice_id, WorkflowState.NEEDS_RECONCILIATION.value, event, {"error_type": type(error).__name__}
@@ -443,6 +474,10 @@ class APWorkflow:
             # invoice payable, and an automatic payment would follow without anyone having agreed to it.
             if case is not None and case["status"] == OPEN:
                 self.store.set_case_checked(invoice_id)
+            closed = self.store.get_payment(invoice_id) or {}
+            if closed.get("needs_evaluation") and closed.get("state") == WorkflowState.FAILED.value:
+                # The rejection answers it. Left pending, it would take an action from every pass.
+                self.store.mark_payment_evaluated(invoice_id, closed["payment_id"])
             return {"changed": False, "status": case["status"] if case else None, "action": None}
         stored = self.store.get_decision(invoice_id)
         payment = self.store.get_payment(invoice_id) or {}
@@ -1084,6 +1119,9 @@ class APWorkflow:
             )
             return self.get_invoice(invoice.id)
         withhold = self._reason_to_withhold(invoice, payment)
+        if self._rejected(invoice.id):
+            # Asked last, because the checks take a few requests and a reviewer can decide while they run.
+            withhold = WITHHELD_REJECTED
         decisions = int(payment.get("resume_decisions") or 0) + 1
         try:
             if withhold is not None:

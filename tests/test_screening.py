@@ -1000,6 +1000,110 @@ def test_an_invoice_held_by_a_new_evaluation_is_no_longer_treated_as_rejected():
         assert store.get_state(invoice_id) == "ELIGIBLE"
 
 
+def _withheld_then_rejected(tmp):
+    built = _withheld(tmp)
+    settings, store, payment, workflow, invoice_id = built
+    settings.screening_positive_match_policy = "review"
+    workflow.evaluate(invoice_id)
+    assert store.get_decision(invoice_id)["action"] == "ESCALATE"
+    workflow.approve(invoice_id, REJECTION)
+    return built
+
+
+def test_an_unsent_payment_does_not_go_out_after_its_invoice_was_rejected():
+    with TemporaryDirectory() as tmp:
+        settings, store, payment, workflow, invoice_id = _withheld_then_rejected(tmp)
+        sent = payment.submission_calls
+        workflow.screener = _StubScreener(_result(ScreeningStatus.CLEAR))
+
+        workflow.submit_payment(invoice_id)
+        _pass_alerts(workflow)
+
+        assert payment.submission_calls == sent
+        assert store.get_payment(invoice_id)["withheld_reason"] == "WITHHELD_REJECTED"
+
+
+def test_a_rejected_invoice_whose_payment_closed_takes_no_action_from_every_pass():
+    with TemporaryDirectory() as tmp:
+        settings, store, payment, workflow, invoice_id = _withheld_then_rejected(tmp)
+        workflow.submit_payment(invoice_id)
+        _expire(settings, store, invoice_id)
+        workflow.submit_payment(invoice_id)
+
+        assert store.get_payment(invoice_id)["state"] == "FAILED"
+        assert workflow.invoices_to_catch_up() == []
+        with pytest.raises(WorkflowError):
+            workflow.submit_payment(invoice_id)
+
+
+@pytest.mark.parametrize("arrives", ["before the evaluation", "as it starts"])
+def test_the_worker_never_evaluates_a_rejection_away(arrives, monkeypatch):
+    with TemporaryDirectory() as tmp:
+        settings, store, payment, workflow, invoice_id = _reviewable_match(tmp)
+        workflow.approve(invoice_id, ACCEPT_MATCH)
+        settings.screening_positive_match_policy = "block"
+        workflow.screener = _StubScreener(_result(ScreeningStatus.CLEAR))
+        if arrives == "as it starts":
+            set_state = store.set_state
+
+            def rejected_first(*args, **kwargs):
+                monkeypatch.setattr(store, "set_state", set_state)
+                workflow.approve(invoice_id, REJECTION)
+                return set_state(*args, **kwargs)
+
+            monkeypatch.setattr(store, "set_state", rejected_first)
+        else:
+            workflow.approve(invoice_id, REJECTION)
+
+        workflow.evaluate(invoice_id, keep_rejection=True)
+
+        assert store.get_state(invoice_id) == "HELD"
+        with pytest.raises(WorkflowError):
+            workflow.submit_payment(invoice_id)
+
+
+def test_autopay_does_not_pay_an_invoice_rejected_while_it_planned(monkeypatch):
+    from arc_payables import worker
+    from arc_payables.prioritisation import PaymentPrioritiser
+
+    with TemporaryDirectory() as tmp:
+        settings, store, payment, workflow, invoice_id = _reviewable_match(tmp)
+        workflow.approve(invoice_id, ACCEPT_MATCH)
+        settings.screening_positive_match_policy = "block"
+        workflow.screener = _StubScreener(_result(ScreeningStatus.CLEAR))
+        digest = PaymentPrioritiser.current_input_digest
+
+        def rejected_meanwhile(self):
+            answer = digest(self)
+            if store.get_state(invoice_id) != "HELD":
+                workflow.approve(invoice_id, REJECTION)
+            return answer
+
+        monkeypatch.setattr(PaymentPrioritiser, "current_input_digest", rejected_meanwhile)
+        monkeypatch.setattr(workflow, "invoices_to_catch_up", lambda: [])
+        settings.worker_autopay = True
+        worker.run_pass(workflow, rescreen=False, autopay=True)
+
+        assert store.get_approval(invoice_id)[-1]["approved"] is False, "the rejection happened during the pass"
+        assert store.get_payment(invoice_id) is None
+        assert store.get_state(invoice_id) == "HELD"
+
+
+def test_an_approval_ends_a_rejection_even_when_the_evaluation_after_it_fails(monkeypatch):
+    with TemporaryDirectory() as tmp:
+        settings, store, payment, workflow, invoice_id = _reviewable_match(tmp)
+        workflow.approve(invoice_id, REJECTION)
+        with monkeypatch.context() as patched:
+            patched.setattr(workflow, "_load_context", _raise_unreachable)
+            with pytest.raises(WorkflowError):
+                workflow.approve(invoice_id, ACCEPT_MATCH)
+        workflow.screener = _StubScreener(_result(ScreeningStatus.CLEAR))
+
+        _pass_alerts(workflow)
+
+        assert store.get_state(invoice_id) == "ELIGIBLE"
+
+
 def test_an_evaluation_that_fails_does_not_end_a_rejection(monkeypatch):
     with TemporaryDirectory() as tmp:
         settings, store, payment, workflow, invoice_id = _reviewable_match(tmp)

@@ -200,13 +200,13 @@ def test_changed_selected_evidence_before_authorization_is_not_paid(tmp_path, mo
     original = workflow.evaluate
     changed = False
 
-    def evaluate(invoice_id):
+    def evaluate(invoice_id, **kwargs):
         nonlocal changed
         if not changed:
             changed = True
             supplier = store.get_fixture("supplier", discount.supplier_id)
             store.seed_fixture("supplier", discount.supplier_id, {**supplier, "wallet_verified": False})
-        return original(invoice_id)
+        return original(invoice_id, **kwargs)
 
     monkeypatch.setattr(workflow, "evaluate", evaluate)
     step = _autopay(workflow)
