@@ -275,7 +275,10 @@ def verify(
             [
                 "FAIL  local audit chain does not verify, nothing is compared",
                 _line("Network", network),
-                _line("Local chain", f"broken at entry {report.get('first_broken_id')}"),
+                _line(
+                    "Local chain",
+                    f"broken at entry {report.get('first_broken_id')} ({_reason_phrase(report.get('reason'))})",
+                ),
             ],
         )
 
@@ -584,7 +587,6 @@ def _build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> None:
-    from .runtime import audit_address, retired_audit_addresses
     from .settings import get_settings
 
     args = _build_parser().parse_args(argv)
@@ -613,12 +615,11 @@ def main(argv: list[str] | None = None) -> None:
     except NetworkMismatch as exc:
         print(f"FAIL  {exc}", file=sys.stderr)
         raise SystemExit(2) from exc
-    signer = config.signer or audit_address(settings)
-    retired = retired_audit_addresses(settings)
-    for name, address in (
-        ("PERMIT_SIGNING_ADDRESS", signer),
-        *(("PERMIT_SIGNING_RETIRED_ADDRESSES", a) for a in retired),
-    ):
+    # Only addresses somebody wrote down. The demo key signs simulated payments, and anyone can sign with it.
+    source = "AUDIT_ANCHOR_SIGNER" if config.signer else "PERMIT_SIGNING_ADDRESS"
+    signer = config.signer or (settings.permit_signing_address or "").strip() or None
+    retired = settings.permit_signing_retired_addresses
+    for name, address in ((source, signer), *(("PERMIT_SIGNING_RETIRED_ADDRESSES", item) for item in retired)):
         if address is not None and not _is_address(address):
             # Left alone, a typo would look like a history that somebody rewrote.
             print(f"FAIL  {name} is not an address", file=sys.stderr)
@@ -660,6 +661,8 @@ def main(argv: list[str] | None = None) -> None:
         )
     for line in outcome.lines:
         print(line)
+    if signer:
+        print(_line("Signer", f"{signer} from {source}"))
     raise SystemExit(outcome.exit_code)
 
 

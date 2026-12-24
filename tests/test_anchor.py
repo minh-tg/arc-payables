@@ -601,24 +601,32 @@ def test_a_typo_in_an_address_is_not_reported_as_a_rewritten_history(verify_comm
     assert (code, text.strip()) == (2, f"FAIL  {variable} is not an address")
 
 
-def test_verify_knows_the_demo_key_that_signs_simulated_payments(tmp_path, monkeypatch, capsys):
-    """PERMIT_SIGNING_ADDRESS then names the key for real payments, and the app does not sign with it."""
+@pytest.mark.parametrize("command", ["verify", "publish"])
+def test_the_demo_key_never_vouches_for_a_history(tmp_path, monkeypatch, capsys, command):
+    """Simulated payments are signed with a key anyone can use, also to sign a history they rewrote."""
     from arc_payables.runtime import build_workflow
 
-    settings = Settings(_env_file=None, database_path=tmp_path / "demo.sqlite3", permit_signing_address=POLICY_ADDRESS)
+    settings = Settings(_env_file=None, database_path=tmp_path / "demo.sqlite3")
     workflow = build_workflow(settings)
     invoice_id, _ = seed_demo(workflow.store)
     workflow.evaluate(invoice_id)
-    report = workflow.store.verify_audit_chain()
-    assert report["ok"] and report["signed"]
-    client = _rpc([_anchor_log(report["head"], report["checked"])])
+    client = _rpc()
     monkeypatch.setattr(anchor, "RpcClient", lambda _url: client)
     monkeypatch.setattr("arc_payables.settings.get_settings", lambda: settings)
     monkeypatch.setenv("AUDIT_ANCHOR_ADDRESS", ANCHOR_ADDRESS)
+    monkeypatch.setenv("AUDIT_ANCHOR_PRIVATE_KEY", SIGNING_KEY)
     monkeypatch.delenv("AUDIT_ANCHOR_SIGNER", raising=False)
     with pytest.raises(SystemExit) as stopped:
-        anchor.main(["verify"])
-    assert (stopped.value.code, "signatures present" in capsys.readouterr().out) == (0, True)
+        anchor.main([command])
+    assert stopped.value.code == 2
+    # With an address set, the answer names it, so a wrong setting is easy to tell from a rewritten history.
+    settings.permit_signing_address = POLICY_ADDRESS
+    capsys.readouterr()
+    with pytest.raises(SystemExit):
+        anchor.main([command])
+    text = capsys.readouterr().out
+    assert "signature mismatch" in text
+    assert f"{POLICY_ADDRESS} from PERMIT_SIGNING_ADDRESS" in text
 
 
 def test_verify_accepts_entries_from_before_a_key_rotation(verify_command):
