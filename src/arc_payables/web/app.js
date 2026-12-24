@@ -731,7 +731,7 @@ export function panel(title, ...content) {
 // A panel that starts closed. For detail a reader reaches for occasionally, so the screen leads with
 // what needs doing.
 export function collapsible(title, ...content) {
-  return h('details', { class: 'card' }, h('summary', {}, title), ...content);
+  return h('details', { class: 'card' }, h('summary', {}, h('h2', {}, title)), ...content);
 }
 
 export function errorPanel(error) {
@@ -932,7 +932,11 @@ export async function refreshShell() {
     count.hidden = !problems;
     count.textContent = String(problems);
   }
-  if (environment) environment.textContent = deploymentLabel(setup && setup.deployment);
+  if (environment) {
+    environment.textContent = deploymentLabel(setup && setup.deployment);
+    const mode = setup?.deployment?.mode;
+    environment.dataset.tone = mode === 'demo' || mode === 'testnet' ? 'test' : '';
+  }
 }
 
 let routeGeneration = 0;
