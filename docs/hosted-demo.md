@@ -21,7 +21,7 @@ the free plan, auto deploy off and `HOSTED_DEMO=1`. No secret is set on the serv
 - `SCREENING_PROVIDER` is not `fixture`
 - any live credential or endpoint is set: the Circle fields, the Frappe fields, the planner URL,
   model or key, `OPENSANCTIONS_API_KEY`, `ALERT_WEBHOOK_URL`, `PERMIT_SIGNING_PRIVATE_KEY`,
-  `LOCAL_PAYMENT_PRIVATE_KEY`, `PAYMENT_GUARD_PAUSER_KEY` or `PKCS11_USER_PIN`
+  `LOCAL_PAYMENT_PRIVATE_KEY` or `PKCS11_USER_PIN`
 
 The failure message names the variable and never prints its value. A host that injects its own
 environment variables therefore stops the container instead of starting a console that could reach

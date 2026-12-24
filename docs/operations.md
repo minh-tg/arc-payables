@@ -156,13 +156,12 @@ if the server is in the wrong hands. Keep that key away from the server, and pau
 cast send <guard address> "pause()" --rpc-url <RPC URL> --interactive     # "unpause()" ends it
 ```
 
-If `PAYMENT_GUARD_PAUSER_KEY` is set (`PAYMENT_PROVIDER=local` only), the button pauses the contract too.
-
 ## Incident runbook
 
 1. **Stop spending.** Press **Stop all payments** under Setup, or call `POST /guard/pause`. See
-   [Stopping all payments](#stopping-all-payments). Reconcile or rotate before resuming. Nothing else is
-   decided before this.
+   [Stopping all payments](#stopping-all-payments). Also set `WORKER_AUTOPAY=false` or stop the worker, because
+   the stop is part of the database and restoring a backup can undo it. Reconcile or rotate before resuming.
+   Nothing else is decided before this.
 2. **Preserve.** Take a backup if the database is still readable; keep the sidecars, the logs and the
    raw chain data. Do not edit records to make a report pass.
 3. **Classify.** `arc-payables-reconcile` separates a *proven* fault (blocking) from an *unresolved*
@@ -171,7 +170,8 @@ If `PAYMENT_GUARD_PAUSER_KEY` is set (`PAYMENT_PROVIDER=local` only), the button
 4. **Contain.** If a key is suspect, follow compromise recovery in [docs/signing.md](signing.md) and
    do **not** mark the compromised address as retired.
 5. **Recover.** Restore only if data is lost, using the newest verified backup, and reconcile
-   everything after its `recovery_point` by hand.
+   everything after its `recovery_point` by hand. Then press **Stop all payments** again before the worker
+   starts: the backup may be from before the stop.
 6. **Close.** Reconciliation clean, audit chain verified, alerts delivered, and a written record of
    what happened and what changed as a result.
 

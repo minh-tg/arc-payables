@@ -195,26 +195,3 @@ def test_waiting_for_a_receipt_ends_at_the_deadline(monkeypatch):
     clock = iter([100.0, 130.0])
     monkeypatch.setattr(local_payment.time, "monotonic", lambda: next(clock))
     assert provider._wait_receipt("0x" + "ef" * 32) is None
-
-
-# The emergency stop
-
-
-def test_the_emergency_stop_needs_its_own_key():
-    with pytest.raises(RuntimeError, match="PAYMENT_GUARD_PAUSER_KEY is not configured"):
-        _provider().set_guard_paused(True)
-
-
-@pytest.mark.parametrize("receipt", [{"status": "0x0"}, None], ids=["reverted", "not seen"])
-def test_a_stop_that_did_not_happen_is_not_reported_as_done(monkeypatch, receipt):
-    provider = _provider(
-        {
-            "eth_getTransactionCount": "0x0",
-            "eth_getBlockByNumber": {"baseFeePerGas": "0x1"},
-            "eth_sendRawTransaction": "0x" + "ef" * 32,
-        },
-        payment_guard_pauser_key="0x" + "66" * 32,
-    )
-    monkeypatch.setattr(provider, "_wait_receipt", lambda _hash: receipt)
-    with pytest.raises(RuntimeError, match="reverted or was not observed"):
-        provider.set_guard_paused(True)

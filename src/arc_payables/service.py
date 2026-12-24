@@ -1381,21 +1381,36 @@ class APWorkflow:
         self, invoice: InvoiceRecord, payment: dict, result: PaymentSubmission | None = None
     ) -> dict[str, Any]:
         """Keep an authorized payment that was not sent. It is checked again, and sent or closed, later."""
-        self._update_payment(
-            invoice.id,
-            payment,
-            {
-                # The operation on record stays: it can be the allowance, which is looked up before a resend.
-                **(_merged_fee(payment, result) if result else {}),
-                "confirmation_status": "UNCERTAIN",
-                "failure_code": WITHHELD_STOPPED,
-                "withheld_reason": WITHHELD_STOPPED,
-                "needs_evaluation": True,
-            },
-            WorkflowState.NEEDS_RECONCILIATION.value,
-            "PERMIT_WITHHELD",
-            {"expiry": int(payment["permit"]["expiry"]), "reason": WITHHELD_STOPPED},
-        )
+        current = self.store.get_payment(invoice.id)
+        if (
+            current is None
+            or current["payment_id"] != payment["payment_id"]
+            or current["state"]
+            not in {
+                WorkflowState.AUTHORIZED.value,
+                WorkflowState.SUBMITTED.value,
+                WorkflowState.NEEDS_RECONCILIATION.value,
+            }
+            or current.get("provider_stage") not in {None, "approve_reset", "approve"}
+        ):
+            # Another request with the same permit was faster. What it recorded stands.
+            return self.get_invoice(invoice.id)
+        with contextlib.suppress(PaymentAttemptChanged):
+            self.store.update_payment(
+                invoice.id,
+                {
+                    # The operation on record stays: it can be the allowance, which is looked up before a resend.
+                    **(_merged_fee(current, result) if result else {}),
+                    "confirmation_status": "UNCERTAIN",
+                    "failure_code": WITHHELD_STOPPED,
+                    "withheld_reason": WITHHELD_STOPPED,
+                    "needs_evaluation": True,
+                },
+                WorkflowState.NEEDS_RECONCILIATION.value,
+                "PERMIT_WITHHELD",
+                {"expiry": int(payment["permit"]["expiry"]), "reason": WITHHELD_STOPPED},
+                unchanged_since=current,
+            )
         return self.get_invoice(invoice.id)
 
     def _send_existing_permit(self, invoice: InvoiceRecord, payment: dict) -> dict[str, Any]:

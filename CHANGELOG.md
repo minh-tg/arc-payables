@@ -35,7 +35,9 @@ a release renames that section to the new version.
   409 `not_escalated` when the unverified wallet is the only reason the invoice is held.
 - Allowing payments again after a stop now needs an approver instead of an operator, and two different ones when
   `SECOND_APPROVER_FROM_USDC` is set. With shared keys it needs the approval token if one is configured.
-- `POST /guard/pause` and `/guard/unpause` no longer answer 501 with Circle. The first start after the update
+- `POST /guard/pause` and `/guard/unpause` stop and allow payments in the app and no longer touch the contract, so
+  `PAYMENT_GUARD_PAUSER_KEY` is gone. Remove it from `.env`, or the service does not start. Keep that key off the
+  server and pause the contract with it directly, see `docs/operations.md`. The first start after the update
   copies the history table once, so leave room for a second copy of it on the disk.
 
 ### Added

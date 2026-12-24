@@ -383,9 +383,10 @@ class SQLiteEvidenceStore:
                         with contextlib.suppress(ReviewerRevoked):
                             self._auth_assert_not_revoked(connection, given.get("reviewer_identity") or {})
                             agreed.append(given)
-                    if any(same_person(given, actor) for given in agreed):
+                    if not any(same_person(given, actor) for given in agreed):
+                        agreed.append(actor)
+                    elif len(agreed) < needed:
                         raise SamePersonAgain("The same person cannot agree twice")
-                    agreed.append(actor)
                     if len(agreed) >= needed:
                         connection.execute("DELETE FROM deployment_settings WHERE key='payments_stop'")
                         self._append_event(connection, None, "PAYMENTS_ALLOWED", "ALLOWED", {"by": agreed})

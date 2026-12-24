@@ -1135,17 +1135,6 @@ def create_app(
         webhook_log.info("circle webhook %s %s", notification_id, outcome)
         return JSONResponse(status_code=200, content={"status": outcome})
 
-    def set_contract_pause(paused: bool) -> str:
-        """Pause the contract too when this app holds its pause key. That key is better kept elsewhere."""
-        setter = getattr(workflow.payment_provider, "set_guard_paused", None)
-        if setter is None or not settings.payment_guard_pauser_key:
-            return "not_connected"
-        try:
-            setter(paused)
-        except Exception:
-            return "failed"
-        return "paused" if paused else "resumed"
-
     def tell_someone(code: str, summary: str, detail: dict[str, Any]) -> None:
         """Send one alert now. The worker repeats it, but only while payments are stopped, and only if it runs."""
         from .alerting import WARNING, Alert, WebhookSink, log_alerts
@@ -1165,7 +1154,7 @@ def create_app(
             actor = {"reviewer": request.state.identity.id, "reviewer_identity": request.state.identity.record()}
         started = workflow.stop_payments(actor)
         background.add_task(tell_someone, "payments_stopped", "all payments were stopped", {"already_started": started})
-        return {"ok": True, "paused": True, "already_started": started, "contract": set_contract_pause(True)}
+        return {"ok": True, "paused": True, "already_started": started}
 
     @app.post("/guard/unpause", tags=["operations"], dependencies=[Depends(require_api_key)])
     def unpause_guard(
@@ -1187,7 +1176,7 @@ def create_app(
         if workflow.allow_payments(actor) is not None:
             return {"ok": True, "paused": True, "waiting_for_second_person": True}
         background.add_task(tell_someone, "payments_allowed", "payments are allowed again", {})
-        return {"ok": True, "paused": False, "contract": set_contract_pause(False)}
+        return {"ok": True, "paused": False}
 
     @app.get("/backups", tags=["operations"], dependencies=[Depends(require_api_key)])
     def list_backup_files() -> dict[str, Any]:

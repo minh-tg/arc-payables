@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -17,7 +18,7 @@ from test_worker import _extra_eligible_invoice, _step
 from arc_payables import worker
 from arc_payables.alerting import evaluate_alerts
 from arc_payables.attention import build_attention
-from arc_payables.domain import PaymentStatus
+from arc_payables.domain import PAYMENTS_STOPPED, PaymentStatus, PaymentSubmission
 from arc_payables.metrics import collect, render
 from arc_payables.service import WITHHELD_SCREENING, WITHHELD_STOPPED, WorkflowError
 
@@ -108,6 +109,21 @@ def test_a_payment_that_is_being_sent_is_held_and_goes_out_later(runtime, monkey
     assert len(_sent(runtime)) == 1
 
 
+def test_a_second_stop_during_the_resend_holds_it_again(runtime, monkeypatch):
+    workflow, invoice_id, _held = _stop_while_sending(runtime, monkeypatch)
+    submit = runtime["payment"].submit_authorized
+
+    def stopped_again(payment, on_transaction=None, may_send=None):
+        workflow.stop_payments(DANA)
+        return submit(payment, on_transaction=on_transaction, may_send=may_send)
+
+    workflow.allow_payments(DANA)
+    monkeypatch.setattr(runtime["payment"], "submit_authorized", stopped_again)
+    workflow.reconcile_payment(invoice_id)
+    assert workflow.store.get_payment(invoice_id)["withheld_reason"] == WITHHELD_STOPPED
+    assert not _sent(runtime)
+
+
 def test_a_held_payment_is_checked_again_before_it_goes_out(runtime, monkeypatch):
     workflow, invoice_id, _held = _stop_while_sending(runtime, monkeypatch)
     recipient = workflow.store.get_payment(invoice_id)["permit"]["recipient"]
@@ -123,7 +139,7 @@ def test_nothing_goes_out_after_a_stop_during_sixteen_simultaneous_requests(runt
     invoices = [runtime["legitimate_id"], *(_extra_eligible_invoice(runtime, f"PINV-S{n}") for n in range(3))]
     for invoice_id in invoices:
         workflow.evaluate(invoice_id)
-    moved: list[float] = []
+    moved: dict[str, float] = {}
     provider = runtime["payment"]
     submit = provider.submit_authorized
 
@@ -134,7 +150,8 @@ def test_nothing_goes_out_after_a_stop_during_sixteen_simultaneous_requests(runt
 
         result = submit(payment, on_transaction=on_transaction, may_send=asked)
         if result.status == PaymentStatus.CONFIRMED:
-            moved.append(time.monotonic())
+            # Two requests can carry the same permit, and the second one is told that it is already paid.
+            moved.setdefault(payment["payment_id"], time.monotonic())
         return result
 
     provider.submit_authorized = recorded
@@ -158,22 +175,16 @@ def test_nothing_goes_out_after_a_stop_during_sixteen_simultaneous_requests(runt
             request.result()
 
     # The one that had already passed the last check may still arrive, and the stop said so.
-    late = [at for at in moved if at > stopped_at]
+    late = [at for at in moved.values() if at > stopped_at]
     assert len(late) <= started <= 1
     assert len(moved) - moved_by_then <= started
     sent = provider.submission_calls
     for invoice_id in invoices:
-        with pytest.raises(WorkflowError) if workflow.store.get_payment(invoice_id) is None else _nothing():
+        with (
+            pytest.raises(WorkflowError) if workflow.store.get_payment(invoice_id) is None else contextlib.nullcontext()
+        ):
             workflow.submit_payment(invoice_id)
     assert (provider.submission_calls, len(_sent(runtime))) == (sent, len(moved))
-
-
-class _nothing:
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *_):
-        return False
 
 
 def test_the_worker_pays_nothing_and_does_not_call_it_a_failure(runtime):
@@ -292,24 +303,37 @@ def test_someone_is_told_at_once(tmp_path, monkeypatch, path, code):
     assert [alert["code"] for payload in told for alert in payload["alerts"]] == [code]
 
 
-# --------------------------------------------------------------------------------------
-# The contract's own pause, the second level
-# --------------------------------------------------------------------------------------
-
-
-@pytest.mark.parametrize(("pause_works", "answer"), [(True, "paused"), (False, "failed")])
-def test_the_contract_is_paused_too_when_its_key_is_here(tmp_path, monkeypatch, pause_works, answer):
+def test_the_button_leaves_the_contract_alone_and_says_when_it_is_paused(tmp_path, monkeypatch):
+    """The contract's pause key belongs outside this app, so allowing payments here must not end that pause."""
     client, app = _app(tmp_path)
-    calls = []
+    monkeypatch.setattr(app.state.workflow.payment_provider, "guard_limits", lambda: {"paused": 1}, raising=False)
+    assert client.post("/guard/unpause", headers=KEY).json()["paused"] is False
+    guard = client.get("/setup", headers=KEY).json()["guard"]
+    assert (guard["paused"], guard["contract_paused"]) == (False, True)
 
-    def pause(paused):
-        calls.append(paused)
-        if not pause_works:
-            raise RuntimeError("no connection")
 
-    monkeypatch.setattr(app.state.workflow.payment_provider, "set_guard_paused", pause, raising=False)
-    assert client.post("/guard/pause", headers=KEY).json()["contract"] == "not_connected"
-    app.state.settings.payment_guard_pauser_key = "0x" + "77" * 32
-    response = client.post("/guard/pause", headers=KEY).json()
-    assert (response["paused"], response["contract"], calls) == (True, answer, [True])
-    assert app.state.store.payments_stop() is not None
+def test_turning_the_second_approver_rule_off_counts_the_agreement_already_given(runtime):
+    workflow = runtime["workflow"]
+    workflow.settings.second_approver_from_usdc = Decimal(0)
+    workflow.stop_payments(DANA)
+    assert workflow.allow_payments(DANA) is not None
+    workflow.settings.second_approver_from_usdc = None
+    assert workflow.allow_payments(DANA) is None
+
+
+def test_a_stop_does_not_overwrite_a_payment_another_request_already_sent(runtime, monkeypatch):
+    """Two requests hold the same permit. One pays, then someone stops, then the other one asks."""
+    workflow, invoice_id = runtime["workflow"], runtime["legitimate_id"]
+    submit = runtime["payment"].submit_authorized
+    workflow.evaluate(invoice_id)
+
+    def paid_by_another_request(payment, on_transaction=None, may_send=None):
+        monkeypatch.setattr(runtime["payment"], "submit_authorized", submit)
+        assert workflow._send_existing_permit(workflow._invoice_or_404(invoice_id), payment)["state"] == "ERP_RECORDED"
+        workflow.stop_payments(DANA)
+        assert may_send() is False
+        return PaymentSubmission(PaymentStatus.NOT_FOUND, failure_code=PAYMENTS_STOPPED)
+
+    monkeypatch.setattr(runtime["payment"], "submit_authorized", paid_by_another_request)
+    assert workflow.submit_payment(invoice_id)["state"] == "ERP_RECORDED"
+    assert workflow.store.get_payment(invoice_id)["confirmation_status"] == "CONFIRMED"

@@ -161,9 +161,8 @@ function emergencyControlsPanel(data) {
     const result = await api('/guard/pause', { method: 'POST' });
     const lines = ['All payments are stopped.'];
     if (result.already_started) lines.push(`${result.already_started === 1 ? 'One payment had' : `${result.already_started} payments had`} already started and can still go through.`);
-    if (result.contract === 'failed') lines.push('The payment contract itself could not be paused.');
     feedback.replaceChildren(h('p', { class: 'good' }, lines.join(' ')));
-    setTimeout(() => refresh(), result.already_started || result.contract === 'failed' ? 6000 : 1000);
+    setTimeout(() => refresh(), result.already_started ? 6000 : 1000);
   }, feedback, { class: 'btn danger', 'data-action': 'stop-payments' });
   const allow = actionButton('Allow payments again', async () => {
     if (name && !name.reportValidity()) return;
