@@ -250,6 +250,16 @@ class OpenSanctionsScreener:
                     )
                 )
 
+        # An answer without a result for a query says nothing about it, so it must not count as clear.
+        unanswered = [
+            key
+            for key in queries
+            if not isinstance(payload["responses"].get(key), dict)
+            or not isinstance(payload["responses"][key].get("results"), list)
+        ]
+        if unanswered:
+            return self._unavailable(subject, wallet, f"OpenSanctions gave no result for {', '.join(unanswered)}")
+
         status, reason = self._classify(matches)
         return ScreeningResult(
             status=status,

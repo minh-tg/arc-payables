@@ -56,6 +56,8 @@ a release renames that section to the new version.
 - **Check before you upgrade:** mainnet and `ENVIRONMENT=production` no longer start with the simulated sanctions
   check (`SCREENING_PROVIDER=fixture`, the default). Set `opensanctions`, or `unavailable` to have a person review
   every invoice. Production also refuses simulated payments and accounting.
+- When OpenSanctions answers without a result for the supplier or the wallet, the invoice needs a review. It used
+  to count as clear.
 - On mainnet, `SCREENING_MEDIUM_TIER_HANDLING=limit` no longer pays a supplier automatically when the sanctions
   check could not run. A person has to review the invoice.
 - `GET /plan` and `GET /forecast` read the invoice history once instead of once per invoice, so the
