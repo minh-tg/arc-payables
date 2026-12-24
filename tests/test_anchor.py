@@ -230,6 +230,14 @@ def test_verify_is_inconclusive_when_the_rpc_is_unreachable(tmp_path):
     assert "unavailable (RPC unreachable)" in _text(outcome)
 
 
+def test_a_rewritten_history_is_reported_even_when_the_rpc_is_unreachable(tmp_path):
+    store = _store(tmp_path)
+    with store._connect() as connection:
+        connection.execute("UPDATE audit_events SET payload_json='{}' WHERE id=2")
+    outcome = anchor.verify(_rpc(unreachable=True), store, ANCHOR_ADDRESS)
+    assert (outcome.exit_code, "broken at entry 2" in _text(outcome)) == (1, True)
+
+
 def test_verify_is_inconclusive_when_no_anchor_was_published(tmp_path):
     outcome = anchor.verify(_rpc([]), _store(tmp_path), ANCHOR_ADDRESS)
 
