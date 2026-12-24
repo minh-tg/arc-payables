@@ -109,6 +109,9 @@ a release renames that section to the new version.
   bind payments made through the guard. Someone who steals access to the paying wallet can transfer its
   USDC directly, so keep it at what upcoming payments need plus `MIN_RESERVE_USDC`. See
   [docs/how-it-works.md](docs/how-it-works.md#what-the-caps-do-not-cover).
+- `arc-payables-anchor verify` confirmed a history without saying that nobody had checked its signatures. It now
+  needs `AUDIT_ANCHOR_SIGNER` or `PERMIT_SIGNING_ADDRESS` and exits with 2 without them. `--without-signatures`
+  compares the hashes only. It also accepts addresses in `PERMIT_SIGNING_RETIRED_ADDRESSES` after a rotation.
 - Audit verification accepted entries without a signature. Someone who could write to the database file, but
   had no signing key, could edit an entry, recompute the hashes and remove the signatures, and
   `GET /audit/verify` still answered `ok: true`. Clearing the hashes as well worked too. It now reports

@@ -257,26 +257,30 @@ def verify(
     *,
     full_hashes: bool = False,
     expected_signer: str | None = None,
+    retired_signers: tuple[str, ...] = (),
     expected_chain_id: int = ARC_TESTNET_CHAIN_ID,
 ) -> AnchorOutcome:
     """Compare the local audit chain with the latest published anchor on the expected chain."""
-    report = store.verify_audit_chain(expected_signer)
-    try:
-        chain_id = int(rpc.call("eth_chainId", []), 16)
-    except Exception:
-        return _unreadable(_network_label(expected_chain_id), _local_summary(report), "unavailable (RPC unreachable)")
-    network = _network_label(chain_id)
-
+    report = store.verify_audit_chain(expected_signer, retired_signers=retired_signers)
     if not report.get("ok"):
         return AnchorOutcome(
             "FAIL",
             1,
             [
                 "FAIL  local audit chain does not verify, nothing is compared",
-                _line("Network", network),
-                _line("Local chain", f"broken at entry {report.get('first_broken_id')}"),
+                _line("Network", _network_label(expected_chain_id)),
+                _line(
+                    "Local chain",
+                    f"broken at entry {report.get('first_broken_id')} ({_reason_phrase(report.get('reason'))})",
+                ),
             ],
         )
+
+    try:
+        chain_id = int(rpc.call("eth_chainId", []), 16)
+    except Exception:
+        return _unreadable(_network_label(expected_chain_id), _local_summary(report), "unavailable (RPC unreachable)")
+    network = _network_label(chain_id)
 
     if chain_id != expected_chain_id:
         return _unreadable(
@@ -422,10 +426,11 @@ def publish(
     send: bool = False,
     full_hashes: bool = False,
     expected_signer: str | None = None,
+    retired_signers: tuple[str, ...] = (),
     expected_chain_id: int = ARC_TESTNET_CHAIN_ID,
 ) -> AnchorOutcome:
     """Verify the local chain, then publish its head. Without `send`, nothing leaves the machine."""
-    report = store.verify_audit_chain(expected_signer)
+    report = store.verify_audit_chain(expected_signer, retired_signers=retired_signers)
     if not report.get("ok"):
         return AnchorOutcome(
             "REFUSED",
@@ -568,6 +573,11 @@ def _build_parser() -> argparse.ArgumentParser:
     commands = parser.add_subparsers(dest="command", required=True)
     verify_parser = commands.add_parser("verify", help="Read-only: compare the local chain with the published anchor")
     verify_parser.add_argument("--full-hashes", action="store_true", help="Print hashes whole")
+    verify_parser.add_argument(
+        "--without-signatures",
+        action="store_true",
+        help="Compare the hashes only; removed or foreign signatures are then not noticed",
+    )
     publish_parser = commands.add_parser("publish", help="Verify the local chain, then publish its head")
     publish_parser.add_argument(
         "--send", action="store_true", help="Sign and send one transaction; without it, a dry run"
@@ -605,6 +615,25 @@ def main(argv: list[str] | None = None) -> None:
     except NetworkMismatch as exc:
         print(f"FAIL  {exc}", file=sys.stderr)
         raise SystemExit(2) from exc
+    # Only addresses somebody wrote down. The demo key signs simulated payments, and anyone can sign with it.
+    source = "AUDIT_ANCHOR_SIGNER" if config.signer else "PERMIT_SIGNING_ADDRESS"
+    signer = config.signer or (settings.permit_signing_address or "").strip() or None
+    retired = settings.permit_signing_retired_addresses
+    for name, address in ((source, signer), *(("PERMIT_SIGNING_RETIRED_ADDRESSES", item) for item in retired)):
+        if address is not None and not _is_address(address):
+            # Left alone, a typo would look like a history that somebody rewrote.
+            print(f"FAIL  {name} is not an address", file=sys.stderr)
+            raise SystemExit(2)
+    if args.command == "verify" and args.without_signatures:
+        signer, retired = None, ()
+    elif args.command == "verify" and signer is None:
+        # A signature is not part of an entry's hash, so the anchor alone cannot show that one was removed.
+        print(
+            "FAIL  Set AUDIT_ANCHOR_SIGNER or PERMIT_SIGNING_ADDRESS to the address that signs the history. "
+            "Without it, removed signatures are not noticed. Use --without-signatures to compare hashes only.",
+            file=sys.stderr,
+        )
+        raise SystemExit(2)
     rpc = RpcClient(config.rpc_url)
     chain_id = settings.network.chain_id
     if args.command == "publish":
@@ -616,7 +645,8 @@ def main(argv: list[str] | None = None) -> None:
             key,
             send=args.send,
             full_hashes=args.full_hashes,
-            expected_signer=config.signer,
+            expected_signer=signer,
+            retired_signers=retired,
             expected_chain_id=chain_id,
         )
     else:
@@ -625,11 +655,14 @@ def main(argv: list[str] | None = None) -> None:
             store,
             config.address,
             full_hashes=args.full_hashes,
-            expected_signer=config.signer,
+            expected_signer=signer,
+            retired_signers=retired,
             expected_chain_id=chain_id,
         )
     for line in outcome.lines:
         print(line)
+    if signer:
+        print(_line("Signer", f"{signer} from {source}"))
     raise SystemExit(outcome.exit_code)
 
 
