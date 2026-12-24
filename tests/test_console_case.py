@@ -26,6 +26,7 @@ function h(tag, attrs = {}, ...children) {
 }
 function panel(title, ...content) { return h('section', { class: 'card' }, h('h2', {}, title), ...content); }
 function table(headers, rows) { return h('div', { class: 'table-wrapper responsive-table' }, h('table', {}, rows)); }
+function collapsible(title, ...content) { return h('details', { class: 'card' }, h('summary', {}, h('h2', {}, title)), ...content); }
 function badge(text, kind) { return h('span', { class: 'badge' }, text); }
 function formatTimestamp(value) { return String(value); }
 function explainAction(kind, code) { return code === 'receipt_match' ? 'If it fails: record the missing receipt.' : ''; }
@@ -55,7 +56,7 @@ def _run(tmp_path: Path, source: str) -> None:
     assert result.returncode == 0, result.stderr
 
 
-CASE_FUNCTIONS = ("caseRecord", "caseCard", "draftCard")
+CASE_FUNCTIONS = ("caseRecord", "caseCard", "fixItem", "draftCard")
 
 HOSTILE = '<img src=x onerror="alert(1)">'
 
@@ -92,7 +93,7 @@ const card = caseCard({{
 }});
 const {{ tags, texts }} = collect(card);
 assert.equal(card.tag, 'section');
-assert.equal(card.attrs.class, 'card finding warning');
+assert.equal(card.attrs.class, 'card');
 assert.ok(texts.includes('{HOSTILE}'), 'case detail stays a text child');
 assert.ok(tags.includes('details') && tags.includes('summary'), 'the history is a native disclosure');
 assert.ok(!tags.includes('button') && !tags.includes('a') && !tags.includes('input'), 'nothing on the card is an action');
@@ -120,6 +121,25 @@ const both = collect(caseCard({
 }, true)).texts.join(' ');
 assert.ok(both.includes('Wait for the screening match'));
 assert.ok(!both.includes('record the missing receipt') && !both.includes('PR-1'), 'no other row asks for action');
+"""),
+    )
+
+
+@pytest.mark.skipif(NODE is None, reason="node is required for console behavior checks")
+def test_a_record_to_correct_is_listed_once_and_named_in_the_box_above(tmp_path):
+    _run(
+        tmp_path,
+        _case_card_harness(f"""
+const items = [
+  {{check_code: 'accounting_match', detail: '{HOSTILE}', fix: 'source_record', source_type: 'Purchase Invoice', source_id: 'PINV-1', owner_role: 'Accounts payable'}},
+  {{check_code: 'amount_limit', detail: 'Too much', fix: 'human_review', source_type: 'Invoice', source_id: 'inv-1', owner_role: 'Treasury'}},
+];
+const card = (fixesAbove) => collect(caseCard({{invoice_id: 'inv-1', status: 'open', last_checked_at: null, events: [], items}}, true, true, false, fixesAbove)).texts.join(' ');
+assert.ok(card(true).includes('Too much') && !card(true).includes('PINV-1'), 'the box already lists the record');
+assert.ok(card(false).includes('Too much') && card(false).includes('PINV-1'), 'without the box the card lists both');
+const box = collect(fixItem(items[0]));
+assert.ok(box.texts.includes('{HOSTILE}') && box.texts.includes('PINV-1'));
+assert.ok(box.texts.join(' ').includes('usually Accounts payable'));
 """),
     )
 
@@ -164,7 +184,7 @@ def test_a_cleared_case_is_neutral_and_says_it_is_not_an_approval(tmp_path):
         _case_card_harness("""
 const card = caseCard({invoice_id: 'inv-1', status: 'cleared', last_checked_at: '2026-10-15T09:30:00+00:00', items: [], events: []});
 const { texts } = collect(card);
-assert.equal(card.attrs.class, 'card finding');
+assert.equal(card.attrs.class, 'card');
 assert.ok(texts.includes('Solved'));
 assert.ok(texts.some((text) => String(text).includes('not approved or paid yet')));
 assert.ok(texts.some((text) => String(text).startsWith('Checked again ')));
@@ -180,7 +200,7 @@ def test_an_unknown_status_is_humanized_without_a_claim(tmp_path):
 const card = caseCard({invoice_id: 'inv-1', status: 'reopened', last_checked_at: null, items: [], events: []});
 const { texts } = collect(card);
 assert.ok(texts.includes('Reopened'));
-assert.equal(card.attrs.class, 'card finding');
+assert.equal(card.attrs.class, 'card');
 assert.ok(!texts.some((text) => String(text).includes('not approved')), 'an unknown status adds no claim');
 """),
     )
@@ -214,7 +234,7 @@ def test_the_draft_card_labels_an_unsent_model_note_and_renders_text_as_text(tmp
         _case_card_harness(f"""
 const card = draftCard({{text: '{HOSTILE}', source: 'model', check_code: 'receipt_match', owner_role: 'Receiving', created_at: '2026-10-15T09:00:00+00:00'}});
 const {{ tags, texts }} = collect(card);
-assert.equal(card.tag, 'section');
+assert.equal(card.tag, 'details');
 assert.ok(texts.includes('{HOSTILE}'), 'draft text stays a text child');
 assert.ok(texts.includes('Not sent'), 'the badge states the draft is unsent');
 assert.ok(texts.some((text) => String(text).includes('language model')), 'a model draft says so');
@@ -241,8 +261,8 @@ assert.ok(!texts.some((text) => String(text).includes('model')), 'the template n
 def test_the_case_panel_adds_the_draft_only_for_an_open_case_with_one(tmp_path):
     source = (WEB / "invoice.js").read_text()
     assert "function casePanel(" in source
-    assert "result.status === 'open' && result.draft" in source
-    assert "nodes.push(draftCard(result.draft))" in source
+    assert "caseResult.status === 'open' ? caseResult : null" in source
+    assert "if (openCase?.draft) root.append(draftCard(openCase.draft))" in source
 
 
 @pytest.mark.skipif(NODE is None, reason="node is required for console behavior checks")
@@ -302,7 +322,7 @@ assert.match(text({ state: 'ESCALATED', payment: null }, flagged), /^Do not pay/
 const unlinked = [failed('invoice_payable'), failed('erp_link_required')];
 assert.match(text({ state: 'HELD', payment: null }, unlinked), /^Link this invoice to its bill/);
 assert.match(text({ state: 'HELD', payment: null }, [...unlinked, ...flagged]), /^Do not pay/);
-assert.match(text({ state: 'ESCALATED', payment: null }, [failed('accounting_invoice_match')]), /^Fix the problems/);
+assert.match(text({ state: 'ESCALATED', payment: null }, [failed('accounting_invoice_match')]), /^Fix what failed/);
 assert.match(text({ state: 'ESCALATED', payment: null }, [failed('amount_limit', true)]), /reviewer has to accept/);
 assert.match(text({ state: 'ESCALATED', payment: null }, [failed('amount_limit', true)], 'off'), /approvals are turned off/);
 """,

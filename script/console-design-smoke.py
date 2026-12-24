@@ -221,6 +221,7 @@ def assert_case_and_badges(page: Page) -> None:
     page.set_viewport_size({"width": 390, "height": 900})
     page.goto(f"{BASE_URL}/console/#/invoice/demo-invoice-suspicious", wait_until="domcontentloaded")
     page.locator("#view h2").filter(has_text="Message you can send").wait_for(timeout=10000)
+    page.locator("#view summary").filter(has_text="Message you can send").click()
     result = page.evaluate(
         """() => {
           const draft = [...document.querySelectorAll('#view .card')]
