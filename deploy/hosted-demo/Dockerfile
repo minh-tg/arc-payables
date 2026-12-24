@@ -1,9 +1,9 @@
 # Hosted mock demo. Public, disposable, and it refuses to start with a live provider or secret.
 # Build from the repository root:
 #   podman build -f deploy/hosted-demo/Dockerfile -t arc-payables-hosted-demo .
-FROM docker.io/library/python:3.12-slim
+FROM docker.io/library/python:3.12-slim@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76
 
-COPY --from=ghcr.io/astral-sh/uv:0.12.17 /uv /uvx /bin/
+COPY --from=ghcr.io/astral-sh/uv:0.12.17@sha256:10787c682e4184e4f290de1171fd4703dc63de99221f10fe1c99002ce7fa9acc /uv /uvx /bin/
 
 WORKDIR /app
 ENV PATH="/app/.venv/bin:$PATH" \

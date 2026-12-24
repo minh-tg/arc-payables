@@ -36,8 +36,8 @@ jobs:
     outputs:
       deploy: ${{ steps.pages.outputs.deploy }}
     steps:
-      - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
       # The Python suite skips these without the docs group.
       - name: Test the link hook
         run: uv run --frozen --group docs pytest -q tests/test_mkdocs_hooks.py
@@ -67,7 +67,7 @@ jobs:
             echo "::notice::GitHub Pages is not enabled with GitHub Actions as its source, so the site is built but not deployed."
             echo "deploy=false" >> "$GITHUB_OUTPUT"
           fi
-      - uses: actions/upload-pages-artifact@v5
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         if: steps.pages.outputs.deploy == 'true'
         with:
           path: site
@@ -85,4 +85,4 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - id: deployment
-        uses: actions/deploy-pages@v5
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
