@@ -80,6 +80,8 @@ a release renames that section to the new version.
 
 ### Fixed
 
+- Many started sign-ins no longer stop other people from signing in. A started sign-in now lives in the browser
+  instead of a list with 1,000 places.
 - The server refuses a request above 4 MB while it is still arriving. Before, it read the whole request into
   memory, even without a key.
 - **Compare now** failed against the public Arc node, which refuses quick requests in a row. The app now waits and
@@ -103,8 +105,6 @@ a release renames that section to the new version.
   `GET /audit/verify` confirmed entries that anyone with access to the database could have written. The
   history is now signed with the configured key. Without one it stays unsigned, and the check reports
   `signed: 0` and `signature_anchor: not_configured`.
-- With 1,000 sign-ins waiting to be finished, `/auth/login` answered with a bare 500. It now answers 503 with
-  the code `login_capacity` and says to try again in a few minutes.
 - The README and the docs said a compromised server could not spend past the guard's caps. The caps only
   bind payments made through the guard. Someone who steals access to the paying wallet can transfer its
   USDC directly, so keep it at what upcoming payments need plus `MIN_RESERVE_USDC`. See

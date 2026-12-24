@@ -107,15 +107,25 @@ def test_a_capacity_failure_is_reported_cleanly_rather_than_as_a_500(desk, monke
     assert "session limit" in response.json()["detail"]["message"]
 
 
-def test_too_many_pending_sign_ins_are_reported_cleanly_rather_than_as_a_500(desk):
-    store = desk[0].state.store
-    for number in range(1000):
-        store.auth_save_login(str(number), "nonce", "verifier", "browser", int(time.time()))
-    client = TestClient(desk[0], base_url="https://console.example", raise_server_exceptions=False)
-    response = client.get("/auth/login", follow_redirects=False)
-    assert response.status_code == 503
-    assert response.json()["detail"]["code"] == "login_capacity"
-    assert "a few minutes" in response.json()["detail"]["message"]
+def test_any_number_of_started_sign_ins_does_not_stop_a_real_one(desk):
+    """Starting one needs no account, so a limit on them would let a stranger lock everyone out."""
+    stranger = browser(desk)
+    for _ in range(1100):
+        assert stranger.get("/auth/login", follow_redirects=False).status_code == 302
+    with desk[0].state.store._connect() as connection:
+        assert connection.execute("SELECT COUNT(*) FROM auth_login_states").fetchone()[0] == 0
+    _client, response = sign_in(desk, "reader")
+    assert response.status_code == 303
+
+
+def test_a_stranger_cannot_fill_the_list_of_finished_sign_ins(desk):
+    client = browser(desk)
+    start = client.get("/auth/login", follow_redirects=False)
+    _code, state = desk[2].code_for(start.headers["location"], "reader")
+    path = "/auth/callback?" + urlencode({"code": "made-up", "state": state})
+    assert client.get(path, follow_redirects=False).status_code == 503
+    with desk[0].state.store._connect() as connection:
+        assert connection.execute("SELECT COUNT(*) FROM auth_login_states").fetchone()[0] == 0
 
 
 def test_live_setup_checks_require_an_operational_role(desk):
@@ -148,7 +158,8 @@ def test_session_cookie_security_pkce_identity_and_no_token_storage(desk):
         assert row["session_hash"] == hashlib.sha256(raw.encode()).hexdigest()
         assert raw not in json.dumps(row)
         assert "test-access-token" not in json.dumps(row)
-        assert connection.execute("SELECT COUNT(*) FROM auth_login_states").fetchone()[0] == 0
+        finished = [dict(row) for row in connection.execute("SELECT * FROM auth_login_states")]
+        assert [(row["nonce_hash"], row["verifier"], row["browser_hash"]) for row in finished] == [("", "", None)]
     token_request = next(r for r in desk[2].requests if r.url.path == "/token")
     assert b"code_verifier=" in token_request.content
 
@@ -234,27 +245,50 @@ def test_state_is_browser_bound_and_single_use(desk):
     assert client.get(path, follow_redirects=False).status_code == 401
 
 
-def test_corrupted_pkce_verifier_blocks_token_exchange(desk):
+def test_a_finished_sign_in_cannot_be_used_again_even_with_a_new_code(desk):
+    """The identity provider refuses an old code, so this one gets a fresh code for the same request."""
+    client = browser(desk)
+    start = client.get("/auth/login", follow_redirects=False)
+    cookie = client.cookies.get(LOGIN_COOKIE)
+    for expected in (303, 401):
+        code, state = desk[2].code_for(start.headers["location"], "operator")
+        client.cookies.set(LOGIN_COOKIE, cookie, domain="console.example", path="/auth")
+        response = client.get("/auth/callback?" + urlencode({"code": code, "state": state}), follow_redirects=False)
+        assert response.status_code == expected
+
+
+def test_a_sign_in_survives_a_restart_and_a_second_process(desk):
+    from arc_payables.auth import OIDCAuth
+
+    store, settings = desk[0].state.store, desk[1]
+    first, second = OIDCAuth(settings, store), OIDCAuth(settings, store)
+    assert first._login_value("state", "cookie.1") == second._login_value("state", "cookie.1")
+    assert len({first._login_value(purpose, "cookie.1") for purpose in ("state", "nonce", "verifier")}) == 3
+
+
+def test_corrupted_pkce_verifier_blocks_token_exchange(desk, monkeypatch):
     client = browser(desk)
     start = client.get("/auth/login", follow_redirects=False)
     code, state = desk[2].code_for(start.headers["location"], "operator")
-    with desk[0].state.store._connect() as connection:
-        connection.execute("UPDATE auth_login_states SET verifier='wrong-verifier'")
+    auth = desk[0].state.identity_auth
+    real = auth._login_value
+    monkeypatch.setattr(
+        auth, "_login_value", lambda purpose, cookie: "wrong" * 9 if purpose == "verifier" else real(purpose, cookie)
+    )
     response = client.get("/auth/callback?" + urlencode({"code": code, "state": state}), follow_redirects=False)
     assert response.status_code == 503
     assert client.get("/invoices").status_code == 401
 
 
 def test_expired_state_and_removed_role_mapping_block_access(desk):
-    client = browser(desk)
-    start = client.get("/auth/login", follow_redirects=False)
-    code, state = desk[2].code_for(start.headers["location"], "reader")
-    with desk[0].state.store._connect() as connection:
-        connection.execute("UPDATE auth_login_states SET expires_at=?", (int(time.time()),))
-    assert (
-        client.get("/auth/callback?" + urlencode({"code": code, "state": state}), follow_redirects=False).status_code
-        == 401
-    )
+    client, auth, now = browser(desk), desk[0].state.identity_auth, int(time.time())
+    expired, valid = f"secret.{now - 1}", f"secret.{now + 300}"
+    # The second pair moves the date in the cookie, but the state was made from the old one.
+    for cookie, state_of, status in ((expired, expired, 401), (valid, expired, 401), (valid, valid, 503)):
+        client.cookies.set(LOGIN_COOKIE, cookie, domain="console.example", path="/")
+        query = urlencode({"code": "made-up", "state": auth._login_value("state", state_of)})
+        response = client.get("/auth/callback?" + query, follow_redirects=False)
+        assert response.status_code == status
     client = signed(desk, "reader")
     del desk[1].oidc_subject_roles["reader"]
     assert client.get("/invoices").status_code == 403
