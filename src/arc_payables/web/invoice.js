@@ -187,6 +187,20 @@ export function nextActionText(detail, actions, flagged, approval) {
   return detail.decision ? detail.decision.reason : 'Run the checks. This does not pay anything.';
 }
 
+// The box at the top: its colour, the records to correct, and whether the notes on a possible duplicate
+// belong beside it. A failed payment can be tried again, so it counts as no payment here. When the last
+// checks could not run, the stored result is an old one and neither its colour nor its problems apply.
+export function nextStepBox(detail, actions, flagged, openCase) {
+  const live = Boolean(detail.payment) && detail.payment.state !== 'FAILED';
+  if (live) return { tone: actions.writeback || actions.reconcile ? 'critical' : '', fixes: [], beforePaying: false };
+  if (detail.state === 'NEEDS_RECONCILIATION' && !detail.rejected && !flagged) return { tone: 'warning', fixes: [], beforePaying: true };
+  // With a sanctions or risk match, or after a rejection, correcting a record is not the next step.
+  const fixes = openCase && !flagged && !detail.rejected && actions.blocking.length
+    ? (openCase.items || []).filter((item) => item.fix !== 'human_review') : [];
+  const tone = flagged || actions.blocking.length ? 'critical' : actions.approve || detail.rejected ? 'warning' : actions.pay ? 'good' : '';
+  return { tone, fixes, beforePaying: true };
+}
+
 async function renderInvoice(root, [invoiceId]) {
   if (!invoiceId) { root.append(h('p', { class: 'muted' }, 'Choose an invoice from the list.')); return; }
   const [detail, events, suppliers, setup, caseResult] = await Promise.all([
@@ -219,9 +233,7 @@ async function renderInvoice(root, [invoiceId]) {
   // Before a payment exists there is nothing to follow yet.
   if (detail.payment) root.append(stages);
   const openCase = caseResult && !(caseResult instanceof Error) && caseResult.status === 'open' ? caseResult : null;
-  // With a sanctions or risk match, or after a rejection, correcting a record is not the next step.
-  const fixes = openCase && !flagged && !detail.rejected && !detail.payment && actions.blocking.length
-    ? (openCase.items || []).filter((item) => item.fix !== 'human_review') : [];
+  const { tone, fixes, beforePaying } = nextStepBox(detail, actions, flagged, openCase);
   const caseNodes = casePanel(caseResult, actions.blocking.length > 0, setup?.deployment?.approval !== 'off', actions.approve, fixes.length > 0);
   root.append(...caseNodes);
   const addressesMatch = supplier?.wallet && invoice.invoice_payee_address && supplier.wallet.toLowerCase() === invoice.invoice_payee_address.toLowerCase();
@@ -286,8 +298,7 @@ async function renderInvoice(root, [invoiceId]) {
     fixes.map(fixItem),
     h('p', {}, nextActionText(detail, actions, flagged, setup?.deployment?.approval)),
   );
-  const urgent = !detail.payment || detail.payment.state === 'FAILED' ? flagged || actions.blocking.length > 0 : actions.writeback || actions.reconcile;
-  const next = h('section', { class: `card finding next-step${urgent ? ' critical' : actions.approve || detail.rejected ? ' warning' : actions.pay ? ' good' : ''}` }, copy);
+  const next = h('section', { class: `card finding next-step ${tone}` }, copy);
   const controls = h('div', { class: 'action-row' });
   if (actions.evaluate && !detail.rejected && can('operate')) controls.append(actionButton(decision ? 'Run checks again' : 'Run checks', () => mutate(`${base}/evaluate`), feedback, { class: !decision || fixes.length ? 'btn-primary' : '', 'data-action': 'evaluate' }));
   if (actions.pay && can('pay')) controls.append(actionButton(setup?.deployment?.payment_provider === 'mock' ? 'Pay (simulated)' : 'Pay', async () => {
@@ -330,7 +341,7 @@ async function renderInvoice(root, [invoiceId]) {
     }
     // Two notes are worth a look before money goes out, even though they do not stop the payment.
     const lookFirst = advisory.filter((check) => check.code !== 'history_insufficient');
-    if (lookFirst.length && !detail.payment) {
+    if (lookFirst.length && beforePaying) {
       next.after(h('section', { class: 'card finding warning' }, h('h2', {}, 'Look at this before paying'), lookFirst.map((check) => h('p', {}, check.detail))));
     }
     // Closed when the table has nothing to add: everything passed, or the failures are listed above.
