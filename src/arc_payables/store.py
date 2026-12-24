@@ -1831,9 +1831,11 @@ class SQLiteEvidenceStore:
         return row["state"] if row else WorkflowState.RECEIVED.value
 
     def _append_event(
-        self, connection: sqlite3.Connection, invoice_id: str, event_type: str, state: str, payload: dict
+        self, connection: sqlite3.Connection, invoice_id: str | None, event_type: str, state: str, payload: dict
     ) -> None:
         """Append one hash-linked entry. Must run inside the caller's BEGIN IMMEDIATE block.
+
+        `invoice_id` is None for an entry about the whole deployment, such as stopping all payments.
 
         Reading the head and inserting in the same transaction is what keeps the chain from
         forking under concurrent writers.
