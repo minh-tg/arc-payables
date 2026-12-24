@@ -79,11 +79,11 @@ valid approvals. The public HTTP API provides no worker bypass or client-credent
 
 ## A second approver
 
-```sh
-SECOND_APPROVER_FROM_USDC=5000   # two approvers from 5,000 USDC on
-SECOND_APPROVER_FROM_USDC=0      # two approvers for every invoice that needs a reviewer
-SECOND_APPROVER_FROM_USDC=       # off, the default: one approver is enough
-```
+| `SECOND_APPROVER_FROM_USDC` | What it does |
+| --- | --- |
+| empty (the default) | One approver is enough |
+| `0` | Every invoice that needs a reviewer needs two approvers |
+| `5000` | Two approvers from 5,000 USDC on |
 
 Set it for the API and the worker, then restart both. From that amount on, two different people have to
 accept the same problems on an invoice before it can be paid:
