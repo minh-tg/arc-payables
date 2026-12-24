@@ -80,6 +80,9 @@ a release renames that section to the new version.
 
 ### Fixed
 
+- An invoice could get stuck between two lists of problems. When a new problem appeared after an approval, such as
+  a balance below the reserve, accepting it cancelled what the reviewer had accepted before. Both now count as
+  long as the evidence behind them is unchanged.
 - The audit check crashed on some overwritten signatures instead of naming the entry. `GET /audit/verify`, the
   metrics and the backup check now report it as not signed by the configured key. Checking a payment dossier
   or a permit with such a signature fails the check instead of crashing too.

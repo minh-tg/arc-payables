@@ -293,7 +293,11 @@ def reviewer_key(approval: dict) -> tuple[str, ...]:
 
 @dataclass(frozen=True)
 class Reviews:
-    """The approvals that still apply to the evidence in front of the policy, at most one per reviewer."""
+    """The approvals that still apply to the evidence in front of the policy, one record per reviewer.
+
+    A reviewer can accept only what fails at that moment, so a problem that appears later gets an approval of
+    its own. That one adds to what the reviewer accepted before, as long as both still apply.
+    """
 
     records: tuple[dict, ...] = ()
     needed: int = 1
@@ -301,16 +305,16 @@ class Reviews:
     @classmethod
     def in_force(cls, approval: dict | list | None, evidence_hash: str, review_hash: str, needed: int) -> Reviews:
         given = approval if isinstance(approval, list) else [approval] if approval else []
-        if needed == 1:
-            given = given[-1:]
-        latest: dict[tuple[str, ...], dict] = {}
+        by_reviewer: dict[tuple[str, ...], dict] = {}
         for record in given:
             if not record.get("approved"):
-                latest.clear()  # A rejection ends every approval before it.
-            else:
-                latest[reviewer_key(record)] = record
-        current = (record for record in latest.values() if approval_is_current(record, evidence_hash, review_hash))
-        return cls(tuple(current), needed)
+                by_reviewer.clear()  # A rejection ends every approval before it.
+            elif approval_is_current(record, evidence_hash, review_hash):
+                key = reviewer_key(record)
+                before = by_reviewer.get(key, {}).get("acknowledged_checks", [])
+                accepted = sorted({*before, *record.get("acknowledged_checks", [])})
+                by_reviewer[key] = {**record, "acknowledged_checks": accepted}
+        return cls(tuple(by_reviewer.values()), needed)
 
     @property
     def complete(self) -> bool:

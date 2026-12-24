@@ -99,6 +99,22 @@ def test_both_have_to_accept_the_same_problems(flow, invoice_id):
     assert flow.evaluate(invoice_id)["state"] == "ESCALATED"
 
 
+@pytest.mark.parametrize(
+    "threshold, reviewers", [(None, ["Dana"]), (None, ["Dana", "Kim"]), (Decimal(300), ["Dana", "Kim", "Dana"])]
+)
+def test_a_problem_that_appears_later_does_not_undo_what_was_accepted(tmp_path, threshold, reviewers):
+    """A reviewer can accept only what still fails, so a later approval names fewer problems."""
+    flow = _flow(tmp_path, threshold)
+    invoice_id = _payable(flow, "PINV-NEW-PROBLEM", 300)
+    flow.evaluate(invoice_id)
+    _review(flow, invoice_id, "Dana")
+    flow.settings.min_reserve_usdc = Decimal(4900)  # The balance is 5,000, so paying 300 now breaches it.
+    assert flow.evaluate(invoice_id)["state"] == "ESCALATED"
+    for reviewer in reviewers[1:] or reviewers:
+        result = _review(flow, invoice_id, reviewer)
+    assert result["decision"]["action"] == "PAY_NOW"
+
+
 def test_a_rejection_ends_the_first_approval(flow, invoice_id):
     _review(flow, invoice_id, "Dana")
     assert _review(flow, invoice_id, "Kim", approved=False)["rejected"]
