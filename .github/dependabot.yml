@@ -12,7 +12,10 @@ updates:
   - package-ecosystem: docker
     directories:
       - "/deploy/arc-payables"
-      - "/deploy/erpnext"
       - "/deploy/hosted-demo"
+    schedule:
+      interval: weekly
+  - package-ecosystem: docker-compose
+    directory: "/deploy/erpnext"
     schedule:
       interval: weekly
