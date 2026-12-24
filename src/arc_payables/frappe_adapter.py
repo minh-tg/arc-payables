@@ -237,9 +237,7 @@ class FrappeAccountingConnector:
             page = self.list_documents(doctype, [*filters, *after], fields, limit=PAGE_SIZE, order_by="name asc")
             names = [str(row["name"]) for row in page if row.get("name")]
             if found.keys() & set(names):
-                raise FrappeAdapterError(
-                    None, f"the {doctype} list repeated a page, so it could not be read to the end"
-                )
+                raise FrappeAdapterError(None, f"reading every {doctype} (the same page came twice)")
             found.update(zip(names, (row for row in page if row.get("name")), strict=True))
             if len(page) < PAGE_SIZE or not names:
                 return list(found.values())
@@ -406,9 +404,12 @@ class FrappeAccountingConnector:
         """
         if not self.configured:
             return []
+        filters: list = [["docstatus", "=", 1], ["status", "not in", ["Paid", "Cancelled", "Draft"]]]
+        if self.settings.frappe_company:
+            filters.append(["company", "=", self.settings.frappe_company])
         rows = self.list_every_document(
             "Sales Invoice",
-            [["docstatus", "=", 1], ["status", "not in", ["Paid", "Cancelled", "Draft"]]],
+            filters,
             ["name", "customer", "po_no", "grand_total", "currency", "due_date", "posting_date", "status"],
         )
         receivables: list[Receivable] = []

@@ -1243,8 +1243,8 @@ def create_app(
     def sync_receivables() -> dict[str, Any]:
         """Read open Sales Invoices from the accounting system and record them as expected inflows.
 
-        Re-running this replaces a row by its external id, so it never double counts. Nothing here
-        authorizes or moves anything.
+        Re-running this replaces a row by its external id, so it never double counts, and drops open rows
+        that are no longer reported. Nothing here authorizes or moves anything.
         """
         try:
             receivables = accounting.list_receivables()
@@ -1268,6 +1268,8 @@ def create_app(
                     "source": receivable.source,
                 }
             )
+        if getattr(accounting, "configured", True):
+            store.drop_open_receivables_except([receivable.external_id for receivable in receivables])
         return {"recorded": len(receivables)}
 
     @app.post("/receivables/{external_id}/collect", tags=["planning"], dependencies=[Depends(require_api_key)])
