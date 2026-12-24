@@ -25,6 +25,7 @@ from arc_payables.domain import (
     PaymentStatus,
     WorkflowState,
 )
+from arc_payables.evm import encode_approve
 from arc_payables.fake_circle import (
     DEFAULT_ENTITY_SECRET,
     DEFAULT_POLICY_KEY,
@@ -68,6 +69,11 @@ def circle(chain):
         if chain.token_address:
             # Keep each test's balance predictable.
             chain.mint(chain.wallet.address, 5_000 * USDC_SCALE)
+            # An attempt that stopped halfway leaves its allowance, and the next payment would skip that step.
+            reset = chain.send(
+                to=chain.token_address, data=encode_approve(chain.guard_address, 0), private_key=chain.wallet.key
+            )
+            chain.wait_receipt(reset)
 
 
 class _RefundableError(Exception):
