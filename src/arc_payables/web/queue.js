@@ -70,9 +70,9 @@ async function loadInvoices({ count, total }) {
   return { items, next, total: first.total };
 }
 
-// Which invoices the list shows. A paid invoice whose booking failed is on both lists: the money is out
+// Which invoices the list shows. A paid invoice that is not booked yet is on both lists: the money is out
 // and someone still has to book it. One that is only waiting for its due date asks nothing of anyone.
-const TO_DO = ['RECEIVED', 'EVIDENCE_CHECKING', 'ELIGIBLE', 'HELD', 'ESCALATED', 'ERP_PENDING', 'FAILED', 'NEEDS_RECONCILIATION'];
+const TO_DO = ['RECEIVED', 'EVIDENCE_CHECKING', 'ELIGIBLE', 'HELD', 'ESCALATED', 'CONFIRMED', 'ERP_PENDING', 'FAILED', 'NEEDS_RECONCILIATION'];
 const TABS = [
   ['all', 'All', () => true],
   // A rejection does not settle a payment that already exists: it still has to be checked or booked.

@@ -119,6 +119,7 @@ assert.equal(tabs('ELIGIBLE'), 'all todo ready');
 assert.equal(tabs('ESCALATED'), 'all todo');
 assert.equal(tabs('ERP_RECORDED'), 'all paid');
 assert.equal(tabs('ERP_PENDING'), 'all todo paid', 'paid, and someone still has to book it');
+assert.equal(tabs('CONFIRMED'), 'all todo paid', 'paid, and the booking has not started');
 assert.equal(tabs('NEEDS_RECONCILIATION'), 'all todo', 'an unclear payment is not listed as paid');
 assert.equal(tabs('FAILED'), 'all todo');
 assert.equal(tabs('ELIGIBLE', true), 'all', 'a rejected invoice is not ready to pay');
