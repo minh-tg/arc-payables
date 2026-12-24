@@ -51,6 +51,10 @@ def create_accounting_connector(settings, store) -> FrappeAccountingConnector:
     return FrappeAccountingConnector(settings)
 
 
+#: Documents asked for at once when a list is read to the end.
+PAGE_SIZE = 200
+
+
 class FrappeAdapterError(RuntimeError):
     def __init__(self, status_code: int | None, operation: str, *, uncertain: bool | None = None):
         self.status_code = status_code
@@ -209,13 +213,37 @@ class FrappeAccountingConnector:
         path = f"/api/resource/{quote(doctype, safe='')}/{quote(name, safe='')}"
         return self._request("GET", path).get("data", {})
 
-    def list_documents(self, doctype: str, filters: list, fields: list[str], limit: int = 20) -> list[dict]:
+    def list_documents(
+        self, doctype: str, filters: list, fields: list[str], limit: int = 20, order_by: str | None = None
+    ) -> list[dict]:
         params = {
             "filters": __import__("json").dumps(filters, separators=(",", ":")),
             "fields": __import__("json").dumps(fields, separators=(",", ":")),
             "limit_page_length": limit,
         }
+        if order_by:
+            params["order_by"] = order_by
         return self._request("GET", f"/api/resource/{quote(doctype, safe='')}", params=params).get("data", [])
+
+    def list_every_document(self, doctype: str, filters: list, fields: list[str]) -> list[dict]:
+        """Every match, read page by page in the order of the names.
+
+        Each page starts after the last name already read. Counting positions instead would skip a document
+        whenever an earlier one is paid while the pages are being read.
+        """
+        found: dict[str, dict] = {}
+        after: list = []
+        while True:
+            page = self.list_documents(doctype, [*filters, *after], fields, limit=PAGE_SIZE, order_by="name asc")
+            names = [str(row["name"]) for row in page if row.get("name")]
+            if found.keys() & set(names):
+                raise FrappeAdapterError(
+                    None, f"the {doctype} list repeated a page, so it could not be read to the end"
+                )
+            found.update(zip(names, (row for row in page if row.get("name")), strict=True))
+            if len(page) < PAGE_SIZE or not names:
+                return list(found.values())
+            after = [["name", ">", names[-1]]]
 
     def import_invoice(self, external_id: str) -> tuple[InvoiceRecord, AccountingEvidence]:
         raw = self.get_document("Purchase Invoice", external_id)
@@ -364,8 +392,10 @@ class FrappeAccountingConnector:
             # One site can hold several companies. Paying another company's bill from this wallet
             # would only fail at writeback, after the money moved.
             filters.append(["company", "=", self.settings.frappe_company])
-        rows = self.list_documents("Purchase Invoice", filters, ["name"], limit=200)
-        return [str(row["name"]) for row in rows if row.get("name")]
+        rows = self.list_every_document("Purchase Invoice", filters, ["name", "due_date"])
+        # The worker takes in a limited number per pass, so what is due first comes first.
+        rows.sort(key=lambda row: (str(row.get("due_date") or "9999-12-31"), str(row["name"])))
+        return [str(row["name"]) for row in rows]
 
     def list_receivables(self) -> list[Receivable]:
         """Open Sales Invoices: money customers owe us, expected on the due date.
@@ -376,11 +406,10 @@ class FrappeAccountingConnector:
         """
         if not self.configured:
             return []
-        rows = self.list_documents(
+        rows = self.list_every_document(
             "Sales Invoice",
             [["docstatus", "=", 1], ["status", "not in", ["Paid", "Cancelled", "Draft"]]],
             ["name", "customer", "po_no", "grand_total", "currency", "due_date", "posting_date", "status"],
-            limit=200,
         )
         receivables: list[Receivable] = []
         for row in rows:

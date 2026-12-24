@@ -20,6 +20,7 @@ row is worse than no worker, because the operator believes it is running.
 
 from __future__ import annotations
 
+import json
 import signal
 import sys
 import threading
@@ -208,7 +209,8 @@ def run_pass(
     if intake:
         # Discovery runs before autopay so a payable found in this pass can be decided and paid in
         # the same one, and always after the two repair steps, which owe nothing to the queue.
-        intake_step = _intake(workflow, remaining)
+        # With autopay on it gets half of the actions, or a long list of new bills would hold up payments.
+        intake_step = _intake(workflow, remaining - remaining // 2 if autopay else remaining)
         report.steps.append(intake_step)
         remaining -= intake_step.acted
         # Intake adds invoices, so autopay reads the queue again rather than the pre-intake list.
@@ -454,6 +456,12 @@ def _retry_writeback(workflow: APWorkflow, invoice) -> None:
     workflow.retry_erp_writeback(invoice.id)
 
 
+#: Bills one pass may try without taking them in. Each costs a request to the accounting system, and the same
+#: ones are declined again every time.
+MAX_NOT_TAKEN_IN_PER_PASS = 50
+INTAKE_RESUME_KEY = "intake_resume_after"
+
+
 def _intake(workflow: APWorkflow, remaining: int) -> StepReport:
     """Bring payables the ledger still owes into the local queue, then evaluate them.
 
@@ -479,19 +487,32 @@ def _intake(workflow: APWorkflow, remaining: int) -> StepReport:
     # that this same pass just discovered and evaluated.
     existing = workflow.store.list_invoices()
     known = {invoice.purchase_invoice_id for invoice, _state in existing}
-    for external_id in external_ids:
-        if not external_id or external_id in known:
+    # Invoices that are here already and came due go first. New bills wait their turn.
+    _reconsider(workflow, step, remaining, existing)
+    remaining -= step.acted
+    new = [str(external_id) for external_id in external_ids if external_id and external_id not in known]
+    step.skipped += len(external_ids) - len(new)
+    # After a pass that stopped at the limit below, go on behind the last bill it tried. That one may be paid by
+    # now, so all of them are kept and the last one still open counts.
+    saved = workflow.store.get_deployment_setting(INTAKE_RESUME_KEY)
+    position = {external_id: index for index, external_id in enumerate(new)}
+    last = next((position[name] for name in reversed(json.loads(saved or "[]")) if name in position), None)
+    if last is not None:
+        new = new[last + 1 :] + new[: last + 1]
+    not_taken: list[str] = []
+    for external_id in new:
+        if external_id in known:
             step.skipped += 1
             continue
         step.examined += 1
-        if remaining <= 0:
+        if remaining <= 0 or len(not_taken) >= MAX_NOT_TAKEN_IN_PER_PASS:
             step.detail["deferred"] = step.detail.get("deferred", 0) + 1
             continue
         try:
-            invoice, _is_new = workflow.import_invoice(str(external_id), intake_key(str(external_id)))
+            invoice, _is_new = workflow.import_invoice(external_id, intake_key(external_id))
             # The import returns an invoice it already knows, for example one relinked to another payable.
             workflow.evaluate(invoice.id, keep_rejection=True)
-            known.add(str(external_id))
+            known.add(external_id)
             remaining -= 1
             step.acted += 1
         except WorkflowError as exc:
@@ -499,6 +520,7 @@ def _intake(workflow: APWorkflow, remaining: int) -> StepReport:
             # settle: a foreign currency it has no rate for, a duplicate invoice number, a record
             # that vanished between the listing and the read. Declining the same ones every pass is
             # not a failure worth alerting on, so the reason is recorded for the operator instead.
+            not_taken.append(external_id)
             step.skipped += 1
             step.detail.setdefault("declined_codes", {})
             step.detail["declined_codes"][exc.code] = step.detail["declined_codes"].get(exc.code, 0) + 1
@@ -506,11 +528,16 @@ def _intake(workflow: APWorkflow, remaining: int) -> StepReport:
             if len(step.detail["declined"]) < 5:
                 step.detail["declined"].append({"external_id": external_id, "code": exc.code, "reason": _reason(exc)})
         except Exception as exc:
+            not_taken.append(external_id)
             step.failed += 1
             step.detail.setdefault("errors", [])
             if len(step.detail["errors"]) < 5:
                 step.detail["errors"].append({"external_id": external_id, "error": _bounded(exc)})
-    _reconsider(workflow, step, remaining, existing)
+    if len(not_taken) >= MAX_NOT_TAKEN_IN_PER_PASS:
+        workflow.store.set_deployment_setting(INTAKE_RESUME_KEY, json.dumps(not_taken))
+    elif saved and not step.detail.get("deferred"):
+        # Every bill had its turn. A pass that ran out of actions keeps the place instead.
+        workflow.store.set_deployment_setting(INTAKE_RESUME_KEY, None)
     return step
 
 

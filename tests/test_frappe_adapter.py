@@ -291,7 +291,75 @@ def test_discovery_asks_the_ledger_for_what_is_still_owed():
     assert connector.list_open_payables() == ["ACC-PINV-1", "ACC-PINV-2"]
     # A draft, a cancelled invoice or a settled one cannot satisfy this filter.
     assert seen["filters"] == [["docstatus", "=", 1], ["outstanding_amount", ">", 0], ["company", "=", COMPANY]]
-    assert seen["fields"] == ["name"]
+    assert seen["fields"] == ["name", "due_date"]
+
+
+class ErpList:
+    """An ERPNext list that obeys the filters, order and page size it is asked for."""
+
+    def __init__(self, names):
+        self.names = set(names)
+        self.pages = 0
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        if _path(request) == "/api/method/frappe.auth.get_logged_user":
+            return httpx.Response(200, json={"message": "ap-agent@example.test"})
+        assert request.url.params["order_by"] == "name asc"
+        after = next(
+            (value for name, how, value in json.loads(request.url.params["filters"]) if how == ">" and name == "name"),
+            "",
+        )
+        page = sorted(name for name in self.names if name > after)[: int(request.url.params["limit_page_length"])]
+        self.pages += 1
+        self.between_pages()
+        row = {"customer": "C", "currency": "USD", "grand_total": 1, "due_date": "2026-12-24"}
+        return httpx.Response(200, json={"data": [{"name": name, **row} for name in page]})
+
+    def between_pages(self):
+        pass
+
+    def connector(self):
+        return FrappeAccountingConnector(_settings(), httpx.Client(transport=httpx.MockTransport(self)))
+
+
+@pytest.mark.parametrize("count", [0, 199, 200, 201, 1050])
+def test_every_open_bill_is_found_however_many_there_are(count):
+    names = [f"ACC-PINV-{number:05}" for number in range(count)]
+    erp = ErpList(names)
+    assert erp.connector().list_open_payables() == names
+    assert len(ErpList(names).connector().list_receivables()) == count
+
+
+def test_the_bill_due_first_is_listed_first():
+    due = {"ACC-PINV-1": "2027-03-01", "ACC-PINV-2": None, "ACC-PINV-3": "2026-12-26"}
+
+    def handler(request):
+        if _path(request) == "/api/method/frappe.auth.get_logged_user":
+            return httpx.Response(200, json={"message": "ap-agent@example.test"})
+        return httpx.Response(200, json={"data": [{"name": name, "due_date": day} for name, day in due.items()]})
+
+    connector = FrappeAccountingConnector(_settings(), httpx.Client(transport=httpx.MockTransport(handler)))
+    assert connector.list_open_payables() == ["ACC-PINV-3", "ACC-PINV-1", "ACC-PINV-2"]
+
+
+def test_a_bill_paid_while_the_list_is_read_hides_no_other_bill():
+    erp = ErpList(f"ACC-PINV-{number:05}" for number in range(450))
+    erp.between_pages = lambda: erp.names.discard("ACC-PINV-00000")
+    found = erp.connector().list_open_payables()
+    assert set(found) == {f"ACC-PINV-{number:05}" for number in range(450)}
+
+
+def test_a_list_that_repeats_a_page_is_an_error_and_not_endless():
+    erp = ErpList([])
+
+    def same_page(request):
+        if _path(request) == "/api/method/frappe.auth.get_logged_user":
+            return erp(request)
+        return httpx.Response(200, json={"data": [{"name": f"ACC-PINV-{number:05}"} for number in range(200)]})
+
+    connector = FrappeAccountingConnector(_settings(), httpx.Client(transport=httpx.MockTransport(same_page)))
+    with pytest.raises(FrappeAdapterError, match="could not be read to the end"):
+        connector.list_open_payables()
 
 
 def test_discovery_is_empty_while_the_connector_is_unconfigured():

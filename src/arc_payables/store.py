@@ -300,6 +300,23 @@ class SQLiteEvidenceStore:
             )
             return str(connection.execute("SELECT value FROM deployment_settings WHERE key=?", (name,)).fetchone()[0])
 
+    def get_deployment_setting(self, name: str) -> str | None:
+        with self._connect() as connection:
+            row = connection.execute("SELECT value FROM deployment_settings WHERE key=?", (name,)).fetchone()
+        return row["value"] if row else None
+
+    def set_deployment_setting(self, name: str, value: str | None) -> None:
+        """Keep a value for the next run of any process, or forget it."""
+        with self._connect() as connection:
+            if value is None:
+                connection.execute("DELETE FROM deployment_settings WHERE key=?", (name,))
+            else:
+                connection.execute(
+                    "INSERT INTO deployment_settings(key,value,recorded_at) VALUES(?,?,?) "
+                    "ON CONFLICT(key) DO UPDATE SET value=excluded.value,recorded_at=excluded.recorded_at",
+                    (name, value, utcnow().isoformat()),
+                )
+
     def health(self) -> bool:
         with self._connect() as connection:
             connection.execute("SELECT 1 FROM schema_migrations LIMIT 1").fetchone()
