@@ -32,8 +32,11 @@ Obtain exact immutable subject identifiers from your IdP through a reviewed prov
 Roles come only from this server-side allowlist, never invoice prose, submitted reviewer names, or
 token role claims. Put a confidential client's `OIDC_CLIENT_SECRET` in a protected secret source
 when registration requires one; public clients use PKCE without a secret. Never commit credentials.
-Protect the database, volume/backups and reverse-proxy logs as security-sensitive assets. Temporary
-PKCE verifiers exist in the database for up to five minutes; IdP ID/access tokens are never persisted.
+Protect the database, volume/backups and reverse-proxy logs as security-sensitive assets. A started
+sign-in lives in the browser's cookie for up to five minutes, and the database keeps only finished ones;
+IdP ID/access tokens are never persisted. The database also holds the key those cookies are checked with
+(`login_key` in `deployment_settings`), so it is in every backup. It opens no session by itself. To replace
+it, stop the service, delete that row and start again; a new key is made.
 Do not log callback query strings, authorization headers, cookies or token-exchange bodies. Rate-limit sign-in/callback requests and cap URI/body sizes at the reverse proxy; finite database state/session limits are not a substitute for denial-of-service controls.
 
 Enforce MFA in the IdP's policy for this client, and require fresh authentication. The default signed
