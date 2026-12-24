@@ -166,6 +166,7 @@ def test_a_rejected_invoice_offers_approval_only_where_the_form_is_shown(tmp_pat
     _run(
         tmp_path,
         PRELUDE
+        + _function(source, "reviewProgress")
         + _function(source, "nextActionText")
         + """
 const text = (approve, approval) => nextActionText(
@@ -303,6 +304,7 @@ def test_a_payment_that_exists_comes_before_whatever_the_checks_say_now(tmp_path
         tmp_path,
         "import assert from 'node:assert/strict';\n"
         + _function(source, "invoiceActions")
+        + _function(source, "reviewProgress")
         + _function(source, "nextActionText")
         + """
 const failed = (code, overridable = false) => ({ code, passed: false, requires_human: true, overridable });
