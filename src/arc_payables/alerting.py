@@ -94,6 +94,20 @@ def evaluate_alerts(
     if stop:
         alerts.append(Alert("payments_stopped", WARNING, "all payments are stopped", {"since": stop["stopped_at"]}))
 
+    backup = snapshot.get("backup") or {}
+    if backup.get("overdue"):
+        newest = backup.get("newest_at")
+        alerts.append(
+            Alert(
+                "backup_overdue",
+                CRITICAL,
+                f"the newest good backup is {backup['age_seconds'] // 60} minutes old"
+                if newest
+                else "there is no backup",
+                {"newest_at": newest},
+            )
+        )
+
     unknown = [entry for entry in snapshot.get("unknown_payments") or [] if entry["new"]]
     if unknown:
         alerts.append(

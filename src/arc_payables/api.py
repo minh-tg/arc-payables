@@ -1195,10 +1195,10 @@ def create_app(
     @app.get("/backups", tags=["operations"], dependencies=[Depends(require_api_key)])
     def list_backup_files() -> dict[str, Any]:
         """Backups held on this host, newest first. A file without a manifest is shown as incomplete."""
-        from .backup import list_backups
+        from .backup import backup_status, list_backups
 
         rows = list_backups(settings.backup_directory)
-        return {"backups": rows, "count": len(rows)}
+        return {"backups": rows, "count": len(rows), "status": backup_status(settings, store.in_use_since())}
 
     @app.post(
         "/backups", status_code=status.HTTP_201_CREATED, tags=["operations"], dependencies=[Depends(require_api_key)]
@@ -1212,7 +1212,12 @@ def create_app(
         from .backup import BackupError, create_backup, data_reaches
 
         try:
-            result = create_backup(settings.database_path, settings.backup_directory, keep=settings.backup_keep)
+            result = create_backup(
+                settings.database_path,
+                settings.backup_directory,
+                keep=settings.backup_keep,
+                keep_days=settings.backup_keep_days,
+            )
         except BackupError as exc:
             raise HTTPException(status_code=409, detail={"code": "backup_failed", "message": str(exc)}) from exc
         manifest = result.manifest

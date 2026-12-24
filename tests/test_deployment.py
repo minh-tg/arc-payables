@@ -23,14 +23,28 @@ def _healthcheck_module():
     return module
 
 
+def test_compose_makes_a_backup_every_15_minutes_without_keys_or_network():
+    services = yaml.safe_load((DEPLOY / "docker-compose.yml").read_text())["services"]
+    job = services["backup"]
+    assert job["command"][0] == "arc-payables-backup"
+    assert {"--destination=/app/backups", "--every-minutes=15"} <= set(job["command"])
+    assert "env_file" not in job and job["network_mode"] == "none"
+    assert job["restart"] == "unless-stopped"
+    # The API lists these backups and the worker watches their age.
+    for name in ("api", "worker"):
+        assert services[name]["environment"]["BACKUP_DIRECTORY"] == "/app/backups"
+        assert services[name]["volumes"] == job["volumes"]
+    assert "/app/backups" in (DEPLOY / "Dockerfile").read_text()
+
+
 def test_compose_runs_one_api_and_one_worker_with_shared_database():
     config = yaml.safe_load((DEPLOY / "docker-compose.yml").read_text())
-    assert set(config["services"]) == {"api", "worker"}
+    assert set(config["services"]) == {"api", "worker", "backup"}
     api = config["services"]["api"]
     worker = config["services"]["worker"]
     assert api["restart"] == worker["restart"] == "unless-stopped"
     assert api["ports"] == ["127.0.0.1:8000:8000"]
-    assert api["volumes"] == worker["volumes"] == ["arc-payables-data:/app/data"]
+    assert api["volumes"] == worker["volumes"] == ["arc-payables-data:/app/data", "arc-payables-backups:/app/backups"]
     assert api["environment"]["DATABASE_PATH"] == worker["environment"]["DATABASE_PATH"]
     assert worker["depends_on"]["api"]["condition"] == "service_healthy"
     assert "--autopay" not in worker.get("command", [])

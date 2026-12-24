@@ -9,6 +9,13 @@ import { actionButton, api, badge, can, formatTimestamp, h, humanizeCode, lede, 
 // across the re-render once and shown by the panel that draws next.
 let backupFlash = null;
 
+export function backupNote(status) {
+  if (!status?.overdue) return null;
+  return h('p', { class: 'error', role: 'alert' }, status.newest_at
+    ? `The last good backup is from ${formatTimestamp(status.newest_at)}. Check whether the backup job is running.`
+    : 'There is no backup yet. Check whether the backup job is running.');
+}
+
 async function backupsPanel() {
   const listing = await api('/backups');
   const feedback = h('div', { role: 'status', 'aria-live': 'polite' });
@@ -55,6 +62,7 @@ async function backupsPanel() {
     lede(
       'Backups are stored on this server only. Copy them somewhere else as well.',
     ),
+    backupNote(listing.status),
     h('div', { class: 'credentials' }, backUp),
     feedback,
     table(['File', 'State', 'Made at', 'Data up to', 'Size', ''], rows),

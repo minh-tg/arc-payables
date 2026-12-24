@@ -202,6 +202,7 @@ def create_backup(
     destination: Path | str,
     *,
     keep: int | None = None,
+    keep_days: int = 0,
     label: str | None = None,
     hook: str | None = None,
     hook_timeout_seconds: int = 300,
@@ -230,6 +231,8 @@ def create_backup(
 
     started = time.monotonic()
     try:
+        # Created first with these rights, so that nobody else can read the copy while it is written.
+        os.close(os.open(temporary, os.O_CREAT | os.O_TRUNC | os.O_RDWR, 0o600))
         with closing(_read_only(source)) as read_connection, closing(sqlite3.connect(temporary)) as write_connection:
             read_connection.backup(write_connection)
             # The copy inherits the source's WAL journal mode, which would make the artefact
@@ -305,7 +308,7 @@ def create_backup(
     # Pruning runs only after a successful ship. Deleting an older copy before the new one has left
     # the host can leave the deployment with fewer off-host copies than intended: with keep=1 a
     # failing hook would remove the previous local copy while the new one never shipped.
-    removed = prune_backups(target_dir, keep) if keep else []
+    removed = prune_backups(target_dir, keep, keep_days) if keep else []
     manifest["pruned"] = removed
     manifest_path.write_text(json.dumps(manifest, indent=2, sort_keys=True), encoding="utf-8")
     return BackupResult(path=final_path, manifest_path=manifest_path, manifest=manifest)
@@ -370,13 +373,47 @@ def _recorded_time(path: Path) -> tuple[str, str]:
     manifest = path.parent / f"{path.stem}{MANIFEST_SUFFIX}"
     try:
         recorded = str(json.loads(manifest.read_text(encoding="utf-8")).get("created_at") or "")
-    except (OSError, ValueError):
+    except (OSError, ValueError, AttributeError):
         recorded = ""
     return (recorded, path.name)
 
 
-def prune_backups(directory: Path | str, keep: int) -> list[str]:
+def newest_good_backup(directory: Path | str) -> datetime | None:
+    """When the newest usable backup was made. One that its hook could not copy away does not count."""
+    folder = Path(directory)
+    for path in sorted(_backup_files(folder), key=_recorded_time, reverse=True) if folder.is_dir() else ():
+        try:
+            manifest = json.loads((folder / f"{path.stem}{MANIFEST_SUFFIX}").read_text(encoding="utf-8"))
+            if manifest.get("hook") and manifest["hook"].get("returncode") != 0:
+                continue
+            return datetime.fromisoformat(manifest["created_at"])
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            continue
+    return None
+
+
+def backup_status(settings: Any, in_use_since: datetime | None, now: datetime | None = None) -> dict[str, Any]:
+    """How old the newest good backup is, and whether that is too old.
+
+    Without real payments nothing is overdue. A database that was only just created gets the same time as any
+    other to receive its first backup.
+    """
+    now = now or datetime.now(UTC)
+    newest = newest_good_backup(settings.backup_directory)
+    allowed = settings.backup_alert_after_minutes * 60
+    since = newest or in_use_since
+    overdue = settings.payment_provider != "mock" and allowed > 0 and since is not None
+    return {
+        "newest_at": newest.isoformat() if newest else None,
+        "age_seconds": round((now - newest).total_seconds()) if newest else None,
+        "overdue": bool(overdue and since and (now - since).total_seconds() > allowed),
+    }
+
+
+def prune_backups(directory: Path | str, keep: int, keep_days: int = 0) -> list[str]:
     """Delete all but the newest ``keep`` complete backups, with their manifests.
+
+    The last backup of each of the newest ``keep_days`` days that have one stays as well.
 
     Only a backup that has a manifest is pruned: a manifest-less file is somebody else's or an
     interrupted run, and deleting it would hide the problem instead of reporting it.
@@ -389,8 +426,12 @@ def prune_backups(directory: Path | str, keep: int) -> list[str]:
     # order only for the bare timestamp: a --label suffix sorts before the unlabeled name for the
     # same second, which would make a newer backup look older and prune it first.
     complete = sorted(complete, key=_recorded_time)
+    last_of_day = {_recorded_time(path)[0][:10]: path for path in complete}
+    daily = {last_of_day[day] for day in sorted(last_of_day)[-keep_days:]} if keep_days > 0 else set()
     removed: list[str] = []
     for path in complete[:-keep] if len(complete) > keep else []:
+        if path in daily:
+            continue
         manifest = target / f"{path.stem}{MANIFEST_SUFFIX}"
         path.unlink(missing_ok=True)
         manifest.unlink(missing_ok=True)
@@ -528,6 +569,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--database", default=None, help="Source database (default: configured DATABASE_PATH)")
     parser.add_argument("--destination", required=True, help="Directory for the backup and its manifest")
     parser.add_argument("--keep", type=int, default=None, help="Keep only the newest N complete backups")
+    parser.add_argument(
+        "--keep-days", type=int, default=0, help="With --keep: also keep the last backup of each of the newest N days"
+    )
+    parser.add_argument(
+        "--every-minutes",
+        type=int,
+        default=None,
+        help="Stay running and make a backup now and then every N minutes. Without it, one backup is made",
+    )
     parser.add_argument("--label", default=None, help="Short label appended to the file name")
     parser.add_argument(
         "--hook",
@@ -547,17 +597,31 @@ def main(argv: list[str] | None = None) -> int:
     from .settings import get_settings
 
     database = Path(args.database) if args.database else Path(get_settings().database_path)
+    if args.every_minutes is None:
+        return _back_up_once(database, args)
+    if args.every_minutes < 1:
+        parser.error("--every-minutes must be at least 1")
+    while True:
+        started = time.monotonic()
+        # A failed one is tried again after a minute. The worker's alert goes by the age of the newest good backup,
+        # so it also fires when this process is gone.
+        wait = 60.0 * (1 if _back_up_once(database, args) else args.every_minutes)
+        time.sleep(max(0.0, wait - (time.monotonic() - started)))
+
+
+def _back_up_once(database: Path, args: argparse.Namespace) -> int:
     try:
         result = create_backup(
             database,
             args.destination,
             keep=args.keep,
+            keep_days=args.keep_days,
             label=args.label,
             hook=args.hook,
             hook_timeout_seconds=args.hook_timeout_seconds,
         )
-    except BackupError as exc:
-        print(f"FAIL  {exc}", file=sys.stderr)
+    except (BackupError, OSError, sqlite3.Error) as exc:
+        print(f"FAIL  {exc}", file=sys.stderr, flush=True)
         return 1
     if args.json:
         print(json.dumps(result.to_dict(), indent=2, sort_keys=True))
@@ -567,6 +631,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"  data reaches: {result.manifest['database']['recovery_point']}")
         if result.manifest.get("pruned"):
             print(f"  pruned: {', '.join(result.manifest['pruned'])}")
+    sys.stdout.flush()
     return 0
 
 

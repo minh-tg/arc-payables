@@ -13,6 +13,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 from typing import Any
 
+from .backup import backup_status
 from .domain import USDC_SCALE, utcnow
 from .reconcile import unknown_payments
 from .service import APWorkflow
@@ -132,6 +133,7 @@ def collect(workflow: APWorkflow, *, now: datetime | None = None) -> dict[str, A
             {**entry, "new": entry["found_at"] >= (now - timedelta(days=1)).isoformat()}
             for entry in unknown_payments(store, workflow.settings)
         ],
+        "backup": backup_status(workflow.settings, store.in_use_since()),
         "screenings_due": due,
         "screening_oldest_age_seconds": round(max(ages), 3) if ages else 0.0,
         "screenings_known": len(ages),
@@ -262,6 +264,20 @@ def render(snapshot: dict[str, Any]) -> str:
         "Payments the payment contract made that this app has no record of.",
         "gauge",
         [_line("arc_payables_unknown_payments", len(snapshot["unknown_payments"]))],
+    )
+    backup = snapshot["backup"]
+    if backup["age_seconds"] is not None:
+        lines += _block(
+            "arc_payables_backup_age_seconds",
+            "Age of the newest good backup. Absent while there is none.",
+            "gauge",
+            [_line("arc_payables_backup_age_seconds", backup["age_seconds"])],
+        )
+    lines += _block(
+        "arc_payables_backup_overdue",
+        "Whether the newest good backup is older than BACKUP_ALERT_AFTER_MINUTES, or missing.",
+        "gauge",
+        [_line("arc_payables_backup_overdue", 1 if backup["overdue"] else 0)],
     )
     lines += _block(
         "arc_payables_screenings_due",
