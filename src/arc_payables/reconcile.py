@@ -19,6 +19,7 @@ reconciliation tool that could also fix things would be the wrong tool to point 
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import sys
 import time
@@ -229,8 +230,8 @@ def _patient_call(rpc: Any, method: str, params: list) -> Any:
 def _creation_block(rpc: Any, guard: str, latest: int) -> int:
     """The block a contract was created in, found by asking for its code in about 27 blocks.
 
-    A node that does not keep old state cannot answer that. Then the search starts at block 0, which takes
-    longer and proves the same.
+    A node that does not keep old state answers with an error. Then the search starts at block 0, which takes
+    longer and proves the same. A refused or lost request says nothing about the node, so it is left to the next run.
     """
 
     def exists(block: int) -> bool:
@@ -246,7 +247,7 @@ def _creation_block(rpc: Any, guard: str, latest: int) -> int:
                 last = middle
             else:
                 first = middle + 1
-    except Exception:
+    except RuntimeError:
         return 0
     return first
 
@@ -288,11 +289,17 @@ def read_history(
     through = history["through_block"]
     at = None
     if through >= history["from_block"]:
-        block = _patient_call(rpc, "eth_getBlockByNumber", [hex(through), False]) or {}
-        seconds = block.get("timestamp")
-        at = datetime.fromtimestamp(int(str(seconds), 16), UTC).isoformat() if seconds else None
+        # Only for showing the date. Without an answer the earlier date stays, which claims less than was read.
+        with contextlib.suppress(Exception):
+            seconds = _patient_call(rpc, "eth_getBlockByNumber", [hex(through), False])["timestamp"]
+            at = datetime.fromtimestamp(int(str(seconds), 16), UTC).isoformat()
     store.finish_contract_history(chain_id, guard, through, at, through >= settled)
     return store.contract_history(chain_id, guard)
+
+
+def unknown_payments(store: Any, settings: Settings) -> list[dict[str, Any]]:
+    """Payments of the configured contract that this app has no record of, from what was read so far."""
+    return store.unknown_contract_payments(settings.network.chain_id, provider_view(settings).guard_address)
 
 
 def _records(store: Any) -> list[dict[str, Any]]:
@@ -453,6 +460,7 @@ def reconcile(
             ],
         )
 
+    own_client = rpc is None
     rpc = rpc if rpc is not None else RpcClient(view.rpc_url, patience=RATE_LIMIT_PATIENCE)
     try:
         chain_id = int(rpc.call("eth_chainId", []), 16)
@@ -490,7 +498,8 @@ def reconcile(
     history: dict[str, Any] | None = None
     try:
         if whole_history:
-            history = read_history(store, settings, rpc=rpc)
+            # With a client of its own, because reading can use up all the waiting one client may do.
+            history = read_history(store, settings, rpc=None if own_client else rpc)
         latest = int(rpc.call("eth_blockNumber", []), 16)
         end = latest if to_block is None else int(to_block)
         if lookback_blocks is not None:
@@ -521,9 +530,24 @@ def reconcile(
         coverage["from_block"] = start
         coverage["to_block"] = end
         coverage["complete_from_block"] = start
-        logs = _fetch_logs(rpc, guard, start, end)
+        newest_read = True
+        try:
+            logs = _fetch_logs(rpc, guard, start, end)
+        except Exception:
+            if history is None or history["through_block"] < history["from_block"]:
+                raise
+            newest_read, logs = False, []
+            coverage["to_block"] = history["through_block"]
+            findings.append(
+                Finding(
+                    RANGE_TRUNCATED,
+                    REVIEW,
+                    f"the node did not answer for the blocks after {history['through_block']}, so only the payments "
+                    "up to there were compared. Try again in a minute",
+                )
+            )
         if history is not None:
-            if start == history["through_block"] + 1:
+            if newest_read and start == history["through_block"] + 1:
                 # Nothing can have been paid before the contract existed, so this is the whole chain.
                 coverage["from_block"] = coverage["complete_from_block"] = 0
             coverage["compared_through"] = history["through_time"]
@@ -638,6 +662,9 @@ def reconcile(
     # from a later block leaves an older settlement invisible, so the two conclusions must never
     # be merged into one.
     coverage_is_complete = coverage.get("complete_from_block") == 0 and end >= latest
+    searched_until = 0
+    with contextlib.suppress(Exception):
+        searched_until = int(str(_patient_call(rpc, "eth_getBlockByNumber", [hex(end), False])["timestamp"]), 16)
 
     for record in records:
         payment_id = str(record.get("payment_id") or "")
@@ -670,6 +697,10 @@ def reconcile(
                 )
             continue
 
+        # Until its permit expires, a payment that is not on the chain can still get there. The chain's own clock
+        # counts: a node that stopped yesterday shows nothing of today.
+        expiry = int(record["permit"].get("expiry") or 0)
+        absence_is_proof = coverage_is_complete and 0 < expiry < searched_until
         claimed = _claimed_settled(record)
         uncertain = str(record["state"]).upper() in ATTEMPTED_UNCERTAIN_STATES
         if not claimed and not uncertain:
@@ -677,7 +708,7 @@ def reconcile(
             # has nothing to reconcile. Saying nothing is the correct output.
             continue
 
-        if record.get("provider_transaction_id") and not coverage_is_complete:
+        if record.get("provider_transaction_id") and not (coverage_is_complete if claimed else absence_is_proof):
             findings.append(
                 Finding(
                     PROVIDER_RESOLUTION_REQUIRED,
@@ -700,6 +731,19 @@ def reconcile(
                     "that it did not settle. Re-run without a range to settle the question, or resolve "
                     "it from the recorded transaction, the guard's used() mapping, or the provider. "
                     "Never resend it on this evidence alone.",
+                    invoice_id=record["invoice_id"],
+                    payment_id=payment_id,
+                )
+            )
+            continue
+
+        if not claimed and not absence_is_proof:
+            findings.append(
+                Finding(
+                    UNRESOLVED_UNCERTAINTY,
+                    REVIEW,
+                    f"no settlement for {payment_id} is on the chain yet, but it can still arrive until its "
+                    "permit has expired. Do not pay it another way before that",
                     invoice_id=record["invoice_id"],
                     payment_id=payment_id,
                 )

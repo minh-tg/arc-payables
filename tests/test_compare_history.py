@@ -2,17 +2,34 @@
 
 from __future__ import annotations
 
-from datetime import timedelta
-
+import httpx
 import pytest
-from test_reconciliation import GUARD, StubRpc, _forget_transaction, _kinds, _log, _settings, _settle, _workflow
+from test_reconciliation import (
+    GUARD,
+    StubRpc,
+    _expire_permit,
+    _forget_transaction,
+    _kinds,
+    _log,
+    _settings,
+    _settle,
+    _workflow,
+)
 
 from arc_payables import reconcile as module
 from arc_payables import worker
 from arc_payables.alerting import evaluate_alerts
-from arc_payables.domain import ARC_TESTNET_CHAIN_ID, utcnow
+from arc_payables.attention import build_attention
+from arc_payables.domain import ARC_TESTNET_CHAIN_ID
 from arc_payables.metrics import collect, render
-from arc_payables.reconcile import NOT_SETTLED_PROVEN, RANGE_TRUNCATED, SETTLED_NOT_RECORDED, read_history, reconcile
+from arc_payables.reconcile import (
+    NOT_SETTLED_PROVEN,
+    RANGE_TRUNCATED,
+    SETTLED_NOT_RECORDED,
+    read_history,
+    reconcile,
+    unknown_payments,
+)
 
 #: Arc makes about two blocks a second.
 DAY = 2 * 60 * 60 * 24
@@ -162,6 +179,7 @@ def test_absence_is_proven_once_the_whole_history_was_read(tmp_path):
     workflow, store, invoice_id = _workflow(tmp_path)
     _settle(workflow, invoice_id)
     _forget_transaction(store, invoice_id)
+    _expire_permit(store, invoice_id)
     settings, rpc = _settings(tmp_path), StubRpc(latest=LATEST, created=CREATED)
     assert NOT_SETTLED_PROVEN not in _kinds(reconcile(store, settings, rpc=rpc))
     while not _progress(store)["caught_up"]:
@@ -173,6 +191,7 @@ def test_an_old_end_block_proves_nothing_about_later_ones(tmp_path):
     workflow, store, invoice_id = _workflow(tmp_path)
     _settle(workflow, invoice_id)
     _forget_transaction(store, invoice_id)
+    _expire_permit(store, invoice_id)
     report = reconcile(store, _settings(tmp_path), rpc=StubRpc(latest=100), from_block=0, to_block=50)
     assert NOT_SETTLED_PROVEN not in _kinds(report)
 
@@ -190,9 +209,11 @@ def test_the_worker_reads_on_and_someone_is_told_about_an_unknown_payment(paid, 
     assert "unknown_payments" in {alert["code"] for alert in report.alerts}
     snapshot = collect(workflow)
     assert "arc_payables_unknown_payments 1" in render(snapshot)
+    item = next(entry for entry in build_attention(workflow)["items"] if entry["code"] == "unknown_payments")
+    assert (item["severity"], item["count"]) == ("critical", 1)
 
     for entry in snapshot["unknown_payments"]:
-        entry["found_at"] = (utcnow() - timedelta(days=2)).isoformat()
+        entry["new"] = False
     alerts = evaluate_alerts(outcome="ok", consecutive_failures=0, snapshot=snapshot, settings=settings)
     assert "unknown_payments" not in {alert.code for alert in alerts}
 
@@ -208,13 +229,78 @@ def test_a_node_that_does_not_answer_is_a_problem_of_that_step_only(paid, monkey
 def test_a_payment_of_an_earlier_attempt_is_not_unknown(paid):
     _, store, payment, settings = paid
     read_history(store, settings, rpc=StubRpc(latest=5000, logs=[_log(payment)]))
-    assert store.unknown_contract_payments() == []
+    assert unknown_payments(store, settings) == []
     with store._connect() as connection:
         connection.execute(
             "INSERT INTO payment_attempts SELECT payment_id, invoice_id, record_json, state, updated_at FROM payments"
         )
         connection.execute("DELETE FROM payments")
-    assert store.unknown_contract_payments() == []
+    assert unknown_payments(store, settings) == []
+
+
+@pytest.mark.parametrize("provider_id", [None, "circle-transaction"])
+def test_a_payment_that_can_still_arrive_is_never_called_not_paid(tmp_path, provider_id):
+    """Saying so would have someone pay again, and then both arrive."""
+    workflow, store, invoice_id = _workflow(tmp_path)
+    _settle(workflow, invoice_id)
+    _forget_transaction(store, invoice_id)
+    store.update_payment(invoice_id, {"provider_transaction_id": provider_id}, "SUBMITTED", "TEST_SUBMITTED")
+    settings, rpc = _settings(tmp_path), StubRpc(latest=5000)
+    expected = module.PROVIDER_RESOLUTION_REQUIRED if provider_id else module.UNRESOLVED_UNCERTAINTY
+    assert _kinds(reconcile(store, settings, rpc=rpc)) == {expected}
+
+    _expire_permit(store, invoice_id)
+    rpc.fail_on = {"eth_getBlockByNumber"}  # Without the time of the newest block nothing is proven either.
+    assert _kinds(reconcile(store, settings, rpc=rpc)) == {expected}
+    rpc.fail_on = set()
+    assert _kinds(reconcile(store, settings, rpc=rpc)) == {NOT_SETTLED_PROVEN}
+
+
+def test_a_lost_request_while_looking_for_the_first_block_is_tried_again_next_time(paid):
+    _, store, _, settings = paid
+
+    class Lost(StubRpc):
+        def call(self, method, params):
+            if method == "eth_getCode" and int(params[1], 16) < self.latest:
+                raise httpx.ReadTimeout("no answer")
+            return super().call(method, params)
+
+    with pytest.raises(httpx.ReadTimeout):
+        read_history(store, settings, rpc=Lost(latest=LATEST, created=CREATED))
+    assert _progress(store) is None
+    read_history(store, settings, rpc=StubRpc(latest=LATEST, created=CREATED))
+    assert _progress(store)["from_block"] == CREATED
+
+
+def test_a_missing_date_does_not_undo_the_progress(paid):
+    _, store, _, settings = paid
+    history = read_history(store, settings, rpc=StubRpc(latest=5000, fail_on={"eth_getBlockByNumber"}))
+    assert (history["caught_up"], history["through_time"]) == (1, None)
+
+
+def test_what_was_saved_is_compared_when_the_node_stops_answering(paid, monkeypatch):
+    _, store, payment, settings = paid
+    first = StubRpc(
+        latest=LATEST, created=LATEST - 5000, logs=[_log(payment, block=LATEST - 900), _unknown(payment, LATEST - 800)]
+    )
+    read_history(store, settings, rpc=first)
+    clients = [StubRpc(latest=LATEST, fail_on={"eth_getLogs"}), StubRpc(latest=LATEST, created=LATEST - 5000)]
+    monkeypatch.setattr(module, "RpcClient", lambda *args, **kwargs: clients.pop(0))
+    report = reconcile(store, settings)
+    assert _kinds(report) == {SETTLED_NOT_RECORDED, RANGE_TRUNCATED}
+    assert report.observations == 2 and report.coverage["complete_from_block"] != 0
+    assert clients == [], "reading and comparing each get a client with its own patience"
+
+
+def test_only_payments_of_the_contract_in_use_are_counted(paid):
+    _, store, payment, settings = paid
+    read_history(store, settings, rpc=StubRpc(latest=5000, logs=[_unknown(payment, 100)]))
+    assert len(unknown_payments(store, settings)) == 1
+    assert unknown_payments(store, _settings_with(settings, "0x" + "ee" * 20)) == []
+
+
+def _settings_with(settings, guard):
+    return settings.model_copy(update={"local_payment_guard_address": guard})
 
 
 def test_the_command_waits_for_a_node_that_refuses_and_goes_on(paid, monkeypatch, capsys):

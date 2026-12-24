@@ -18,7 +18,7 @@ import sys
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import Any
 
 from .domain import utcnow
@@ -94,10 +94,7 @@ def evaluate_alerts(
     if stop:
         alerts.append(Alert("payments_stopped", WARNING, "all payments are stopped", {"since": stop["stopped_at"]}))
 
-    # For a day after it was found. A contract that was used with another database before has old payments that
-    # stay unknown here, and an alert that never ends is one nobody reads. The metric and the report keep them.
-    since = (utcnow() - timedelta(days=1)).isoformat()
-    unknown = [entry for entry in snapshot.get("unknown_payments") or [] if entry["found_at"] >= since]
+    unknown = [entry for entry in snapshot.get("unknown_payments") or [] if entry["new"]]
     if unknown:
         alerts.append(
             Alert(

@@ -388,7 +388,7 @@ class SQLiteEvidenceStore:
     ) -> None:
         with self._connect() as connection:
             connection.execute(
-                "UPDATE contract_history SET through_time=?, caught_up=? "
+                "UPDATE contract_history SET through_time=COALESCE(?, through_time), caught_up=? "
                 "WHERE chain_id=? AND contract=? AND through_block=?",
                 (through_time, int(caught_up), chain_id, contract.lower(), through_block),
             )
@@ -400,13 +400,14 @@ class SQLiteEvidenceStore:
             ).fetchall()
         return [json.loads(row["log_json"]) for row in rows]
 
-    def unknown_contract_payments(self) -> list[dict[str, Any]]:
-        """Payments a contract made that this database has no record of, not even as an earlier attempt."""
+    def unknown_contract_payments(self, chain_id: int, contract: str | None) -> list[dict[str, Any]]:
+        """Payments the contract made that this database has no record of, not even as an earlier attempt."""
         with self._connect() as connection:
             rows = connection.execute(
                 "SELECT transaction_hash, payment_id, found_at FROM contract_payments "
-                "WHERE payment_id NOT IN (SELECT lower(payment_id) FROM payments) "
-                "AND payment_id NOT IN (SELECT lower(payment_id) FROM payment_attempts) ORDER BY found_at"
+                "WHERE chain_id=? AND contract=? AND payment_id NOT IN (SELECT lower(payment_id) FROM payments) "
+                "AND payment_id NOT IN (SELECT lower(payment_id) FROM payment_attempts) ORDER BY found_at",
+                (chain_id, (contract or "").lower()),
             ).fetchall()
         return [dict(row) for row in rows]
 

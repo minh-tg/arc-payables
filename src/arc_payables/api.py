@@ -1044,6 +1044,7 @@ def create_app(
     @app.get("/reconciliation/status", tags=["audit"], dependencies=[Depends(require_api_key)])
     def reconciliation_status() -> dict[str, Any]:
         """How far the payments on the blockchain were compared. Reads the database, not the blockchain."""
+        from .reconcile import unknown_payments
         from .verify_arc import provider_view
 
         guard = provider_view(settings).guard_address
@@ -1051,7 +1052,7 @@ def create_app(
         return {
             "compared_through": history["through_time"] if history else None,
             "caught_up": bool(history and history["caught_up"]),
-            "unknown_payments": len(store.unknown_contract_payments()),
+            "unknown_payments": len(unknown_payments(store, settings)),
         }
 
     @app.post("/webhooks/circle", tags=["webhooks"])

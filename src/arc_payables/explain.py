@@ -215,6 +215,11 @@ ATTENTION: dict[str, dict[str, Any]] = {
     "payments_stopped": _row(
         "All payments are stopped.", "Setup shows who stopped them. An approver can allow them again there."
     ),
+    "unknown_payments": _row(
+        "The contract paid something that this app has no record of.",
+        "Stop all payments under Setup, then press Compare now on the Payments page to see them. It is harmless if "
+        "the contract was used with another database before.",
+    ),
     "guard_paused": _row(
         "The payment contract is paused, so no payment can go through.",
         "If you do not know why, find out who did it. Whoever holds the contract's pause key can end it.",

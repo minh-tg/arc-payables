@@ -792,7 +792,7 @@ def _compare(workflow: APWorkflow) -> StepReport | None:
 
     Last, because a slow node must not hold up a payment.
     """
-    from .reconcile import read_history
+    from .reconcile import read_history, unknown_payments
 
     step = StepReport(name="compare")
     try:
@@ -800,7 +800,7 @@ def _compare(workflow: APWorkflow) -> StepReport | None:
         if history is None:
             return None
         step.detail = {"compared_through": history["through_time"], "caught_up": bool(history["caught_up"])}
-        step.detail["unknown_payments"] = len(workflow.store.unknown_contract_payments())
+        step.detail["unknown_payments"] = len(unknown_payments(workflow.store, workflow.settings))
     except Exception as exc:
         step.error = _bounded(exc)
         step.failed += 1

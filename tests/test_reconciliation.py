@@ -94,6 +94,13 @@ def _settle(workflow, invoice_id: str) -> dict:
     return payment
 
 
+def _expire_permit(store, invoice_id: str) -> None:
+    """The permit ran out long before the newest block, so the payment cannot arrive any more."""
+    payment = store.get_payment(invoice_id)
+    permit = {**payment["permit"], "expiry": 1_700_000_000}
+    store.update_payment(invoice_id, {"permit": permit}, payment["state"], "TEST_EXPIRE_PERMIT")
+
+
 def _forget_transaction(store, invoice_id: str) -> None:
     """Model a process that died after submitting but before recording the hash.
 
@@ -305,6 +312,7 @@ def test_full_coverage_without_settlement_proves_an_unsent_authorization_did_not
     payment = _settle(workflow, invoice_id)
     # Rewind the record to a state that admits uncertainty, as a crash before broadcast would.
     _forget_transaction(store, invoice_id)
+    _expire_permit(store, invoice_id)
 
     report = reconcile(store, _settings(tmp_path), rpc=StubRpc(logs=[], latest=500), from_block=0)
     assert NOT_SETTLED_PROVEN in _kinds(report)

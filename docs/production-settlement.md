@@ -59,7 +59,7 @@ guard's event for this payment or it does not, so that path needs no window at a
 | `malformed_event` | blocking | A log from the guard address cannot be decoded. | Settlement history is not fully accounted for; inspect the raw logs. |
 | `unresolved_uncertainty` | review | Absence within a partial range, or a receipt that could not be read. | Re-run without a range, or resolve from the recorded transaction, the guard's `used()` mapping, or the provider. **Never resend on this evidence alone.** |
 | `provider_resolution_required` | review | A custodial submission is not visible on chain. | Only the provider can resolve its outcome. |
-| `not_settled_proven` | review | The authorization did not settle, and the search covered the whole chain. | Re-evaluate the invoice; do not resend the old authorization. |
+| `not_settled_proven` | review | The permit has expired, and the search covered the whole chain without a settlement. | Re-evaluate the invoice; do not resend the old authorization. |
 | `range_truncated` | review | The history is still being read, or a range you gave is wider than 200,000 blocks. | No fault. Let the worker go on, or run the command without a range: it reads to the end. |
 | `provider_not_live` | review | The configured provider is the mock, which moves no money. | Nothing to reconcile. This report says nothing about a real chain. |
 
