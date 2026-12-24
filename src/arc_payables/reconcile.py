@@ -542,15 +542,15 @@ def reconcile(
             if history is None or history["through_block"] < history["from_block"]:
                 raise
             newest_read, logs = False, []
-            coverage["to_block"] = history["through_block"]
-            findings.append(
+            coverage.update(to_block=history["through_block"], newest_read=False)
+            findings = [  # Instead of a note about the gap before the newest blocks, which were not read now.
                 Finding(
                     RANGE_TRUNCATED,
                     REVIEW,
                     f"the node did not answer for the blocks after {history['through_block']}, so only the payments "
                     "up to there were compared. Try again in a minute",
                 )
-            )
+            ]
         if history is not None:
             if newest_read and start == history["through_block"] + 1:
                 # Nothing can have been paid before the contract existed, so this is the whole chain.

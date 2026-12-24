@@ -53,7 +53,7 @@ export function reconciliationResult(report) {
     : fromBlock === 0
       ? 'the whole blockchain history'
       : coverage.compared_through
-        ? `everything up to ${formatTimestamp(coverage.compared_through)} and the newest day. The rest follows with the automatic runs, or press the button again`
+        ? `everything up to ${formatTimestamp(coverage.compared_through)}${coverage.newest_read === false ? '. The blockchain did not answer for the rest, try again in a minute' : ' and the newest day. The rest follows with the automatic runs, or press the button again'}`
         : 'only part of the blockchain history, so a missing payment may still exist';
   const summary = report.blocking
     ? badge(`${report.blocking} ${report.blocking === 1 ? 'problem' : 'problems'}`, 'bad')

@@ -114,6 +114,9 @@ assert.doesNotMatch(note({compared_through: at, caught_up: false, unknown_paymen
 assert.match(note({compared_through: at, caught_up: true, unknown_payments: 2}), /2 payments this app doesn't know/);
 const part = text(reconciliationResult({blocking: 0, review: 1, findings: [], records: 0, observations: 0, coverage: {complete_from_block: 5, compared_through: at}}));
 assert.match(part, /everything up to .*2026.* and the newest day/);
+const stuck = text(reconciliationResult({blocking: 0, review: 1, findings: [], records: 0, observations: 0, coverage: {complete_from_block: 5, compared_through: at, newest_read: false}}));
+assert.match(stuck, /did not answer for the rest/);
+assert.doesNotMatch(stuck, /newest day/);
 """,
     )
 

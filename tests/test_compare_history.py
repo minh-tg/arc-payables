@@ -298,10 +298,11 @@ def test_what_was_saved_is_compared_when_the_node_stops_answering(paid, monkeypa
         latest=LATEST, created=LATEST - 5000, logs=[_log(payment, block=LATEST - 900), _unknown(payment, LATEST - 800)]
     )
     read_history(store, settings, rpc=first)
-    clients = [StubRpc(latest=LATEST, fail_on={"eth_getLogs"}), StubRpc(latest=LATEST, created=LATEST - 5000)]
+    clients = [StubRpc(latest=LATEST + 5 * DAY, fail_on={"eth_getLogs"}), StubRpc(latest=LATEST, created=LATEST - 5000)]
     monkeypatch.setattr(module, "RpcClient", lambda *args, **kwargs: clients.pop(0))
     report = reconcile(store, settings)
     assert _kinds(report) == {SETTLED_NOT_RECORDED, RANGE_TRUNCATED}
+    assert len(report.findings) == 2 and report.coverage["newest_read"] is False
     assert report.observations == 2 and report.coverage["complete_from_block"] != 0
     assert clients == [], "reading and comparing each get a client with its own patience"
 
