@@ -584,6 +584,7 @@ def _build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> None:
+    from .runtime import audit_address, retired_audit_addresses
     from .settings import get_settings
 
     args = _build_parser().parse_args(argv)
@@ -612,8 +613,19 @@ def main(argv: list[str] | None = None) -> None:
     except NetworkMismatch as exc:
         print(f"FAIL  {exc}", file=sys.stderr)
         raise SystemExit(2) from exc
-    signer = config.signer or (settings.permit_signing_address or "").strip() or None
-    if args.command == "verify" and signer is None and not args.without_signatures:
+    signer = config.signer or audit_address(settings)
+    retired = retired_audit_addresses(settings)
+    for name, address in (
+        ("PERMIT_SIGNING_ADDRESS", signer),
+        *(("PERMIT_SIGNING_RETIRED_ADDRESSES", a) for a in retired),
+    ):
+        if address is not None and not _is_address(address):
+            # Left alone, a typo would look like a history that somebody rewrote.
+            print(f"FAIL  {name} is not an address", file=sys.stderr)
+            raise SystemExit(2)
+    if args.command == "verify" and args.without_signatures:
+        signer, retired = None, ()
+    elif args.command == "verify" and signer is None:
         # A signature is not part of an entry's hash, so the anchor alone cannot show that one was removed.
         print(
             "FAIL  Set AUDIT_ANCHOR_SIGNER or PERMIT_SIGNING_ADDRESS to the address that signs the history. "
@@ -633,7 +645,7 @@ def main(argv: list[str] | None = None) -> None:
             send=args.send,
             full_hashes=args.full_hashes,
             expected_signer=signer,
-            retired_signers=settings.permit_signing_retired_addresses,
+            retired_signers=retired,
             expected_chain_id=chain_id,
         )
     else:
@@ -643,7 +655,7 @@ def main(argv: list[str] | None = None) -> None:
             config.address,
             full_hashes=args.full_hashes,
             expected_signer=signer,
-            retired_signers=settings.permit_signing_retired_addresses,
+            retired_signers=retired,
             expected_chain_id=chain_id,
         )
     for line in outcome.lines:

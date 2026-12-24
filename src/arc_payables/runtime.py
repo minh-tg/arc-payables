@@ -62,6 +62,21 @@ class MissingPermitSigner:
 MOCK_SIGNING_KEY = "0x" + "01".zfill(64)
 
 
+def audit_address(settings: Settings) -> str | None:
+    """The address whose signatures the history carries, as far as the settings say without reading a key."""
+    if settings.payment_provider == "mock":
+        return EIP712PermitSigner(MOCK_SIGNING_KEY).address
+    return (settings.permit_signing_address or "").strip() or None
+
+
+def retired_audit_addresses(settings: Settings) -> tuple[str, ...]:
+    """Addresses that signed older entries and still count."""
+    retired = tuple(getattr(settings, "permit_signing_retired_addresses", ()) or ())
+    if settings.payment_provider == "mock" and not retired:
+        return ("0x1adA8458F97B5C14Ed9bd348befaf5028F444249", "0x05126eA45959249eA33ef8998EB71698c01ABd2b")
+    return retired
+
+
 def build_workflow(
     settings: Settings,
     *,
@@ -111,12 +126,7 @@ def build_workflow(
         # Other payment settings are missing, so nothing can be paid yet. The history is signed all the same.
         signer = build_permit_signer(settings)
 
-    retired = tuple(getattr(settings, "permit_signing_retired_addresses", ()) or ())
-    if settings.payment_provider == "mock" and not retired:
-        retired = (
-            "0x1adA8458F97B5C14Ed9bd348befaf5028F444249",
-            "0x05126eA45959249eA33ef8998EB71698c01ABd2b",
-        )
+    retired = retired_audit_addresses(settings)
     if signer is None and (retired or store.has_signed_entries()):
         # Unsigned entries after signed ones break the audit check and every later backup for good.
         raise SignerBackendUnavailable(

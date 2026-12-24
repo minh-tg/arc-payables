@@ -540,8 +540,15 @@ def verify_command(tmp_path, monkeypatch, capsys):
     for name in list(os.environ):
         if name.startswith(("ARC_", "AUTH_", "AUDIT_", "PERMIT_", "PAYMENT_", "DATABASE_")):
             monkeypatch.delenv(name, raising=False)
-    monkeypatch.setenv("DATABASE_PATH", str(store.path))
-    monkeypatch.setenv("AUDIT_ANCHOR_ADDRESS", ANCHOR_ADDRESS)
+    for name, value in {
+        "DATABASE_PATH": str(store.path),
+        "AUDIT_ANCHOR_ADDRESS": ANCHOR_ADDRESS,
+        "PAYMENT_PROVIDER": "local",
+        "AUTH_MODE": "testnet_tokens",
+        "API_KEY": "k",
+        "APPROVAL_TOKEN": "t",
+    }.items():
+        monkeypatch.setenv(name, value)
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(anchor, "RpcClient", lambda _url: client)
 
@@ -581,6 +588,37 @@ def test_verify_needs_a_signer_unless_told_to_compare_hashes_only(verify_command
     assert "AUDIT_ANCHOR_SIGNER or PERMIT_SIGNING_ADDRESS" in text
     code, text = verify_command("--without-signatures", remove_signatures=True)
     assert (code, "no signatures" in text) == (0, True)
+    # The flag means the same when an address is set.
+    assert verify_command("--without-signatures", PERMIT_SIGNING_ADDRESS=POLICY_ADDRESS)[0] == 0
+
+
+@pytest.mark.parametrize(
+    ("variable", "value"),
+    [("PERMIT_SIGNING_ADDRESS", POLICY_ADDRESS[:-1]), ("PERMIT_SIGNING_RETIRED_ADDRESSES", '["0x12"]')],
+)
+def test_a_typo_in_an_address_is_not_reported_as_a_rewritten_history(verify_command, variable, value):
+    code, text = verify_command(**{"AUDIT_ANCHOR_SIGNER": "", variable: value})
+    assert (code, text.strip()) == (2, f"FAIL  {variable} is not an address")
+
+
+def test_verify_knows_the_demo_key_that_signs_simulated_payments(tmp_path, monkeypatch, capsys):
+    """PERMIT_SIGNING_ADDRESS then names the key for real payments, and the app does not sign with it."""
+    from arc_payables.runtime import build_workflow
+
+    settings = Settings(_env_file=None, database_path=tmp_path / "demo.sqlite3", permit_signing_address=POLICY_ADDRESS)
+    workflow = build_workflow(settings)
+    invoice_id, _ = seed_demo(workflow.store)
+    workflow.evaluate(invoice_id)
+    report = workflow.store.verify_audit_chain()
+    assert report["ok"] and report["signed"]
+    client = _rpc([_anchor_log(report["head"], report["checked"])])
+    monkeypatch.setattr(anchor, "RpcClient", lambda _url: client)
+    monkeypatch.setattr("arc_payables.settings.get_settings", lambda: settings)
+    monkeypatch.setenv("AUDIT_ANCHOR_ADDRESS", ANCHOR_ADDRESS)
+    monkeypatch.delenv("AUDIT_ANCHOR_SIGNER", raising=False)
+    with pytest.raises(SystemExit) as stopped:
+        anchor.main(["verify"])
+    assert (stopped.value.code, "signatures present" in capsys.readouterr().out) == (0, True)
 
 
 def test_verify_accepts_entries_from_before_a_key_rotation(verify_command):
