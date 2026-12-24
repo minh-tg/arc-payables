@@ -174,6 +174,19 @@ def test_screening_fails_closed_on_provider_problems(payload, status_code, expec
     assert expected in result.reason
 
 
+@pytest.mark.parametrize("wallet_answer", [None, {"status": 422, "results": []}])
+@pytest.mark.parametrize(
+    ("row", "status"),
+    [(_row(), ScreeningStatus.FLAGGED), (_row(match=False, score=0.6), ScreeningStatus.UNAVAILABLE)],
+)
+def test_a_sanctions_hit_counts_although_the_wallet_was_not_answered(wallet_answer, row, status):
+    payload = _results(row)
+    del payload["responses"][WALLET_QUERY_KEY]
+    if wallet_answer:
+        payload["responses"] = {WALLET_QUERY_KEY: wallet_answer, **payload["responses"]}
+    assert _screener(payload).screen(SUPPLIER, APPROVED_WALLET).status == status
+
+
 def test_screening_fails_closed_on_a_transport_error():
     def handler(request: httpx.Request) -> httpx.Response:
         raise httpx.ConnectTimeout("no route", request=request)
