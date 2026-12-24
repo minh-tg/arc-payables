@@ -155,3 +155,20 @@ assert.equal(box({state: 'NEEDS_RECONCILIATION', payment: {state: 'NEEDS_RECONCI
 assert.equal(box({state: 'ERP_RECORDED', payment: {state: 'CONFIRMED'}}, none).beforePaying, false);
 """,
     )
+
+
+def test_the_page_says_whose_approval_is_missing(tmp_path):
+    _run(
+        tmp_path,
+        """
+const { nextActionText, reviewProgress } = await import('./invoice.js');
+const detail = (approvals_needed, approved_by) => ({state: 'ESCALATED', next_actions: [{action: 'review', approvals_needed, approved_by}]});
+const actions = {approve: true, blocking: []};
+assert.match(nextActionText(detail(1, []), actions, false, 'oidc'), /^A reviewer has to accept/);
+assert.match(nextActionText(detail(2, []), actions, false, 'oidc'), /needs two people.*Nothing is paid yet/);
+assert.match(nextActionText(detail(2, ['dana']), actions, false, 'oidc'), /^dana approved. A second person/);
+assert.equal(reviewProgress(detail(2, ['dana']), 'dana').mine, true);
+assert.equal(reviewProgress(detail(2, ['dana']), 'kim').mine, false);
+assert.equal(reviewProgress(detail(2, ['dana'])).mine, false, 'shared keys do not say who is at the screen');
+""",
+    )

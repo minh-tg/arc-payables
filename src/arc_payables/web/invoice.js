@@ -1,5 +1,5 @@
 // One decision workspace. UI affordances never replace the server's policy or authorization.
-import { actionButton, api, approvalToken, can, collapsible, usesOIDC, badge, confirmPayment, deploymentContext, errorPanel, explain, explainAction, formatTimestamp, h, humanizeCode, panel, plainWords, refresh, registerView, stateLabel, stateTone, table, formatAmount, formatDate } from './app.js';
+import { actionButton, api, approvalToken, can, collapsible, usesOIDC, badge, confirmPayment, deploymentContext, errorPanel, explain, explainAction, formatTimestamp, h, humanizeCode, panel, plainWords, refresh, registerView, signedInAs, stateLabel, stateTone, table, formatAmount, formatDate } from './app.js';
 
 export function invoiceActions(detail) {
   const checks = detail.decision?.policy_checks || [];
@@ -167,6 +167,18 @@ function casePanel(result, blocked, approvalOn = true, approvable = true, fixesA
   return [caseCard(result, blocked, approvalOn, approvable, fixesAbove)];
 }
 
+// Whose approval is still missing. The server names everyone whose approval still counts; it may need one
+// or two people, and it refuses the same person twice.
+export function reviewProgress(detail, me = null) {
+  const review = (detail.next_actions || []).find((action) => action.action === 'review');
+  const by = review?.approved_by || [];
+  const two = (review?.approvals_needed || 1) > 1;
+  return {
+    two, by, mine: two && me !== null && by.includes(me),
+    text: !two ? '' : by.length ? `${by.join(', ')} approved. A second person has to approve too.` : 'This invoice needs two people to approve it.',
+  };
+}
+
 // What to do next, in the server's order (service.py _next_actions): a payment that already exists comes
 // first, because money that moved needs its ledger entry whatever the checks say now.
 export function nextActionText(detail, actions, flagged, approval) {
@@ -183,6 +195,8 @@ export function nextActionText(detail, actions, flagged, approval) {
   if (actions.blocking.length) return 'Fix what failed, then run the checks again. A reviewer cannot approve this invoice until then.';
   if (actions.pay) return 'All checks passed. Check the amount and the wallet, then pay.';
   if (actions.approve && approval === 'off') return 'This needs a reviewer, but approvals are turned off. Set APPROVAL_TOKEN to turn them on.';
+  const review = reviewProgress(detail);
+  if (actions.approve && review.two) return `${review.text} Nothing is paid yet.`;
   if (actions.approve) return 'A reviewer has to accept the problems below. The checks then run again. Nothing is paid yet.';
   return detail.decision ? detail.decision.reason : 'Run the checks. This does not pay anything.';
 }
@@ -365,7 +379,10 @@ async function renderInvoice(root, [invoiceId]) {
       placeReview(panel('Approvals are turned off',
         h('p', {}, 'Set APPROVAL_TOKEN or single sign-on to let a reviewer decide here.'),
       ));
+    } else if (actions.approve && can('approve') && reviewProgress(detail, signedInAs()).mine) {
+      placeReview(panel('Reviewer decision', h('p', {}, 'You approved this invoice. A second person has to approve it too.')));
     } else if (actions.approve && can('approve')) {
+      const progress = reviewProgress(detail);
       const reviewer = usesOIDC() ? null : field('Reviewer', 'approval-reviewer', 'Your name');
       const note = field('Reason', 'approval-note', 'Why this is fine to pay');
       const boxes = actions.reviewable.map((check) => h('label', { class: 'check' },
@@ -378,6 +395,7 @@ async function renderInvoice(root, [invoiceId]) {
       const reviewFeedback = h('div', { role: 'status', 'aria-live': 'polite' });
       placeReview(panel('Reviewer decision',
         h('p', { class: 'muted' }, usesOIDC() ? 'Tick each problem you accept and say why. Your name is saved with the decision.' : 'Tick each problem you accept and say why. You need an approval token.'),
+        progress.two ? h('p', {}, h('strong', {}, progress.text)) : null,
         !usesOIDC() && !approvalToken() ? h('p', { class: 'warn-text' }, 'Add your approval token under Access keys in the menu.') : null,
         h('div', { class: 'checks' }, boxes), h('div', { class: 'review-fields' }, reviewer?.node, note.node),
         actionButton('Accept and run checks again', async () => {

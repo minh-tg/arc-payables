@@ -178,6 +178,9 @@ class Settings(BaseSettings):
 
     max_invoice_usdc: Decimal = Decimal("1000")
     min_reserve_usdc: Decimal = Decimal("2000")
+    # From this amount on, an invoice that needs a reviewer needs two different ones. Empty turns the rule off,
+    # and 0 applies it to every invoice that needs a reviewer.
+    second_approver_from_usdc: Decimal | None = Field(default=None, ge=0)
     max_treasury_snapshot_age_seconds: int = 90
     permit_lifetime_seconds: int = 300
     # How long past its expiry a permit is treated as possibly still settling. The guard rejects a
@@ -274,7 +277,15 @@ class Settings(BaseSettings):
                 raise ValueError("Each OIDC subject needs at least one role.")
             if "approver" in roles and ({"operator", "payer", "admin"} & set(roles)):
                 raise ValueError("Approver credentials must be separate from operator, payer and admin credentials.")
+        approvers = sum("approver" in roles for roles in self.oidc_subject_roles.values())
+        if self.second_approver_from_usdc is not None and approvers < 2:
+            raise ValueError("SECOND_APPROVER_FROM_USDC needs at least two people with the approver role.")
         return self
+
+    @field_validator("second_approver_from_usdc", mode="before")
+    @classmethod
+    def empty_turns_the_second_approver_off(cls, value: object) -> object:
+        return None if isinstance(value, str) and not value.strip() else value
 
     @field_validator("frappe_time_zone")
     @classmethod
@@ -510,6 +521,11 @@ class Settings(BaseSettings):
     @property
     def max_invoice_units(self) -> int:
         return int(self.max_invoice_usdc * Decimal(1_000_000))
+
+    @property
+    def second_approver_from_units(self) -> int | None:
+        amount = self.second_approver_from_usdc
+        return None if amount is None else int(amount * Decimal(1_000_000))
 
     @property
     def min_reserve_units(self) -> int:

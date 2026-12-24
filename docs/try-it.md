@@ -37,6 +37,9 @@ wait for a reviewer:
 bash script/manual-readiness-demo.sh --approvals
 ```
 
+To see how two people approve an invoice, start it with `--second-approver` instead, and approve under two
+different names.
+
 It prints an approval token. Enter it under **Access keys** in the menu. On the Invoices page, open **Add an invoice** and choose a CSV file
 under **Upload a list of your invoices**. The payments stay simulated.
 

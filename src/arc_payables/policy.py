@@ -271,14 +271,61 @@ def approval_is_current(approval: dict, evidence_hash: str, review_hash: str) ->
     return approval.get("review_hash") == review_hash
 
 
-def _human_ack(approval: dict | list | None, code: str) -> bool:
-    if not approval:
-        return False
-    approvals = approval if isinstance(approval, list) else [approval]
-    if not approvals:
-        return False
-    latest = approvals[-1]
-    return bool(latest.get("approved")) and code in latest.get("acknowledged_checks", [])
+def approvals_needed(settings: Settings, amount_units: int | None) -> int:
+    """How many different reviewers have to accept an invoice of this size, if it needs a reviewer at all.
+
+    An amount that cannot be stated in USDC counts as large.
+    """
+    threshold = settings.second_approver_from_units
+    if threshold is None:
+        return 1
+    return 2 if not amount_units or amount_units >= threshold else 1
+
+
+def reviewer_key(approval: dict) -> tuple[str, ...]:
+    """Who gave this approval. Without individual sign-in only the typed name is known, so its spelling is
+    normalised, but nothing can prove that two names are two people."""
+    identity = approval.get("reviewer_identity") or {}
+    if identity.get("subject"):
+        return ("identity", str(identity.get("issuer")), str(identity["subject"]))
+    return ("name", " ".join(str(approval.get("reviewer") or "").split()).casefold())
+
+
+@dataclass(frozen=True)
+class Reviews:
+    """The approvals that still apply to the evidence in front of the policy, one record per reviewer.
+
+    A reviewer can accept only what fails at that moment, so a problem that appears later gets an approval of
+    its own. That one adds to what the reviewer accepted before, as long as both still apply.
+    """
+
+    records: tuple[dict, ...] = ()
+    needed: int = 1
+
+    @classmethod
+    def in_force(cls, approval: dict | list | None, evidence_hash: str, review_hash: str, needed: int) -> Reviews:
+        given = approval if isinstance(approval, list) else [approval] if approval else []
+        by_reviewer: dict[tuple[str, ...], dict] = {}
+        for record in given:
+            if not record.get("approved"):
+                by_reviewer.clear()  # A rejection ends every approval before it.
+            elif approval_is_current(record, evidence_hash, review_hash):
+                key = reviewer_key(record)
+                before = by_reviewer.get(key, {}).get("acknowledged_checks", [])
+                accepted = sorted({*before, *record.get("acknowledged_checks", [])})
+                by_reviewer[key] = {**record, "acknowledged_checks": accepted}
+        return cls(tuple(by_reviewer.values()), needed)
+
+    @property
+    def complete(self) -> bool:
+        return len(self.records) >= self.needed
+
+    def accepted_by(self, codes: set[str]) -> list[dict]:
+        """The approvals that accept every one of these checks."""
+        return [record for record in self.records if codes <= set(record.get("acknowledged_checks", []))]
+
+    def accept(self, code: str) -> bool:
+        return len(self.accepted_by({code})) >= self.needed
 
 
 def payment_window(settings: Settings, invoice: InvoiceRecord, today: date) -> tuple[bool, bool]:
@@ -531,7 +578,7 @@ def _amount_history_checks(
     history: InvoiceHistory,
     converter: CurrencyConverter,
     settings: Settings,
-    approval: dict | list | None,
+    reviews: Reviews,
     today: date,
     amount_ref: str,
 ) -> list[PolicyCheck]:
@@ -580,7 +627,7 @@ def _amount_history_checks(
     multiple = Decimal(target) / median
     if multiple <= settings.risk_amount_outlier_multiple:
         return []
-    acknowledged = _human_ack(approval, "amount_outlier")
+    acknowledged = reviews.accept("amount_outlier")
     return [
         PolicyCheck(
             "amount_outlier",
@@ -597,7 +644,7 @@ def _amount_history_checks(
 def _supplier_record_changed_check(
     supplier,
     settings: Settings,
-    approval: dict | list | None,
+    reviews: Reviews,
     today: date,
     wallet_ref: str,
 ) -> PolicyCheck | None:
@@ -614,7 +661,7 @@ def _supplier_record_changed_check(
     if age < -1 or age > window + 1:
         return None
     when = "today" if age <= 0 else f"{age} day{'s' if age != 1 else ''} ago"
-    acknowledged = _human_ack(approval, "supplier_record_changed")
+    acknowledged = reviews.accept("supplier_record_changed")
     return PolicyCheck(
         "supplier_record_changed",
         acknowledged,
@@ -640,7 +687,9 @@ def _last_paid_wallets(history: InvoiceHistory, supplier_id: str) -> set[str]:
     return {(payment.recipient or "").lower() for payment in last}
 
 
-def _supplier_wallet_changed_check(supplier, history: InvoiceHistory, approval, wallet_ref: str) -> PolicyCheck | None:
+def _supplier_wallet_changed_check(
+    supplier, history: InvoiceHistory, reviews: Reviews, wallet_ref: str
+) -> PolicyCheck | None:
     """The trusted wallet differs from where this supplier was last paid.
 
     The accounting system's verified flag survives an edit of the address beside it, so a changed
@@ -658,7 +707,7 @@ def _supplier_wallet_changed_check(supplier, history: InvoiceHistory, approval, 
             "Same wallet as at the last payment.",
             (wallet_ref,),
         )
-    acknowledged = _human_ack(approval, "supplier_wallet_changed")
+    acknowledged = reviews.accept("supplier_wallet_changed")
     detail = (
         "A reviewer confirmed the supplier's new wallet."
         if acknowledged
@@ -687,12 +736,11 @@ class DeterministicPolicy:
     ) -> Decision:
         today = now or date.today()
         evidence_hash = compute_evidence_hash(invoice, accounting, treasury, screening)
-        approvals = approval if isinstance(approval, list) else ([approval] if approval else [])
         review_hash = compute_review_hash(invoice, accounting, screening)
-        if approvals and approval_is_current(approvals[-1], evidence_hash, review_hash):
-            current_approval = approval
-        else:
-            current_approval = None
+        needed = approvals_needed(
+            self.settings, self.converter.settlement_amount_usdc(invoice.amount_units, invoice.currency)
+        )
+        reviews = Reviews.in_force(approval, evidence_hash, review_hash, needed)
         refs: list[EvidenceRef] = []
         checks: list[PolicyCheck] = []
         missing: list[str] = []
@@ -804,15 +852,13 @@ class DeterministicPolicy:
             elif not supplier.wallet_verified:
                 missing.append("Verify the supplier wallet in the accounting system. A reviewer cannot accept it here.")
             if history is not None:
-                wallet_changed = _supplier_wallet_changed_check(supplier, history, current_approval, wallet_ref)
+                wallet_changed = _supplier_wallet_changed_check(supplier, history, reviews, wallet_ref)
                 if wallet_changed is not None:
                     checks.append(wallet_changed)
                     if not wallet_changed.passed:
                         conflicts.append("The trusted wallet differs from where this supplier was last paid.")
                         missing.append("Human confirmation of the supplier's changed wallet.")
-            record_changed = _supplier_record_changed_check(
-                supplier, self.settings, current_approval, today, wallet_ref
-            )
+            record_changed = _supplier_record_changed_check(supplier, self.settings, reviews, today, wallet_ref)
             if record_changed is not None:
                 checks.append(record_changed)
                 if not record_changed.passed:
@@ -839,7 +885,7 @@ class DeterministicPolicy:
                 )
             else:
                 matches = bool(recipient) and invoice.invoice_payee_address.lower() == (recipient or "").lower()
-                acknowledged = _human_ack(current_approval, "payee_mismatch")
+                acknowledged = reviews.accept("payee_mismatch")
                 checks.append(
                     PolicyCheck(
                         "payee_mismatch",
@@ -863,7 +909,7 @@ class DeterministicPolicy:
 
         if history is not None:
             history_checks = _amount_history_checks(
-                invoice, history, self.converter, self.settings, current_approval, today, amount_ref
+                invoice, history, self.converter, self.settings, reviews, today, amount_ref
             )
             checks.extend(history_checks)
             if any(not check.passed for check in history_checks):
@@ -875,7 +921,7 @@ class DeterministicPolicy:
         invoice_lines_ref = ref(f"invoice:{invoice.id}:lines", "invoice_record", "line_items", str(len(invoice.lines)))
         lines_total = sum(line.amount_units for line in invoice.lines)
         line_total_match = bool(invoice.lines) and lines_total == invoice.amount_units
-        line_total_waived = line_total_match or _human_ack(current_approval, "invoice_line_total")
+        line_total_waived = line_total_match or reviews.accept("invoice_line_total")
         checks.append(
             PolicyCheck(
                 "invoice_line_total",
@@ -963,7 +1009,7 @@ class DeterministicPolicy:
             po_ok = supplier_po_match and po_lines_match
             if not po_lines_match:
                 conflicts.append("Purchase Order line, item, or amount does not support the invoice.")
-            po_waived = po_ok or _human_ack(current_approval, "purchase_order_match")
+            po_waived = po_ok or reviews.accept("purchase_order_match")
             checks.append(
                 PolicyCheck(
                     "purchase_order_match",
@@ -981,7 +1027,7 @@ class DeterministicPolicy:
                 )
             )
         else:
-            po_missing_waived = _human_ack(current_approval, "missing_purchase_order")
+            po_missing_waived = reviews.accept("missing_purchase_order")
             checks.append(
                 PolicyCheck(
                     "missing_purchase_order",
@@ -1015,7 +1061,7 @@ class DeterministicPolicy:
                 >= Decimal(line.quantity)
                 for line in invoice.lines
             )
-            receipt_waived = receipt_match or _human_ack(current_approval, "receipt_match")
+            receipt_waived = receipt_match or reviews.accept("receipt_match")
             checks.append(
                 PolicyCheck(
                     "receipt_match",
@@ -1035,7 +1081,7 @@ class DeterministicPolicy:
             if not receipt_match:
                 conflicts.append("Receipt quantities do not cover all invoiced quantities.")
         else:
-            receipt_missing_waived = _human_ack(current_approval, "missing_receipt")
+            receipt_missing_waived = reviews.accept("missing_receipt")
             checks.append(
                 PolicyCheck(
                     "missing_receipt",
@@ -1103,21 +1149,21 @@ class DeterministicPolicy:
         checks.append(
             PolicyCheck(
                 "amount_limit",
-                not over_limit or _human_ack(current_approval, "amount_limit"),
+                not over_limit or reviews.accept("amount_limit"),
                 limit_detail,
                 (amount_ref,),
                 over_limit,
                 over_limit,
             )
         )
-        if over_limit and not _human_ack(current_approval, "amount_limit"):
+        if over_limit and not reviews.accept("amount_limit"):
             missing.append("Human approval for amount above configured automatic limit.")
 
         reserve_breach = amount_units <= 0 or treasury.balance_units - amount_units < self.settings.min_reserve_units
         checks.append(
             PolicyCheck(
                 "cash_reserve",
-                not reserve_breach or _human_ack(current_approval, "cash_reserve"),
+                not reserve_breach or reviews.accept("cash_reserve"),
                 f"The reserve of {self.settings.min_reserve_usdc} USDC stays intact."
                 if not reserve_breach
                 else f"The payment would use part of the {self.settings.min_reserve_usdc} USDC reserve.",
@@ -1126,7 +1172,7 @@ class DeterministicPolicy:
                 reserve_breach,
             )
         )
-        if reserve_breach and not _human_ack(current_approval, "cash_reserve"):
+        if reserve_breach and not reviews.accept("cash_reserve"):
             missing.append("Human review of the configured cash-reserve breach.")
 
         age_seconds = (datetime.now(UTC) - treasury.captured_at).total_seconds()
@@ -1168,7 +1214,7 @@ class DeterministicPolicy:
             overridable = (
                 screening.status != ScreeningStatus.FLAGGED or self.settings.screening_positive_match_policy == "review"
             )
-            acknowledged = overridable and _human_ack(current_approval, code)
+            acknowledged = overridable and reviews.accept(code)
             detail = screening.reason or "The screening result needs a review."
             if acknowledged:
                 detail += " A reviewer accepted this result."
@@ -1245,9 +1291,7 @@ class DeterministicPolicy:
             non_overridable_blockers.append(check)
         all_passed = all(check.passed for check in checks)
         manual_checks = [check for check in checks if check.requires_human and not check.passed]
-        human_exception_approved = bool(
-            current_approval and approvals and approvals[-1].get("approved") and not manual_checks
-        )
+        human_exception_approved = reviews.complete and not manual_checks
 
         if not accounting.invoice_linked:
             action = DecisionAction.HOLD
@@ -1263,7 +1307,12 @@ class DeterministicPolicy:
             reason = "A check failed that a reviewer cannot accept."
         elif manual_checks:
             action = DecisionAction.ESCALATE
-            reason = "A reviewer has to decide."
+            if needed == 1:
+                reason = "A reviewer has to decide."
+            elif reviews.accepted_by({check.code for check in manual_checks}):
+                reason = "One reviewer accepted the problems. A second person has to accept them too."
+            else:
+                reason = "Two reviewers have to decide."
         elif not due_soon and not discount_due:
             action = DecisionAction.WAIT
             reason = "Not due yet, and paying early saves nothing."

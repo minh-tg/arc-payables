@@ -168,6 +168,9 @@ function send(path, options) {
   return entry.pending;
 }
 
+// Who is signed in, or null where people share the same keys.
+export function signedInAs() { return usesOIDC() ? staffSession.identity?.subject || null : null; }
+
 export async function api(path, { method = 'GET', body = null, approval = false, withHeaders = false } = {}) {
   if (!['demo', 'testnet_tokens', 'oidc'].includes(staffSession.mode)) throw new ApiError(503, { code: 'identity_required', message: 'Sign-in is not available or not set up yet.' });
   const headers = { Accept: 'application/json' };

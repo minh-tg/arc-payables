@@ -36,6 +36,9 @@ a release renames that section to the new version.
 
 ### Added
 
+- A second approver. With `SECOND_APPROVER_FROM_USDC`, an invoice from that amount on that needs a reviewer
+  can be paid only after two different people accept it. It is off by default. To try it, run
+  `bash script/manual-readiness-demo.sh --second-approver`. See [docs/identity.md](docs/identity.md).
 - Upload a CSV list of your own invoices under "Add an invoice", to try the product without an
   accounting system. The console shows every row and every problem before anything is imported, and
   each invoice then takes the normal checks, review and simulated payment. It works only where
@@ -77,6 +80,9 @@ a release renames that section to the new version.
 
 ### Fixed
 
+- An invoice could get stuck between two lists of problems. When a new problem appeared after an approval, such as
+  a balance below the reserve, accepting it cancelled what the reviewer had accepted before. Both now count as
+  long as the evidence behind them is unchanged.
 - The audit check crashed on some overwritten signatures instead of naming the entry. `GET /audit/verify`, the
   metrics and the backup check now report it as not signed by the configured key. Checking a payment dossier
   or a permit with such a signature fails the check instead of crashing too.
