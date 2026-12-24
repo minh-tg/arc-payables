@@ -32,7 +32,7 @@ def _flow(tmp_path, **limits):
     return flow
 
 
-def _bill(flow, tag, amount):
+def _bill(flow, tag, amount, due_in_days=0):
     """A bill with an order and a receipt of its own over the same amount, so every check can pass."""
 
     def swap(text):
@@ -49,7 +49,7 @@ def _bill(flow, tag, amount):
         amount_units=amount * 10**6,
         invoice_currency="USD",
         invoice_date=date.today() - timedelta(days=20),
-        due_date=date.today(),
+        due_date=date.today() + timedelta(days=due_in_days),
         lines=(InvoiceLine("INDUSTRIAL-FILTER", "10", amount * 10**6, f"POL-{tag}-1", (f"PRL-{tag}-1",)),),
         purchase_order_ids=(f"PO-{tag}",),
         receipt_ids=(f"PR-{tag}",),
@@ -230,3 +230,68 @@ def test_empty_settings_follow_the_limit_per_invoice(monkeypatch):
     assert (settings.max_supplier_week_units, settings.max_day_units) == (300 * 10**6, 1500 * 10**6)
     monkeypatch.setenv("MAX_SUPPLIER_WEEK_USDC", "0")
     assert Settings(_env_file=None).max_supplier_week_units == 0
+
+
+def test_a_bill_that_is_not_due_yet_waits_for_its_date_and_not_for_a_reviewer(tmp_path):
+    flow = _flow(tmp_path)
+    first, later = _bill(flow, "A", 600), _bill(flow, "B", 500, due_in_days=30)
+    flow.evaluate(first), flow.submit_payment(first)
+    assert flow.evaluate(later)["decision"]["action"] == "WAIT"
+    assert _failed(flow, later) <= {"payment_timing"}
+
+
+@pytest.mark.parametrize("change", ["time passed", "higher limit"])
+def test_a_bill_stopped_by_the_limit_goes_on_by_itself_once_there_is_room(tmp_path, change):
+    flow = _flow(tmp_path)
+    first, other = _bill(flow, "A", 600), _bill(flow, "B", 500)
+    flow.evaluate(first), flow.submit_payment(first)
+    flow.evaluate(other)
+    assert flow.store.get_state(other) == "ESCALATED"
+
+    events = len(flow.store.events(other))
+    worker.run_pass(flow, autopay=True)
+    assert flow.store.get_payment(other) is None
+    worker.run_pass(flow, autopay=True)
+    assert len(flow.store.events(other)) == events, "a pass without news writes nothing"
+
+    if change == "time passed":
+        _change_payment(flow, first, authorized_at=(utcnow() - timedelta(days=8)).isoformat())
+    else:
+        flow.settings.max_supplier_week_usdc = Decimal(2000)
+    worker.run_pass(flow, autopay=True)
+    assert flow.store.get_payment(other)["confirmation_status"] == "CONFIRMED"
+
+
+def test_a_lost_payment_is_held_when_an_unclear_screening_lowers_the_limit(tmp_path, monkeypatch):
+    flow = _flow(tmp_path, screening_medium_tier_handling="limit")
+    first, other = _bill(flow, "A", 700), _bill(flow, "B", 200)
+    flow.evaluate(first), flow.submit_payment(first)
+    flow.evaluate(other)
+
+    def lost(*args, **kwargs):
+        raise ConnectionError("no answer")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(flow.payment_provider, "submit_authorized", lost)
+        flow.submit_payment(other)
+    flow.store.seed_fixture("screening", seed.APPROVED_WALLET.lower(), {"status": "INCONCLUSIVE"})
+    flow.reconcile_payment(other)
+    held = flow.store.get_payment(other)
+    assert (held["withheld_reason"], held["confirmation_status"]) == ("WITHHELD_SCREENING", "UNCERTAIN")
+
+
+def test_payments_from_before_the_update_keep_their_reviewer(tmp_path):
+    """The first start after the update must not count an accepted payment as one nobody looked at."""
+    flow = _flow(tmp_path)
+    large, small = _bill(flow, "LARGE", 6000), _bill(flow, "SMALL", 300)
+    _approve(flow, large)
+    flow.submit_payment(large)
+    flow.evaluate(small), flow.submit_payment(small)
+    with flow.store._connect() as connection:
+        connection.execute("UPDATE payments SET record_json=json_remove(record_json,'$.reviewed')")
+        connection.execute("DELETE FROM schema_migrations WHERE version LIKE '015%'")
+    flow.store.initialize()
+    assert flow.store.get_payment(large).get("reviewed") is True
+    assert not flow.store.get_payment(small).get("reviewed")
+    other = _bill(flow, "OTHER", 700)
+    assert flow.evaluate(other)["decision"]["action"] == "PAY_NOW"

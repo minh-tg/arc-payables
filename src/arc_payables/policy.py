@@ -1210,18 +1210,22 @@ class DeterministicPolicy:
         if tier_limited:
             week_limit = int(week_limit * TIER_LIMIT_FACTORS[tier])
         day = paid_recently(history or InvoiceHistory(), moment, timedelta(hours=24))
+        # An invoice that is due in a month is not part of this week. It is counted when it can be paid.
+        payable_now = any(payment_window(self.settings, invoice, today))
         for limit_code, payments, limit, whom, window in (
             ("supplier_week_limit", supplier_week, week_limit, "to this supplier", "7 days"),
             ("day_limit", day, self.settings.max_day_units, "in total", "24 hours"),
         ):
             total = amount_units + sum(payment.amount_units for payment in payments if not payment.reviewed)
-            too_much = not over_limit and total > limit
+            too_much = payable_now and not over_limit and total > limit
             checks.append(
                 PolicyCheck(
                     limit_code,
                     not too_much or reviews.accept(limit_code),
                     "Not counted, because an amount this high needs a reviewer anyway."
                     if over_limit
+                    else "Counted once the invoice is due."
+                    if not payable_now
                     else f"{units_to_usdc(total)} USDC {whom} within {window} without a reviewer, with this invoice. "
                     f"The limit is {units_to_usdc(limit)} USDC.",
                     (amount_ref,),

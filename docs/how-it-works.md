@@ -100,7 +100,8 @@ matches what actually settled, and that nothing settled while paused.
 
 The last two stop a large bill from being paid as several small ones. Above them, the invoice waits for a
 reviewer. Payments that a reviewer accepted don't count, failed ones don't either, and ones with an unclear
-result do. Suppliers are matched by their record and by their wallet. Set the same values for the API and the
+result do. Suppliers are matched by their record and by their wallet. An invoice counts once it is due, and one that
+waits because of these limits goes on by itself when there is room again. Set the same values for the API and the
 worker. These limits are part of the app. The guard's own caps are enforced by the contract.
 
 ## Pausing the contract
