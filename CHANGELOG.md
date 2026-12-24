@@ -36,6 +36,9 @@ a release renames that section to the new version.
 
 ### Added
 
+- A second approver. With `SECOND_APPROVER_FROM_USDC`, an invoice from that amount on that needs a reviewer
+  can be paid only after two different people accept it. It is off by default. To try it, run
+  `bash script/manual-readiness-demo.sh --second-approver`. See [docs/identity.md](docs/identity.md).
 - Upload a CSV list of your own invoices under "Add an invoice", to try the product without an
   accounting system. The console shows every row and every problem before anything is imported, and
   each invoice then takes the normal checks, review and simulated payment. It works only where

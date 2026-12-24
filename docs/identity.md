@@ -56,7 +56,7 @@ All configured roles may read this business's console, evidence and operational 
 | --- | --- |
 | reader | None |
 | operator | Create/import/link invoices, evaluate, perform setup probes and ERP writeback |
-| approver | Record a reviewable exception approval, reject an invoice, and reopen a rejected one |
+| approver | Record a reviewable exception approval, reject an invoice, and reopen a rejected one. Large invoices can need [two approvers](#a-second-approver) |
 | payer | Submit payment or reconcile an existing authorization |
 | admin | Revoke a subject's application access |
 
@@ -76,6 +76,31 @@ a currently authorized individual must review it again.
 The worker is a trusted local service operating under deployment credentials, not a browser user or
 a fabricated human approver. It may execute only the unchanged deterministic automation policy and
 valid approvals. The public HTTP API provides no worker bypass or client-credentials grant.
+
+## A second approver
+
+```sh
+SECOND_APPROVER_FROM_USDC=5000   # two approvers from 5,000 USDC on
+SECOND_APPROVER_FROM_USDC=0      # two approvers for every invoice that needs a reviewer
+SECOND_APPROVER_FROM_USDC=       # off, the default: one approver is enough
+```
+
+Set it for the API and the worker, then restart both. From that amount on, two different people have to
+accept the same problems on an invoice before it can be paid:
+
+- The first approval pays nothing. The invoice page then names who approved and waits for the second person.
+- The same person cannot approve twice. The API answers 409 `second_approver_needed`.
+- One rejection is enough to stop the invoice, and it ends an approval given before it.
+- If the invoice, the supplier record or the screening result changes, both have to approve again. After an
+  approval that accepts using the reserve, a changed balance has the same effect.
+- Turning the rule on also applies to invoices that one person approved earlier and that are not paid yet.
+
+The rule covers invoices that need a reviewer. An invoice that passes every check on its own needs nobody, so
+set `MAX_INVOICE_USDC` no higher than the amount from which a person should always look.
+
+With `AUTH_MODE=oidc` the two approvals come from two accounts, and the service does not start with fewer than
+two people in the approver role. With shared keys the reviewer types a name, so one person could enter two
+names. Use single sign-on where the rule has to hold.
 
 ## Sessions and revocation
 
