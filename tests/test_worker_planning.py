@@ -51,12 +51,12 @@ def test_recorded_order_not_database_order_selects_the_affordable_obligation(tmp
     submissions = []
     original = provider.submit_authorized
 
-    def submit(payment, on_transaction=None):
+    def submit(payment, on_transaction=None, may_send=None):
         history = store.payment_plan_history()
         assert history[0]["status"] == "recorded", "advice must be durable before any broadcast"
         assert history[0]["plan"]["ordered"][0]["invoice_id"] == payment["invoice_id"]
         submissions.append(payment["invoice_id"])
-        return original(payment, on_transaction)
+        return original(payment, on_transaction, may_send)
 
     monkeypatch.setattr(provider, "submit_authorized", submit)
     step = _autopay(workflow)

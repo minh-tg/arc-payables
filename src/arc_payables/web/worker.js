@@ -131,7 +131,7 @@ function stepNotes(step) {
   }
   if (detail.deferred) notes.push(`${detail.deferred} left for the next run`);
   if (detail.waiting) notes.push(`${detail.waiting} waiting to be booked again`);
-  if (detail.stopped_reason) notes.push(`Stopped: ${detail.stopped_reason}`);
+  if (detail.stopped_reason) notes.push(`Stopped: ${humanizeCode(detail.stopped_reason)}`);
   if (detail.reevaluated?.length) notes.push(`${detail.reevaluated.length} checked again`);
   for (const item of (detail.plans || []).slice(0, MAX_NOTES)) {
     notes.push(`Pay plan: ${humanizeCode(item.status) || 'result unknown'} · ${item.ordered_by}${item.reason ? ` · ${item.reason}` : ''}`);

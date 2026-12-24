@@ -223,7 +223,14 @@ class PaymentProvider(Protocol):
         self,
         payment: dict,
         on_transaction: Callable[[str, str], None] | None = None,
-    ) -> PaymentSubmission: ...
+        may_send: Callable[[], bool] | None = None,
+    ) -> PaymentSubmission:
+        """Settle one authorized payment.
+
+        `may_send` is asked immediately before the call that moves the money. If it says no, that call is not
+        made and the answer is NOT_FOUND with the failure code PAYMENTS_STOPPED.
+        """
+        ...
 
 
 class DecisionAgent(Protocol):

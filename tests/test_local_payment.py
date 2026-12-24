@@ -223,6 +223,32 @@ def test_guard_budget_and_spend_are_read_back_off_the_chain(tmp_path, chain):
         provider.close()
 
 
+def test_a_stop_after_the_allowance_keeps_the_payment_back(tmp_path, chain, monkeypatch):
+    settings, store, provider, workflow, invoice_id = _workflow(tmp_path, chain)
+    try:
+        before = chain.erc20_balance(SUPPLIER)
+        simulate = provider._simulate
+
+        def stop_then_simulate(call_data):
+            workflow.stop_payments({"reviewer": "Dana"})
+            return simulate(call_data)
+
+        monkeypatch.setattr(provider, "_simulate", stop_then_simulate)
+        workflow.evaluate(invoice_id)
+        workflow.submit_payment(invoice_id)
+        payment = store.get_payment(invoice_id)
+        assert payment["withheld_reason"] == "WITHHELD_STOPPED"
+        assert payment["fee_breakdown"]["approve"] > 0
+        assert chain.erc20_balance(SUPPLIER) == before
+
+        monkeypatch.setattr(provider, "_simulate", simulate)
+        workflow.allow_payments({"reviewer": "Dana"})
+        assert workflow.reconcile_payment(invoice_id)["state"] == WorkflowState.ERP_RECORDED.value
+        assert chain.erc20_balance(SUPPLIER) - before == INVOICE_USDC * USDC_SCALE
+    finally:
+        provider.close()
+
+
 def test_a_paused_guard_is_refused_before_anything_is_sent(tmp_path, chain):
     """The pause control exists so an incident can be stopped without redeploying the guard."""
     settings, store, provider, workflow, invoice_id = _workflow(tmp_path, chain)

@@ -10,7 +10,6 @@ from fastapi.testclient import TestClient
 
 from arc_payables.api import create_app
 from arc_payables.domain import DecisionAction
-from arc_payables.mock_adapters import MockPaymentProvider
 from arc_payables.seed import SUPPLIER_ID, seed_demo
 from arc_payables.settings import Settings
 from arc_payables.store import SQLiteEvidenceStore
@@ -239,10 +238,3 @@ def test_a_malformed_invoice_field_is_refused_and_not_stored(runtime, path, fiel
     assert response.status_code == 422
     assert field in response.text
     assert runtime["store"].find_invoice_by_number(SUPPLIER_ID, "MALFORMED-1") is None
-
-
-@pytest.mark.parametrize("action", ["pause", "unpause"])
-def test_a_provider_without_an_emergency_stop_says_so(runtime, monkeypatch, action):
-    monkeypatch.delattr(MockPaymentProvider, "set_guard_paused")
-    response = runtime["client"].post(f"/guard/{action}")
-    assert (response.status_code, response.json()["detail"]["code"]) == (501, "guard_pause_unsupported")

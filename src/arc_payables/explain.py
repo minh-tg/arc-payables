@@ -203,8 +203,12 @@ ATTENTION: dict[str, dict[str, Any]] = {
     "treasury_unreadable": _row(
         "The wallet balance could not be read.", "Check the connection to the payment provider."
     ),
+    "payments_stopped": _row(
+        "All payments are stopped.", "Setup shows who stopped them. An approver can allow them again there."
+    ),
     "guard_paused": _row(
-        "All payments are stopped.", "If this was not you, find out who did it. You can allow payments again in Setup."
+        "The payment contract is paused, so no payment can go through.",
+        "If you do not know why, find out who did it. Whoever holds the contract's pause key can end it.",
     ),
     "screenings_due": _row(
         "Suppliers with open invoices need a new sanctions check.", "Screen them again under Cash and suppliers."

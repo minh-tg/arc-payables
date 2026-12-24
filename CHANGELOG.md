@@ -33,9 +33,16 @@ a release renames that section to the new version.
   suppliers' wallets in ERPNext, then evaluate their held invoices again. An approval that
   lists `wallet_unverified` in `acknowledged_checks` is refused with 422 `invalid_review_scope`, or
   409 `not_escalated` when the unverified wallet is the only reason the invoice is held.
+- Allowing payments again after a stop now needs an approver instead of an operator, and two different ones when
+  `SECOND_APPROVER_FROM_USDC` is set. With shared keys it needs the approval token if one is configured.
+- `POST /guard/pause` and `/guard/unpause` no longer answer 501 with Circle. The first start after the update
+  copies the history table once, so leave room for a second copy of it on the disk.
 
 ### Added
 
+- **Stop all payments** under Setup now works with every payment provider, Circle included, and also stops the
+  worker. A payment that is being sent is held back right before the money moves. It survives a restart, is
+  written to the signed history and sends an alert. New metric: `arc_payables_payments_stopped`.
 - A second approver. With `SECOND_APPROVER_FROM_USDC`, an invoice from that amount on that needs a reviewer
   can be paid only after two different people accept it. It is off by default. To try it, run
   `bash script/manual-readiness-demo.sh --second-approver`. See [docs/identity.md](docs/identity.md).
@@ -87,6 +94,8 @@ a release renames that section to the new version.
 
 ### Fixed
 
+- **Needs attention** lists suppliers that need a new sanctions check. It did so only while payments were
+  stopped.
 - Many started sign-ins no longer stop other people from signing in. A started sign-in now lives in the browser
   instead of a list with 1,000 places.
 - The server refuses a request above 4 MB while it is still arriving. Before, it read the whole request into

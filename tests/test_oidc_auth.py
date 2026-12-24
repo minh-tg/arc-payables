@@ -151,7 +151,7 @@ def test_session_cookie_security_pkce_identity_and_no_token_storage(desk):
     assert "no-store" in response.headers["cache-control"]
     session = client.get("/auth/session").json()
     assert session["identity"]["subject"] == "approver"
-    assert session["permissions"] == ["approve", "read"]
+    assert session["permissions"] == ["approve", "read", "stop"]
     raw = client.cookies.get(SESSION_COOKIE)
     with desk[0].state.store._connect() as connection:
         row = dict(connection.execute("SELECT * FROM auth_sessions").fetchone())

@@ -124,6 +124,7 @@ def collect(workflow: APWorkflow, *, now: datetime | None = None) -> dict[str, A
         else None,
         "guard": {k: _usdc(v) for k, v in guard.items()} if guard else None,
         "guard_paused": bool(guard.get("paused")) if guard else None,
+        "payments_stop": store.payments_stop(),
         "screenings_due": due,
         "screening_oldest_age_seconds": round(max(ages), 3) if ages else 0.0,
         "screenings_known": len(ages),
@@ -239,10 +240,16 @@ def render(snapshot: dict[str, Any]) -> str:
         )
         lines += _block(
             "arc_payables_guard_paused",
-            "Whether the guard is paused. Any non-zero value means payments are stopped.",
+            "Whether the guard contract is paused. Any non-zero value means no payment can settle.",
             "gauge",
             [_line("arc_payables_guard_paused", 1 if snapshot["guard_paused"] else 0)],
         )
+    lines += _block(
+        "arc_payables_payments_stopped",
+        "Whether someone stopped all payments in this app.",
+        "gauge",
+        [_line("arc_payables_payments_stopped", 1 if snapshot["payments_stop"] else 0)],
+    )
     lines += _block(
         "arc_payables_screenings_due",
         "Counterparties with open invoices whose screening is past its cadence or absent.",

@@ -210,6 +210,39 @@ def test_payment_executes_through_the_real_guard_and_settles_the_supplier(tmp_pa
     assert chain.erc20_allowance(chain.wallet.address, chain.guard_address) == 0
 
 
+def test_a_stop_reaches_circle_before_the_money_moves(tmp_path, chain, circle, monkeypatch):
+    """Someone stops payments while Circle is still setting the allowance. The payment itself is never requested."""
+    _, store, provider, workflow, invoice_id, _ = _workflow(tmp_path, chain, api=circle)
+    before = chain.erc20_balance(SUPPLIER)
+    stops = []
+    wait = provider._wait_transaction
+
+    def stop_after_the_allowance(tx_id):
+        result = wait(tx_id)
+        if not stops:
+            stops.append(workflow.stop_payments({"reviewer": "Dana"}))
+        return result
+
+    monkeypatch.setattr(provider, "_wait_transaction", stop_after_the_allowance)
+    workflow.evaluate(invoice_id)
+    held = workflow.submit_payment(invoice_id)
+    payment = store.get_payment(invoice_id)
+    assert (held["state"], payment["withheld_reason"], stops) == ("NEEDS_RECONCILIATION", "WITHHELD_STOPPED", [1])
+    assert len(circle.state.submitted_calls) == 1
+    assert chain.erc20_balance(SUPPLIER) == before
+    assert chain.guard_used(payment["permit"]["payment_id"]) is False
+
+    workflow.reconcile_payment(invoice_id)
+    assert len(circle.state.submitted_calls) == 1
+
+    workflow.allow_payments({"reviewer": "Dana"})
+    paid = workflow.reconcile_payment(invoice_id)
+    assert paid["state"] == WorkflowState.ERP_RECORDED.value
+    assert chain.erc20_balance(SUPPLIER) - before == 250 * USDC_SCALE
+    # The allowance was measured before the stop and is still part of the booked fee.
+    assert paid["payment"]["fee_breakdown"] == {"approve": circle.state.fee_units, "guard": circle.state.fee_units}
+
+
 def test_repeat_payment_request_does_not_pay_twice(tmp_path, chain, circle):
     settings, store, provider, workflow, invoice_id, _ = _workflow(tmp_path, chain, api=circle)
     workflow.evaluate(invoice_id)

@@ -7,6 +7,7 @@ import hmac
 import json
 import logging
 import re
+import sys
 import threading
 import time
 import uuid
@@ -15,7 +16,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Annotated, Any
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, status
+from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Query, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, PlainTextResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -198,6 +199,10 @@ class ApprovalInput(StrictModel):
 class ReopenInput(StrictModel):
     reviewer: str | None = Field(default=None, min_length=1, max_length=120)
     note: str = Field(min_length=1, max_length=1000)
+
+
+class AllowPaymentsInput(StrictModel):
+    reviewer: str | None = Field(default=None, min_length=1, max_length=120)
 
 
 class RestoreDrillInput(StrictModel):
@@ -514,6 +519,9 @@ def create_app(
                 payment["simulated"] = simulated
         return result
 
+    def person(actor: dict[str, Any]) -> str:
+        return str((actor.get("reviewer_identity") or {}).get("subject") or actor["reviewer"])
+
     @app.get("/setup", tags=["health"], dependencies=[Depends(require_api_key)])
     def setup() -> dict[str, Any]:
         """What this deployment still needs, and what stops working without it.
@@ -549,17 +557,15 @@ def create_app(
             guard = limits() if limits else None
         except Exception:
             guard = None
-        can_pause = hasattr(workflow.payment_provider, "set_guard_paused")
-        if guard:
-            body["guard"] = {
-                "paused": bool(guard.get("paused", 0)),
-                "can_pause": can_pause,
-            }
-        elif can_pause:
-            body["guard"] = {
-                "paused": bool(getattr(workflow.payment_provider, "_guard_paused", False)),
-                "can_pause": True,
-            }
+        stop = store.payments_stop()
+        body["guard"] = {
+            "paused": stop is not None,
+            "contract_paused": bool(guard and guard.get("paused")),
+            "stopped_at": stop["stopped_at"] if stop else None,
+            "stopped_by": person(stop["stopped_by"]) if stop else None,
+            "start_agreed_by": [person(given) for given in stop["start_agreed_by"]] if stop else [],
+            "approvals_needed": workflow.approvals_to_allow_payments(),
+        }
         return body
 
     @app.post("/demo/start", tags=["console"], dependencies=[Depends(require_api_key)])
@@ -904,7 +910,7 @@ def create_app(
                 "epoch_days": round(guard.get("epoch_length", 0) / 86400, 2),
                 "epoch_seconds": guard.get("epoch_length", 0),
                 "epoch_spent": epoch_spent / 10**6,
-                "paused": bool(guard.get("paused", 0)),
+                "paused": bool(guard.get("paused", 0)) or store.payments_stop() is not None,
             }
         return body
 
@@ -1129,41 +1135,59 @@ def create_app(
         webhook_log.info("circle webhook %s %s", notification_id, outcome)
         return JSONResponse(status_code=200, content={"status": outcome})
 
-    @app.post("/guard/pause", tags=["operations"], dependencies=[Depends(require_api_key)])
-    def pause_guard() -> dict[str, Any]:
-        """Emergency stop: pause the payment guard contract to halt all settlements immediately."""
+    def set_contract_pause(paused: bool) -> str:
+        """Pause the contract too when this app holds its pause key. That key is better kept elsewhere."""
         setter = getattr(workflow.payment_provider, "set_guard_paused", None)
-        if setter is None:
-            raise HTTPException(
-                status_code=501,
-                detail={
-                    "code": "guard_pause_unsupported",
-                    "message": "Payments cannot be stopped or allowed from here with this payment provider.",
-                },
-            )
+        if setter is None or not settings.payment_guard_pauser_key:
+            return "not_connected"
         try:
-            tx = setter(True)
-            return {"ok": True, "paused": True, "transaction": tx if isinstance(tx, str) else None}
-        except Exception as exc:
-            raise HTTPException(status_code=500, detail={"code": "guard_pause_failed", "message": str(exc)}) from exc
+            setter(paused)
+        except Exception:
+            return "failed"
+        return "paused" if paused else "resumed"
+
+    def tell_someone(code: str, summary: str, detail: dict[str, Any]) -> None:
+        """Send one alert now. The worker repeats it, but only while payments are stopped, and only if it runs."""
+        from .alerting import WARNING, Alert, WebhookSink, log_alerts
+
+        alert = Alert(code, WARNING, summary, detail)
+        log_alerts([alert])
+        if settings.alert_webhook_url and WebhookSink(
+            settings.alert_webhook_url, min_interval_seconds=0, timeout=10.0
+        ).send([alert]):
+            print(f"alert {code} could not be delivered", file=sys.stderr, flush=True)
+
+    @app.post("/guard/pause", tags=["operations"], dependencies=[Depends(require_api_key)])
+    def pause_guard(request: Request, background: BackgroundTasks) -> dict[str, Any]:
+        """Stop all payments, with every payment provider. Payments that already started can still go through."""
+        actor: dict[str, Any] = {"reviewer": "shared key"}
+        if oidc is not None:
+            actor = {"reviewer": request.state.identity.id, "reviewer_identity": request.state.identity.record()}
+        started = workflow.stop_payments(actor)
+        background.add_task(tell_someone, "payments_stopped", "all payments were stopped", {"already_started": started})
+        return {"ok": True, "paused": True, "already_started": started, "contract": set_contract_pause(True)}
 
     @app.post("/guard/unpause", tags=["operations"], dependencies=[Depends(require_api_key)])
-    def unpause_guard() -> dict[str, Any]:
-        """Resume settlements through the payment guard contract."""
-        setter = getattr(workflow.payment_provider, "set_guard_paused", None)
-        if setter is None:
-            raise HTTPException(
-                status_code=501,
-                detail={
-                    "code": "guard_pause_unsupported",
-                    "message": "Payments cannot be stopped or allowed from here with this payment provider.",
-                },
-            )
-        try:
-            tx = setter(False)
-            return {"ok": True, "paused": False, "transaction": tx if isinstance(tx, str) else None}
-        except Exception as exc:
-            raise HTTPException(status_code=500, detail={"code": "guard_unpause_failed", "message": str(exc)}) from exc
+    def unpause_guard(
+        request: Request,
+        background: BackgroundTasks,
+        body: AllowPaymentsInput | None = None,
+        x_approval_token: Annotated[str | None, Header(alias="X-Approval-Token")] = None,
+    ) -> dict[str, Any]:
+        """Allow payments again. It takes an approver, or two different ones with the second approver rule on."""
+        named = body.reviewer if body else None
+        if oidc is not None or settings.approval_token:
+            require_human_approval_token(request, x_approval_token)
+            named = reviewer(request, named)
+        elif workflow.approvals_to_allow_payments() > 1:
+            named = reviewer(request, named)
+        actor: dict[str, Any] = {"reviewer": named or "shared key"}
+        if oidc is not None:
+            actor["reviewer_identity"] = request.state.identity.record()
+        if workflow.allow_payments(actor) is not None:
+            return {"ok": True, "paused": True, "waiting_for_second_person": True}
+        background.add_task(tell_someone, "payments_allowed", "payments are allowed again", {})
+        return {"ok": True, "paused": False, "contract": set_contract_pause(False)}
 
     @app.get("/backups", tags=["operations"], dependencies=[Depends(require_api_key)])
     def list_backup_files() -> dict[str, Any]:

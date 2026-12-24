@@ -307,7 +307,7 @@ def test_a_due_sanctions_check_is_listed_while_payments_are_allowed(runtime):
     assert [item["count"] for item in due] == [collect(runtime["workflow"])["screenings_due"]]
 
     rescreen_suppliers(runtime["workflow"], force=True, source="test")
-    runtime["payment"].set_guard_paused(True)
+    runtime["workflow"].stop_payments({"reviewer": "Dana"})
     assert "screenings_due" not in {item["code"] for item in build_attention(runtime["workflow"])["items"]}
 
 

@@ -34,6 +34,7 @@ from eth_account import Account
 from eth_utils import keccak, to_checksum_address
 
 from .domain import (
+    PAYMENTS_STOPPED,
     PaymentPermit,
     PaymentStatus,
     PaymentSubmission,
@@ -217,7 +218,10 @@ class LocalKeyPaymentProvider:
         return PaymentSubmission(PaymentStatus.NOT_FOUND)
 
     def submit_authorized(
-        self, payment: dict, on_transaction: Callable[[str, str], None] | None = None
+        self,
+        payment: dict,
+        on_transaction: Callable[[str, str], None] | None = None,
+        may_send: Callable[[], bool] | None = None,
     ) -> PaymentSubmission:
         self.assert_arc_network()
         permit = PaymentPermit(**payment["permit"])
@@ -274,6 +278,13 @@ class LocalKeyPaymentProvider:
                 fee_breakdown=dict(fees) or None,
             )
 
+        if may_send and not may_send():
+            return PaymentSubmission(
+                PaymentStatus.NOT_FOUND,
+                failure_code=PAYMENTS_STOPPED,
+                fee_units=sum(fees.values()) if fees else None,
+                fee_breakdown=dict(fees) or None,
+            )
         settled = self._send_and_wait(self.guard_address, call_data, on_transaction, stage="guard")
         add_operation_fee(fees, "guard", settled.fee_units)
         return replace(settled, fee_units=sum(fees.values()), fee_breakdown=dict(fees))

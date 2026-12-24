@@ -158,8 +158,10 @@ def build_attention(workflow: Any) -> dict[str, Any]:
         )
     if not snapshot["treasury_available"]:
         items.append(_item("treasury_unreadable", WARNING, "The wallet balance could not be read.", 1))
+    if snapshot["payments_stop"]:
+        items.append(_item("payments_stopped", WARNING, "All payments are stopped.", 1))
     if snapshot["guard_paused"]:
-        items.append(_item("guard_paused", WARNING, "All payments are stopped.", 1))
+        items.append(_item("guard_paused", WARNING, "The payment contract is paused.", 1))
     if snapshot["screenings_due"]:
         count = snapshot["screenings_due"]
         items.append(

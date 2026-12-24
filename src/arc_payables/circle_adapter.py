@@ -17,6 +17,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 
 from .crypto_utils import encrypt_circle_entity_secret
 from .domain import (
+    PAYMENTS_STOPPED,
     USDC_SCALE,
     PaymentPermit,
     PaymentStatus,
@@ -240,6 +241,7 @@ class CircleDeveloperControlledWalletProvider(PaymentProvider):
         self,
         payment: dict,
         on_transaction: Callable[[str, str], None] | None = None,
+        may_send: Callable[[], bool] | None = None,
     ) -> PaymentSubmission:
         self._assert_network()
         self._verify_wallet()
@@ -299,6 +301,13 @@ class CircleDeveloperControlledWalletProvider(PaymentProvider):
                 )
 
         call_data = encode_permit_call(permit, payment["signature"])
+        if may_send and not may_send():
+            return PaymentSubmission(
+                PaymentStatus.NOT_FOUND,
+                failure_code=PAYMENTS_STOPPED,
+                fee_units=sum(fees.values()) if fees else None,
+                fee_breakdown=dict(fees) or None,
+            )
         tx_id = self._create_contract_execution(
             contract=self.guard_address,
             call_data=call_data,
