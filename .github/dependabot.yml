@@ -15,4 +15,4 @@ updates:
       - "/deploy/erpnext"
       - "/deploy/hosted-demo"
     schedule:
-      interval: monthly
+      interval: weekly
