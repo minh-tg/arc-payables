@@ -80,6 +80,8 @@ a release renames that section to the new version.
 
 ### Fixed
 
+- Many started sign-ins no longer stop other people from signing in. A started sign-in now lives in the browser
+  instead of a list with 1,000 places.
 - **Compare now** failed against the public Arc node, which refuses quick requests in a row. The app now waits and
   asks again, for at most 30 seconds in total. If the blockchain still can't be read, the page says that nothing was compared
   instead of showing 0 payments.

@@ -106,17 +106,21 @@ def _rows(store, sql: str, rows: list[tuple]) -> None:
         connection.commit()
 
 
-def test_at_most_1000_sign_ins_wait_at_once(runtime):
+def test_a_sign_in_is_finished_once_and_forgotten_after_it_expires(runtime):
     store = runtime["store"]
-    _rows(
-        store,
-        "INSERT INTO auth_login_states(state_hash,nonce_hash,verifier,expires_at,browser_hash) VALUES (?,'n','v',300,'b')",
-        [(str(number),) for number in range(999)],
-    )
-    store.auth_save_login("the-1000th", "n", "v", "b", 0)
-    with pytest.raises(RuntimeError, match="Too many pending logins"):
-        store.auth_save_login("the-1001st", "n", "v", "b", 0)
-    store.auth_save_login("after-they-expired", "n", "v", "b", 300)
+    assert store.auth_finish_login("state", 300, 0) is True
+    assert store.auth_finish_login("state", 300, 299) is False
+    assert store.auth_finish_login("other", 600, 300) is True
+    with store._connect() as connection:
+        assert [row[0] for row in connection.execute("SELECT state_hash FROM auth_login_states")] == ["other"]
+
+
+def test_a_deployment_secret_is_made_once_and_kept(runtime):
+    store = runtime["store"]
+    secret = store.deployment_secret("one")
+    assert len(secret) == 64
+    assert SQLiteEvidenceStore(store.path).deployment_secret("one") == secret
+    assert store.deployment_secret("two") != secret
 
 
 def test_at_most_10000_sessions_exist_at_once(runtime):

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import secrets
 import sqlite3
 import time
 import uuid
@@ -289,6 +290,15 @@ class SQLiteEvidenceStore:
             connection.execute(f"SELECT 1 FROM {table} LIMIT 1").fetchone()
             for table in ("invoices", "payments", "payment_attempts", "audit_events")
         )
+
+    def deployment_secret(self, name: str) -> str:
+        """A random value made on first use and kept, so a restart or a second process reads the same one."""
+        with self._connect() as connection:
+            connection.execute(
+                "INSERT OR IGNORE INTO deployment_settings(key,value,recorded_at) VALUES(?,?,?)",
+                (name, secrets.token_hex(32), utcnow().isoformat()),
+            )
+            return str(connection.execute("SELECT value FROM deployment_settings WHERE key=?", (name,)).fetchone()[0])
 
     def health(self) -> bool:
         with self._connect() as connection:
@@ -768,37 +778,29 @@ class SQLiteEvidenceStore:
                 connection.rollback()
                 raise
 
-    def auth_save_login(self, state_hash: str, nonce_hash: str, verifier: str, browser_hash: str, now: int) -> None:
+    def auth_finish_login(self, state_hash: str, expires_at: int, now: int) -> bool:
+        """Record a finished sign-in. False when it was finished before, so it works only once.
+
+        The table is older than this use: it used to hold sign-ins that were still waiting.
+        """
         with self._connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
             try:
                 connection.execute("DELETE FROM auth_login_states WHERE expires_at<=?", (now,))
-                if connection.execute("SELECT COUNT(*) FROM auth_login_states").fetchone()[0] >= 1000:
-                    raise RuntimeError("Too many pending logins")
-                connection.execute(
-                    "INSERT INTO auth_login_states(state_hash,nonce_hash,verifier,expires_at,browser_hash) VALUES (?,?,?,?,?)",
-                    (state_hash, nonce_hash, verifier, now + 300, browser_hash),
-                )
+                added = connection.execute(
+                    "INSERT OR IGNORE INTO auth_login_states(state_hash,nonce_hash,verifier,expires_at) VALUES (?,'','',?)",
+                    (state_hash, expires_at),
+                ).rowcount
                 connection.commit()
             except Exception:
                 connection.rollback()
                 raise
+        return added == 1
 
-    def auth_consume_login(self, state_hash: str, browser_hash: str, now: int) -> dict | None:
+    def auth_login_finished(self, state_hash: str) -> bool:
         with self._connect() as connection:
-            connection.execute("BEGIN IMMEDIATE")
-            try:
-                row = connection.execute(
-                    "SELECT * FROM auth_login_states WHERE state_hash=? AND browser_hash=? AND expires_at>?",
-                    (state_hash, browser_hash, now),
-                ).fetchone()
-                if row is not None:
-                    connection.execute("DELETE FROM auth_login_states WHERE state_hash=?", (state_hash,))
-                connection.commit()
-            except Exception:
-                connection.rollback()
-                raise
-        return dict(row) if row else None
+            row = connection.execute("SELECT 1 FROM auth_login_states WHERE state_hash=?", (state_hash,)).fetchone()
+        return row is not None
 
     def auth_subject_revoked(self, issuer: str, subject: str) -> bool:
         with self._connect() as connection:
