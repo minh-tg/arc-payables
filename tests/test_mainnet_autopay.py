@@ -6,7 +6,8 @@ then the autopay step refuses and fails, so the pass reports degraded and the op
 
 from __future__ import annotations
 
-from mainnet_settings import MAINNET
+import pytest
+from mainnet_settings import MAINNET, simulate_clear_screening
 
 from arc_payables import worker
 from arc_payables.mock_adapters import MockAccountingConnector, MockPaymentProvider
@@ -42,7 +43,8 @@ def test_worker_autopay_alone_never_pays_on_mainnet(tmp_path):
     assert report.outcome == "degraded"
 
 
-def test_mainnet_autopay_pays_once_it_is_enabled_and_records_the_worker(tmp_path):
+def test_mainnet_autopay_pays_once_it_is_enabled_and_records_the_worker(tmp_path, monkeypatch):
+    simulate_clear_screening(monkeypatch)
     workflow, invoice_id = _mainnet_workflow(tmp_path, worker_mainnet_autopay=True)
 
     worker.run_pass(workflow, autopay=True)
@@ -50,3 +52,33 @@ def test_mainnet_autopay_pays_once_it_is_enabled_and_records_the_worker(tmp_path
     payment = workflow.store.get_payment(invoice_id)
     assert payment["permit"]["chain_id"] == 5_042
     assert payment["authorized_by"] == {"kind": "worker_autopay"}
+
+
+@pytest.mark.parametrize(("network", "paid"), [("testnet", True), ("mainnet", False)])
+def test_a_supplier_nobody_could_check_is_never_paid_automatically_with_real_money(tmp_path, network, paid):
+    """The lower limit for unclear results would pay the 250 USDC invoice, as it does on testnet."""
+    unchecked = {
+        "screening_provider": "unavailable",
+        "screening_medium_tier_handling": "limit",
+        "max_invoice_usdc": "1000",
+    }
+    if network == "mainnet":
+        unchecked = {**MAINNET, **unchecked, "worker_mainnet_autopay": True, "payment_provider": "local"}
+    settings = Settings(_env_file=None, database_path=tmp_path / "db.sqlite3", **unchecked)
+    store = SQLiteEvidenceStore(settings.database_path)
+    store.initialize()
+    store.bind_network(settings.network.name, settings.network.chain_id, settings.network.label)
+    invoice_id, _ = seed_demo(store)
+    provider = MockPaymentProvider(store)
+    provider.chain_id = settings.network.chain_id
+    workflow = build_workflow(
+        settings, store=store, payment_provider=provider, accounting=MockAccountingConnector(store)
+    )
+
+    workflow.evaluate(invoice_id)
+    checks = store.get_decision(invoice_id)["policy_checks"]
+    worker.run_pass(workflow, autopay=True)
+
+    check = next(check for check in checks if check["code"] == "screening_unavailable")
+    assert check["passed"] is paid
+    assert (store.get_payment(invoice_id) is not None) is paid

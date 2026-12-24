@@ -225,13 +225,15 @@ class OpenSanctionsScreener:
             return self._unavailable(subject, wallet, "OpenSanctions returned invalid JSON")
 
         matches: list[ScreeningMatch] = []
+        problem: str | None = None
         for query_key, result in payload["responses"].items():
             if not isinstance(result, dict):
                 continue
             status_code = result.get("status")
             if isinstance(status_code, int) and status_code >= 400:
                 # A rejected sub-query means screening did not complete for that subject.
-                return self._unavailable(subject, wallet, f"OpenSanctions rejected the {query_key} query")
+                problem = f"OpenSanctions rejected the {query_key} query"
+                continue
             for row in result.get("results") or []:
                 if not isinstance(row, dict):
                     continue
@@ -250,7 +252,20 @@ class OpenSanctionsScreener:
                     )
                 )
 
+        # An answer without a result for a query says nothing about it, so it must not count as clear.
+        unanswered = [
+            key
+            for key in queries
+            if not isinstance(payload["responses"].get(key), dict)
+            or not isinstance(payload["responses"][key].get("results"), list)
+        ]
+        if unanswered and problem is None:
+            problem = f"OpenSanctions gave no result for {', '.join(unanswered)}"
+
         status, reason = self._classify(matches)
+        if problem and status != ScreeningStatus.FLAGGED:
+            # A hit stays a hit. Anything milder does not hold while one question is still open.
+            return self._unavailable(subject, wallet, problem)
         return ScreeningResult(
             status=status,
             provider=self.name,

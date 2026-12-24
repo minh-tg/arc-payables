@@ -31,7 +31,7 @@ from .domain import (
     units_to_usdc,
 )
 from .ports import AgentRecommendation, CurrencyConverter
-from .risk import effective_limit_units, risk_tier
+from .risk import effective_limit_units, limit_replaces_review, risk_tier
 from .screening import ScreeningResult
 from .settings import Settings
 from .store import canonical_json
@@ -1127,7 +1127,7 @@ class DeterministicPolicy:
         # unclear, and scaling the amount on top would ask for the same risk decision twice.
         # When the operator opts into reduced-limit handling, the screening check below stops
         # requiring a human for the unclear tiers and this check carries the consequence.
-        tier_limited = tier == "medium" and self.settings.screening_medium_tier_handling == "limit"
+        tier_limited = limit_replaces_review(self.settings, screening.status)
         limit_units = (
             effective_limit_units(self.settings, screening.status) if tier_limited else self.settings.max_invoice_units
         )
@@ -1218,11 +1218,7 @@ class DeterministicPolicy:
             detail = screening.reason or "The screening result needs a review."
             if acknowledged:
                 detail += " A reviewer accepted this result."
-            handles_it_with_a_limit = tier_limited and screening.status in {
-                ScreeningStatus.INCONCLUSIVE,
-                ScreeningStatus.UNAVAILABLE,
-            }
-            if handles_it_with_a_limit:
+            if tier_limited:
                 checks.append(
                     PolicyCheck(
                         code,

@@ -5,9 +5,9 @@ shape for a limit. A counterparty whose risk profile is unclear should not be tr
 clean or forbidden; it should be allowed less without a human, which is what actually happens in
 a finance department.
 
-So the tier only ever changes the *automatic* limit. It never grants authority: a flagged or
-unavailable screening still has its own policy check requiring human review, so a reduced limit
-can never turn a review case into an automatic payment.
+So the tier only ever changes the *automatic* limit. A flagged result always keeps its own policy check.
+An unclear or missing result keeps it too, unless the operator set `SCREENING_MEDIUM_TIER_HANDLING=limit`.
+On mainnet a missing result keeps it even then.
 """
 
 from __future__ import annotations
@@ -46,6 +46,18 @@ def effective_limit_units(settings, status) -> int:
     return int(settings.max_invoice_units * factor)
 
 
+def limit_replaces_review(settings, status) -> bool:
+    """True when an unclear screening result gets a lower automatic limit and no reviewer.
+
+    With real money that covers an unclear answer only. When nobody could check the supplier at all, a
+    lower limit would still pay someone who may be on a sanctions list.
+    """
+    if settings.screening_medium_tier_handling != "limit":
+        return False
+    value = str(getattr(status, "value", status)).upper()
+    return value == "INCONCLUSIVE" or (value == "UNAVAILABLE" and settings.arc_network != "mainnet")
+
+
 def is_downgrade(previous_tier: str | None, tier: str) -> bool:
     """True when risk increased, so a caller can record or alert rather than stay quiet."""
     if previous_tier is None:
@@ -73,6 +85,7 @@ __all__ = [
     "effective_limit_units",
     "is_downgrade",
     "is_upgrade",
+    "limit_replaces_review",
     "risk_tier",
     "tier_limit_usdc",
 ]

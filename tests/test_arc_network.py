@@ -141,3 +141,12 @@ def test_mainnet_refuses_simulated_accounting():
     with pytest.raises(ValidationError) as refused:
         _settings(**{**MAINNET, "accounting_provider": "mock"}, payment_provider="local")
     assert "ACCOUNTING_PROVIDER" in str(refused.value)
+
+
+def test_mainnet_refuses_a_simulated_sanctions_check():
+    from mainnet_settings import MAINNET
+
+    with pytest.raises(ValidationError, match="ARC_NETWORK=mainnet needs a real sanctions check"):
+        _settings(**{**MAINNET, "screening_provider": "fixture"}, payment_provider="local")
+    # Without a provider every invoice goes to a person, so that is allowed.
+    assert _settings(**{**MAINNET, "screening_provider": "unavailable"}, payment_provider="local")

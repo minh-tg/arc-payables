@@ -56,7 +56,10 @@ def _screener(payload, *, status_code: int = 200, settings=None, record=None):
 
 def _results(*rows) -> dict:
     return {
-        "responses": {ENTITY_QUERY_KEY: {"status": 200, "results": list(rows), "total": {"value": len(rows)}}},
+        "responses": {
+            ENTITY_QUERY_KEY: {"status": 200, "results": list(rows), "total": {"value": len(rows)}},
+            WALLET_QUERY_KEY: {"status": 200, "results": [], "total": {"value": 0}},
+        },
         "limit": 5,
     }
 
@@ -83,7 +86,7 @@ def _row(**overrides) -> dict:
 
 def test_screening_sends_apikey_header_and_screens_both_entity_and_wallet():
     requests: list[httpx.Request] = []
-    screener = _screener({"responses": {}}, record=requests)
+    screener = _screener(_results(), record=requests)
     screener.screen(SUPPLIER, APPROVED_WALLET)
 
     assert len(requests) == 1
@@ -99,7 +102,7 @@ def test_screening_sends_apikey_header_and_screens_both_entity_and_wallet():
 
 
 def test_screening_reports_clear_when_nothing_matches():
-    result = _screener({"responses": {}}).screen(SUPPLIER, APPROVED_WALLET)
+    result = _screener(_results()).screen(SUPPLIER, APPROVED_WALLET)
     assert result.status == ScreeningStatus.CLEAR
     assert result.clear and result.matches == ()
     assert result.provider == "opensanctions"
@@ -160,12 +163,28 @@ def test_screening_fails_closed_without_an_api_key():
         ({"detail": "unauthorized"}, 401, "HTTP 401"),
         ({"unexpected": True}, 200, "unrecognised response body"),
         ({"responses": {ENTITY_QUERY_KEY: {"status": 422, "results": []}}}, 200, "rejected"),
+        ({"responses": {}}, 200, f"no result for {ENTITY_QUERY_KEY}, {WALLET_QUERY_KEY}"),
+        ({"responses": {ENTITY_QUERY_KEY: {"status": 200, "results": []}}}, 200, f"no result for {WALLET_QUERY_KEY}"),
+        ({"responses": {**_results()["responses"], WALLET_QUERY_KEY: {"status": 200}}}, 200, "no result for"),
     ],
 )
 def test_screening_fails_closed_on_provider_problems(payload, status_code, expected):
     result = _screener(payload, status_code=status_code).screen(SUPPLIER, APPROVED_WALLET)
     assert result.status == ScreeningStatus.UNAVAILABLE
     assert expected in result.reason
+
+
+@pytest.mark.parametrize("wallet_answer", [None, {"status": 422, "results": []}])
+@pytest.mark.parametrize(
+    ("row", "status"),
+    [(_row(), ScreeningStatus.FLAGGED), (_row(match=False, score=0.6), ScreeningStatus.UNAVAILABLE)],
+)
+def test_a_sanctions_hit_counts_although_the_wallet_was_not_answered(wallet_answer, row, status):
+    payload = _results(row)
+    del payload["responses"][WALLET_QUERY_KEY]
+    if wallet_answer:
+        payload["responses"] = {WALLET_QUERY_KEY: wallet_answer, **payload["responses"]}
+    assert _screener(payload).screen(SUPPLIER, APPROVED_WALLET).status == status
 
 
 def test_screening_fails_closed_on_a_transport_error():

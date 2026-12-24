@@ -22,8 +22,8 @@ where payments move real USDC. Read this whole page before you set `ARC_NETWORK=
 
 The service refuses to start on mainnet unless `ARC_MAINNET_ACKNOWLEDGE_UNAUDITED_GUARD=true`, and
 it logs a warning on every start. It also refuses mainnet with `PAYMENT_PROVIDER=mock` or
-`ACCOUNTING_PROVIDER=mock`, in the hosted demo profile, and without individual sign-in
-(`AUTH_MODE=oidc`). Simulated accounting is refused because supplier wallets would then come only
+`ACCOUNTING_PROVIDER=mock`, with the simulated sanctions check (`SCREENING_PROVIDER=fixture`, the
+default), in the hosted demo profile, and without individual sign-in (`AUTH_MODE=oidc`). Simulated accounting is refused because supplier wallets would then come only
 from this database, with no accounting system behind them. Shared API tokens are
 refused because anyone holding them could pay real USDC and no approval would name a person.
 
@@ -67,6 +67,7 @@ reports degraded and alerts fire; nothing is paid.
     ARC_NETWORK=mainnet
     ARC_MAINNET_ACKNOWLEDGE_UNAUDITED_GUARD=true
     AUTH_MODE=oidc                     # plus the OIDC_* settings in docs/identity.md
+    SCREENING_PROVIDER=opensanctions   # plus OPENSANCTIONS_API_KEY; or unavailable, then a person reviews every invoice
     PAYMENT_PROVIDER=circle            # or local
     CIRCLE_GUARD_ADDRESS=<the guard from step 1>
     ```

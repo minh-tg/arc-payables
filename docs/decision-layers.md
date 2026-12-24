@@ -87,4 +87,6 @@ Screening scales authority; it never grants it:
 | `review` (default) | a human must acknowledge it | a human must acknowledge it, and blocked by default |
 | `limit` | payable unattended up to **25%** of the automatic limit | still requires a human |
 
+On mainnet, `limit` covers inconclusive results only. When the check could not run at all, a person has to review the invoice.
+
 `GET /suppliers` reports each counterparty's latest screening, tier, resulting automatic limit and open exposure. The tier is derived once and shared: the advisory layer and the authoritative policy read the same limit, so they cannot disagree about whether an amount is automatic.
