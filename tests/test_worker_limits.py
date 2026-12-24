@@ -104,3 +104,62 @@ def test_a_pass_writes_down_five_invoices_that_came_due(runtime, monkeypatch, an
     step = worker.StepReport(name="intake")
     worker._reconsider(runtime["workflow"], step, 25, waiting)
     assert (getattr(step, count), len(step.detail[listed])) == (7, 5)
+
+
+def _bills(runtime, monkeypatch, names, accepts=lambda _name: False):
+    """A ledger with these open bills, of which the app takes in only some. Returns the names it asked for."""
+    tried = []
+
+    def take_in(external_id, _key):
+        tried.append(external_id)
+        if not accepts(external_id):
+            raise WorkflowError("accounting_read_failed", "no rate for CAD", 409)
+        return replace(runtime["store"].get_invoice(runtime["legitimate_id"]), id=external_id), True
+
+    monkeypatch.setattr(runtime["accounting"], "list_open_payables", lambda: names)
+    monkeypatch.setattr(runtime["workflow"], "import_invoice", take_in)
+    monkeypatch.setattr(runtime["workflow"], "evaluate", lambda *_args, **_kwargs: {})
+    return tried
+
+
+def test_bills_that_are_declined_every_time_do_not_hide_the_ones_after_them(runtime, monkeypatch):
+    names = [f"CAD-{number:03}" for number in range(120)] + ["GOOD"]
+    tried = _bills(runtime, monkeypatch, names, accepts=lambda name: name == "GOOD")
+    steps = [worker._intake(runtime["workflow"], 25) for _ in range(3)]
+    assert tried[:121] == names
+    assert [step.acted for step in steps] == [0, 0, 1]
+    assert steps[0].detail["deferred"] == 71
+    # The third pass went round to the start again and stopped at the same limit.
+    assert len(tried) == 151
+
+
+def test_a_pass_that_tried_every_bill_starts_from_the_front_again(runtime, monkeypatch):
+    tried = _bills(runtime, monkeypatch, ["CAD-1", "CAD-2"])
+    for _ in range(2):
+        worker._intake(runtime["workflow"], 25)
+    assert tried == ["CAD-1", "CAD-2"] * 2
+
+
+@pytest.mark.parametrize(("autopay", "taken_in", "left_for_payments"), [(True, 13, 12), (False, 25, None)])
+def test_a_long_list_of_new_bills_leaves_actions_for_payments(
+    runtime, monkeypatch, autopay, taken_in, left_for_payments
+):
+    _bills(runtime, monkeypatch, [f"NEW-{number}" for number in range(500)], accepts=lambda _name: True)
+    given = []
+    monkeypatch.setattr(
+        worker,
+        "_autopay",
+        lambda _workflow, _invoices, remaining: given.append(remaining) or worker.StepReport(name="autopay"),
+    )
+    report = worker.run_pass(runtime["workflow"], intake=True, autopay=autopay, rescreen=False, max_actions=25)
+    assert next(step for step in report.steps if step.name == "intake").acted == taken_in
+    assert given == ([left_for_payments] if autopay else [])
+
+
+def test_an_invoice_that_came_due_goes_before_new_bills(runtime, monkeypatch):
+    _bills(runtime, monkeypatch, [f"NEW-{number}" for number in range(5)], accepts=lambda _name: True)
+    due = replace(runtime["store"].get_invoice(runtime["legitimate_id"]), due_date=date.today())
+    monkeypatch.setattr(runtime["store"], "list_invoices", lambda: [(due, WorkflowState.WAITING.value)])
+    step = worker._intake(runtime["workflow"], 1)
+    assert [item["invoice_id"] for item in step.detail["reconsidered"]] == [due.id]
+    assert (step.acted, step.detail["deferred"]) == (1, 5)

@@ -291,7 +291,7 @@ def test_discovery_asks_the_ledger_for_what_is_still_owed():
     assert connector.list_open_payables() == ["ACC-PINV-1", "ACC-PINV-2"]
     # A draft, a cancelled invoice or a settled one cannot satisfy this filter.
     assert seen["filters"] == [["docstatus", "=", 1], ["outstanding_amount", ">", 0], ["company", "=", COMPANY]]
-    assert seen["fields"] == ["name"]
+    assert seen["fields"] == ["name", "due_date"]
 
 
 class ErpList:
@@ -328,6 +328,18 @@ def test_every_open_bill_is_found_however_many_there_are(count):
     erp = ErpList(names)
     assert erp.connector().list_open_payables() == names
     assert len(ErpList(names).connector().list_receivables()) == count
+
+
+def test_the_bill_due_first_is_listed_first():
+    due = {"ACC-PINV-1": "2027-03-01", "ACC-PINV-2": None, "ACC-PINV-3": "2026-12-26"}
+
+    def handler(request):
+        if _path(request) == "/api/method/frappe.auth.get_logged_user":
+            return httpx.Response(200, json={"message": "ap-agent@example.test"})
+        return httpx.Response(200, json={"data": [{"name": name, "due_date": day} for name, day in due.items()]})
+
+    connector = FrappeAccountingConnector(_settings(), httpx.Client(transport=httpx.MockTransport(handler)))
+    assert connector.list_open_payables() == ["ACC-PINV-3", "ACC-PINV-1", "ACC-PINV-2"]
 
 
 def test_a_bill_paid_while_the_list_is_read_hides_no_other_bill():

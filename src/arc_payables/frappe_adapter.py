@@ -392,7 +392,10 @@ class FrappeAccountingConnector:
             # One site can hold several companies. Paying another company's bill from this wallet
             # would only fail at writeback, after the money moved.
             filters.append(["company", "=", self.settings.frappe_company])
-        return [str(row["name"]) for row in self.list_every_document("Purchase Invoice", filters, ["name"])]
+        rows = self.list_every_document("Purchase Invoice", filters, ["name", "due_date"])
+        # The worker takes in a limited number per pass, so what is due first comes first.
+        rows.sort(key=lambda row: (str(row.get("due_date") or "9999-12-31"), str(row["name"])))
+        return [str(row["name"]) for row in rows]
 
     def list_receivables(self) -> list[Receivable]:
         """Open Sales Invoices: money customers owe us, expected on the due date.
