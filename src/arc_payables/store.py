@@ -331,6 +331,86 @@ class SQLiteEvidenceStore:
         row = connection.execute("SELECT value FROM deployment_settings WHERE key='payments_stop'").fetchone()
         return json.loads(row["value"]) if row else None
 
+    def contract_history(self, chain_id: int, contract: str) -> dict | None:
+        """How far the payments of a contract were read from the blockchain, or None before the first time."""
+        with self._connect() as connection:
+            row = connection.execute(
+                "SELECT from_block, through_block, through_time, caught_up FROM contract_history "
+                "WHERE chain_id=? AND contract=?",
+                (chain_id, contract.lower()),
+            ).fetchone()
+        return dict(row) if row else None
+
+    def start_contract_history(self, chain_id: int, contract: str, from_block: int) -> None:
+        with self._connect() as connection:
+            connection.execute(
+                "INSERT OR IGNORE INTO contract_history(chain_id,contract,from_block,through_block) VALUES(?,?,?,?)",
+                (chain_id, contract.lower(), from_block, from_block - 1),
+            )
+
+    def extend_contract_history(
+        self, chain_id: int, contract: str, first: int, last: int, logs: list[dict[str, Any]]
+    ) -> None:
+        """Save what the blocks ``first`` to ``last`` contained, together with the fact that they were read."""
+        contract = contract.lower()
+        with self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            try:
+                connection.executemany(
+                    "INSERT OR IGNORE INTO contract_payments"
+                    "(chain_id,contract,transaction_hash,log_index,payment_id,log_json,found_at) VALUES(?,?,?,?,?,?,?)",
+                    [
+                        (
+                            chain_id,
+                            contract,
+                            str(log.get("transactionHash") or "").lower(),
+                            int(str(log.get("logIndex") or "0x0"), 16),
+                            str((log.get("topics") or [])[1:2] and log["topics"][1]).lower(),
+                            json.dumps(log),
+                            utcnow().isoformat(),
+                        )
+                        for log in logs
+                    ],
+                )
+                # Another process can be reading too. The range only grows where it has no gap.
+                connection.execute(
+                    "UPDATE contract_history SET through_block=? "
+                    "WHERE chain_id=? AND contract=? AND through_block<? AND through_block>=?",
+                    (last, chain_id, contract, last, first - 1),
+                )
+                connection.commit()
+            except Exception:
+                connection.rollback()
+                raise
+
+    def finish_contract_history(
+        self, chain_id: int, contract: str, through_block: int, through_time: str | None, caught_up: bool
+    ) -> None:
+        with self._connect() as connection:
+            connection.execute(
+                "UPDATE contract_history SET through_time=COALESCE(?, through_time), caught_up=? "
+                "WHERE chain_id=? AND contract=? AND through_block=?",
+                (through_time, int(caught_up), chain_id, contract.lower(), through_block),
+            )
+
+    def contract_logs(self, chain_id: int, contract: str) -> list[dict[str, Any]]:
+        with self._connect() as connection:
+            rows = connection.execute(
+                "SELECT log_json FROM contract_payments WHERE chain_id=? AND contract=?", (chain_id, contract.lower())
+            ).fetchall()
+        return [json.loads(row["log_json"]) for row in rows]
+
+    def unknown_contract_payments(self, chain_id: int, contract: str | None) -> list[dict[str, Any]]:
+        """Payments the contract made that this database has no record of, not even as an earlier attempt."""
+        with self._connect() as connection:
+            rows = connection.execute(
+                "SELECT transaction_hash, payment_id, found_at FROM contract_payments "
+                "WHERE chain_id=? AND contract=? AND payment_id NOT IN (SELECT lower(payment_id) FROM payments) "
+                "AND payment_id NOT IN (SELECT lower(payment_id) FROM payment_attempts) ORDER BY found_at",
+                (chain_id, (contract or "").lower()),
+            ).fetchall()
+        return [dict(row) for row in rows]
+
     def payments_stop(self) -> dict | None:
         """Who stopped all payments and when, or None while payments are allowed."""
         with self._connect() as connection:

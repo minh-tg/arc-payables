@@ -10,10 +10,11 @@ is how a metrics endpoint becomes a memory leak.
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 from .domain import USDC_SCALE, utcnow
+from .reconcile import unknown_payments
 from .service import APWorkflow
 
 STUCK_CONFIRMATION_STATES = {"UNCERTAIN", "PENDING"}
@@ -125,6 +126,12 @@ def collect(workflow: APWorkflow, *, now: datetime | None = None) -> dict[str, A
         "guard": {k: _usdc(v) for k, v in guard.items()} if guard else None,
         "guard_paused": bool(guard.get("paused")) if guard else None,
         "payments_stop": store.payments_stop(),
+        "unknown_payments": [
+            # New for a day. A contract that was used with another database before has old payments that stay unknown
+            # here, and an alert that never ends is one nobody reads.
+            {**entry, "new": entry["found_at"] >= (now - timedelta(days=1)).isoformat()}
+            for entry in unknown_payments(store, workflow.settings)
+        ],
         "screenings_due": due,
         "screening_oldest_age_seconds": round(max(ages), 3) if ages else 0.0,
         "screenings_known": len(ages),
@@ -249,6 +256,12 @@ def render(snapshot: dict[str, Any]) -> str:
         "Whether someone stopped all payments in this app.",
         "gauge",
         [_line("arc_payables_payments_stopped", 1 if snapshot["payments_stop"] else 0)],
+    )
+    lines += _block(
+        "arc_payables_unknown_payments",
+        "Payments the payment contract made that this app has no record of.",
+        "gauge",
+        [_line("arc_payables_unknown_payments", len(snapshot["unknown_payments"]))],
     )
     lines += _block(
         "arc_payables_screenings_due",

@@ -94,6 +94,17 @@ def evaluate_alerts(
     if stop:
         alerts.append(Alert("payments_stopped", WARNING, "all payments are stopped", {"since": stop["stopped_at"]}))
 
+    unknown = [entry for entry in snapshot.get("unknown_payments") or [] if entry["new"]]
+    if unknown:
+        alerts.append(
+            Alert(
+                "unknown_payments",
+                CRITICAL,
+                f"{len(unknown)} payment(s) on the blockchain are not known to this app",
+                {"count": len(unknown), "transactions": [entry["transaction_hash"] for entry in unknown[:5]]},
+            )
+        )
+
     unconfirmed = int(snapshot.get("payments_uncertain") or 0)
     if unconfirmed:
         alerts.append(

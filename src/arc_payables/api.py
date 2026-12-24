@@ -1041,6 +1041,20 @@ def create_app(
         except ReconciliationUnavailable as exc:
             raise HTTPException(status_code=503, detail={"code": "chain_unreadable", "message": str(exc)}) from exc
 
+    @app.get("/reconciliation/status", tags=["audit"], dependencies=[Depends(require_api_key)])
+    def reconciliation_status() -> dict[str, Any]:
+        """How far the payments on the blockchain were compared. Reads the database, not the blockchain."""
+        from .reconcile import unknown_payments
+        from .verify_arc import provider_view
+
+        guard = provider_view(settings).guard_address
+        history = store.contract_history(settings.network.chain_id, guard) if guard else None
+        return {
+            "compared_through": history["through_time"] if history else None,
+            "caught_up": bool(history and history["caught_up"]),
+            "unknown_payments": len(unknown_payments(store, settings)),
+        }
+
     @app.post("/webhooks/circle", tags=["webhooks"])
     async def circle_webhook(request: Request) -> JSONResponse:
         """Verify a Circle notification and record it. Nothing here confirms or creates a payment.

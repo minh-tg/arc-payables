@@ -85,7 +85,7 @@ Configure [individual OIDC identity](../../docs/identity.md) before exposing ext
 podman-compose -f deploy/arc-payables/docker-compose.yml exec api arc-payables-reconcile
 ```
 
-On a blocking finding, stop unattended spending first (`WORKER_AUTOPAY=false`), preserve the database and the raw logs, and resolve it by hand. Do not edit records to make the report pass. Absence of a settlement is only proof when the search started at block 0; a bounded range reports uncertainty instead. See [docs/production-settlement.md](../../docs/production-settlement.md) for the finding reference and the release gates that a real settlement deployment still needs.
+On a blocking finding, stop unattended spending first (`WORKER_AUTOPAY=false`), preserve the database and the raw logs, and resolve it by hand. Do not edit records to make the report pass. Absence of a settlement is only proof when the contract's whole history was read, which the command does without a range; a bounded range reports uncertainty instead. See [docs/production-settlement.md](../../docs/production-settlement.md) for the finding reference and the release gates that a real settlement deployment still needs.
 
 Useful commands:
 

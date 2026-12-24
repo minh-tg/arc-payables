@@ -215,6 +215,11 @@ ATTENTION: dict[str, dict[str, Any]] = {
     "payments_stopped": _row(
         "All payments are stopped.", "Setup shows who stopped them. An approver can allow them again there."
     ),
+    "unknown_payments": _row(
+        "The contract paid something that this app has no record of.",
+        "Stop all payments under Setup, then press Compare now on the Payments page to see them. It is harmless if "
+        "the contract was used with another database before.",
+    ),
     "guard_paused": _row(
         "The payment contract is paused, so no payment can go through.",
         "If you do not know why, find out who did it. Whoever holds the contract's pause key can end it.",
@@ -276,6 +281,7 @@ STEPS: dict[str, dict[str, Any]] = {
     "autopay": _row("Pays invoices that passed all checks."),
     "rescreen": _row("Checks suppliers against sanctions and risk lists again."),
     "observe": _row("Reads the wallet balance and the payment limits."),
+    "compare": _row("Looks on the blockchain for payments that this app doesn't know."),
 }
 
 #: Why a settled payment is not in the books yet. An adapter can also report a code of its own, and

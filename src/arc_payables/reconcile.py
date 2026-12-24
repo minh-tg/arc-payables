@@ -19,9 +19,13 @@ reconciliation tool that could also fix things would be the wrong tool to point 
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
+import re
 import sys
+import time
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from typing import Any
 
 from eth_abi import decode as abi_decode
@@ -76,6 +80,15 @@ ATTEMPTED_UNCERTAIN_STATES = frozenset({"SUBMITTED", "NEEDS_RECONCILIATION"})
 #: Bound on how much chain history one run will scan. Exceeding it is reported, never hidden.
 MAX_SCAN_BLOCKS = 200_000
 LOG_CHUNK_BLOCKS = 10_000
+#: The newest blocks are compared but not saved as read. A public node is several machines, and one that is a few
+#: seconds behind would answer "nothing" for blocks it does not have yet.
+UNSAVED_TAIL_BLOCKS = 100
+#: How nodes say that they do not keep old state. A plain "internal error" or a limit on requests is not that.
+NO_OLD_STATE = re.compile(r"trie|prun|state|archive|histor|not available", re.IGNORECASE)
+#: Seconds between the tries of one log query. The public node sometimes answers "internal error" once.
+LOG_RETRY_WAITS = (0.5, 1.0)
+#: Seconds the command waits when the node refuses everything, before it gives up.
+CATCH_UP_WAITS = (5, 15, 30, 60)
 #: Seconds one comparison may spend waiting for a node that limits requests. A full search needed about 5.
 RATE_LIMIT_PATIENCE = 30.0
 
@@ -196,7 +209,8 @@ def _fetch_logs(rpc: Any, guard: str, from_block: int, to_block: int) -> list[di
     start = from_block
     while start <= to_block:
         end = min(start + LOG_CHUNK_BLOCKS - 1, to_block)
-        batch = rpc.call(
+        batch = _patient_call(
+            rpc,
             "eth_getLogs",
             [{"address": guard, "topics": [PAYMENT_EXECUTED_TOPIC], "fromBlock": hex(start), "toBlock": hex(end)}],
         )
@@ -205,6 +219,92 @@ def _fetch_logs(rpc: Any, guard: str, from_block: int, to_block: int) -> list[di
         logs.extend(batch)
         start = end + 1
     return logs
+
+
+def _patient_call(rpc: Any, method: str, params: list) -> Any:
+    for wait in LOG_RETRY_WAITS:
+        try:
+            return rpc.call(method, params)
+        except Exception:
+            time.sleep(wait)
+    return rpc.call(method, params)
+
+
+def _creation_block(rpc: Any, guard: str, latest: int) -> int:
+    """The block a contract was created in, found by asking for its code in about 27 blocks.
+
+    A node that does not keep old state answers with an error. Then the search starts at block 0, which takes
+    longer and proves the same. A refused or lost request says nothing about the node, so it is left to the next run.
+    """
+
+    def exists(block: int) -> bool:
+        return len(str(_patient_call(rpc, "eth_getCode", [guard, hex(block)]) or "0x")) > 2
+
+    if not exists(latest):
+        raise ReconciliationUnavailable(f"there is no contract at {guard} on this network")
+    first, last = 0, latest
+    try:
+        while first < last:
+            middle = (first + last) // 2
+            if exists(middle):
+                last = middle
+            else:
+                first = middle + 1
+    except RuntimeError as exc:
+        if not NO_OLD_STATE.search(str(exc)):
+            raise
+        return 0
+    return first
+
+
+def read_history(
+    store: Any, settings: Settings, *, rpc: Any | None = None, max_blocks: int | None = None
+) -> dict[str, Any] | None:
+    """Read the contract's payments on from where the last run stopped, and save them with the progress.
+
+    Reads at most ``max_blocks`` (``MAX_SCAN_BLOCKS`` by default), and less when the node stops answering. Every
+    answered query is saved at once. Fails only when nothing at all could be read. Returns None when payments do not go through a contract.
+    """
+    view = provider_view(settings)
+    guard = view.guard_address
+    if not view.live or not guard:
+        return None
+    rpc = rpc if rpc is not None else RpcClient(view.rpc_url, patience=RATE_LIMIT_PATIENCE)
+    chain_id = int(rpc.call("eth_chainId", []), 16)
+    if chain_id != settings.network.chain_id:
+        raise ReconciliationUnavailable(f"the node is on chain {chain_id}, not on {settings.network.label}")
+    latest = int(rpc.call("eth_blockNumber", []), 16)
+    if store.contract_history(chain_id, guard) is None:
+        store.start_contract_history(chain_id, guard, _creation_block(rpc, guard, latest))
+    first = store.contract_history(chain_id, guard)["through_block"] + 1
+    settled = latest - UNSAVED_TAIL_BLOCKS
+    stop = min(settled, first + (MAX_SCAN_BLOCKS if max_blocks is None else max_blocks) - 1)
+    began = first
+    while first <= stop:
+        last = min(first + LOG_CHUNK_BLOCKS - 1, stop)
+        try:
+            logs = _fetch_logs(rpc, guard, first, last)
+        except Exception:
+            if first == began:
+                raise
+            break  # The public node limits how much one address may ask. The next run goes on from here.
+        store.extend_contract_history(chain_id, guard, first, last, logs)
+        first = last + 1
+    history = store.contract_history(chain_id, guard)
+    through = history["through_block"]
+    at = None
+    if through >= history["from_block"]:
+        # Only for showing the date. Without an answer the earlier date stays, which claims less than was read.
+        with contextlib.suppress(Exception):
+            seconds = _patient_call(rpc, "eth_getBlockByNumber", [hex(through), False])["timestamp"]
+            at = datetime.fromtimestamp(int(str(seconds), 16), UTC).isoformat()
+    store.finish_contract_history(chain_id, guard, through, at, through >= settled)
+    return store.contract_history(chain_id, guard)
+
+
+def unknown_payments(store: Any, settings: Settings) -> list[dict[str, Any]]:
+    """Payments of the configured contract that this app has no record of, from what was read so far."""
+    return store.unknown_contract_payments(settings.network.chain_id, provider_view(settings).guard_address)
 
 
 def _records(store: Any) -> list[dict[str, Any]]:
@@ -319,7 +419,8 @@ def reconcile(
 ) -> Report:
     """Compare recorded authorizations with the guard's settlement log.
 
-    ``from_block``/``to_block`` bound the search and are reported verbatim, because every
+    Without a range this covers the contract's whole history: it continues ``read_history`` and compares
+    everything saved so far plus the newest blocks. ``from_block``/``to_block`` bound the search and are reported verbatim, because every
     conclusion drawn from an absence depends on them.
     """
     view = provider_view(settings)
@@ -332,7 +433,9 @@ def reconcile(
         "to_block": to_block,
         "complete_from_block": from_block,
         "chain_id": None,
+        "compared_through": None,
     }
+    whole_history = from_block is None and to_block is None and lookback_blocks is None
     if not view.live:
         # A mock deployment settles against its own database. Comparing those rows with a chain
         # would manufacture findings, so the honest answer is that there is nothing to reconcile.
@@ -362,6 +465,7 @@ def reconcile(
             ],
         )
 
+    own_client = rpc is None
     rpc = rpc if rpc is not None else RpcClient(view.rpc_url, patience=RATE_LIMIT_PATIENCE)
     try:
         chain_id = int(rpc.call("eth_chainId", []), 16)
@@ -396,13 +500,20 @@ def reconcile(
         )
 
     findings: list[Finding] = []
+    history: dict[str, Any] | None = None
     try:
+        if whole_history:
+            # With a client of its own, because reading can use up all the waiting one client may do.
+            history = read_history(store, settings, rpc=None if own_client else rpc)
         latest = int(rpc.call("eth_blockNumber", []), 16)
         end = latest if to_block is None else int(to_block)
         if lookback_blocks is not None:
             start = max(0, end - int(lookback_blocks))
         elif from_block is not None:
             start = int(from_block)
+        elif history is not None:
+            # Blocks that are not saved yet. More than the cap when the history is still being read.
+            start = history["through_block"] + 1
         else:
             start = 0
         # A range wider than the cap is scanned from the newest end, and the report says so.
@@ -413,7 +524,10 @@ def reconcile(
                 Finding(
                     RANGE_TRUNCATED,
                     REVIEW,
-                    f"the requested range {start}-{end} exceeds the {MAX_SCAN_BLOCKS}-block scan cap; only "
+                    f"the payments are compared up to block {start - 1} and from block {truncated} on. The blocks "
+                    "between them follow with the next automatic runs, or when you run this again"
+                    if history
+                    else f"the requested range {start}-{end} exceeds the {MAX_SCAN_BLOCKS}-block scan cap; only "
                     f"{truncated}-{end} was searched, so an absent event in the older range proves nothing",
                 )
             )
@@ -421,7 +535,33 @@ def reconcile(
         coverage["from_block"] = start
         coverage["to_block"] = end
         coverage["complete_from_block"] = start
-        logs = _fetch_logs(rpc, guard, start, end)
+        newest_read = True
+        try:
+            logs = _fetch_logs(rpc, guard, start, end)
+        except Exception:
+            if history is None or history["through_block"] < history["from_block"]:
+                raise
+            newest_read, logs = False, []
+            coverage["to_block"] = history["through_block"]
+            findings.append(
+                Finding(
+                    RANGE_TRUNCATED,
+                    REVIEW,
+                    f"the node did not answer for the blocks after {history['through_block']}, so only the payments "
+                    "up to there were compared. Try again in a minute",
+                )
+            )
+        if history is not None:
+            if newest_read and start == history["through_block"] + 1:
+                # Nothing can have been paid before the contract existed, so this is the whole chain.
+                coverage["from_block"] = coverage["complete_from_block"] = 0
+            coverage["compared_through"] = history["through_time"]
+            fresh = {(str(log.get("transactionHash")).lower(), log.get("logIndex")) for log in logs}
+            logs += [
+                log
+                for log in store.contract_logs(chain_id, guard)
+                if (str(log.get("transactionHash")).lower(), log.get("logIndex")) not in fresh
+            ]
     except ReconciliationUnavailable:
         raise
     except Exception as exc:
@@ -526,7 +666,15 @@ def reconcile(
     # Absence only proves something when the search provably covers the whole chain. Scanning
     # from a later block leaves an older settlement invisible, so the two conclusions must never
     # be merged into one.
-    coverage_is_complete = coverage.get("complete_from_block") == 0
+    coverage_is_complete = coverage.get("complete_from_block") == 0 and end >= latest
+    searched_until = 0
+    with contextlib.suppress(Exception):
+        searched_until = int(
+            str(
+                _patient_call(rpc, "eth_getBlockByNumber", [hex(max(0, end - UNSAVED_TAIL_BLOCKS)), False])["timestamp"]
+            ),
+            16,
+        )
 
     for record in records:
         payment_id = str(record.get("payment_id") or "")
@@ -559,6 +707,11 @@ def reconcile(
                 )
             continue
 
+        # Until its permit expires, a payment that is not on the chain can still get there. The chain's own clock
+        # counts: a node that stopped yesterday shows nothing of today. So does the part every machine of a public
+        # node has: the payment can be in the newest blocks and missing from this answer.
+        expiry = int(record["permit"].get("expiry") or 0)
+        absence_is_proof = coverage_is_complete and 0 < expiry < searched_until
         claimed = _claimed_settled(record)
         uncertain = str(record["state"]).upper() in ATTEMPTED_UNCERTAIN_STATES
         if not claimed and not uncertain:
@@ -566,7 +719,7 @@ def reconcile(
             # has nothing to reconcile. Saying nothing is the correct output.
             continue
 
-        if record.get("provider_transaction_id") and not coverage_is_complete:
+        if record.get("provider_transaction_id") and not (coverage_is_complete if claimed else absence_is_proof):
             findings.append(
                 Finding(
                     PROVIDER_RESOLUTION_REQUIRED,
@@ -585,10 +738,23 @@ def reconcile(
                     UNRESOLVED_UNCERTAINTY,
                     REVIEW,
                     f"no settlement for {payment_id} was found in blocks {coverage['from_block']}-"
-                    f"{coverage['to_block']}, but the search started after genesis, so this is not proof "
-                    "that it did not settle. Re-run with --from-block 0 to settle the question, or resolve "
+                    f"{coverage['to_block']}, but that is not the whole history, so this is not proof "
+                    "that it did not settle. Re-run without a range to settle the question, or resolve "
                     "it from the recorded transaction, the guard's used() mapping, or the provider. "
                     "Never resend it on this evidence alone.",
+                    invoice_id=record["invoice_id"],
+                    payment_id=payment_id,
+                )
+            )
+            continue
+
+        if not claimed and not absence_is_proof:
+            findings.append(
+                Finding(
+                    UNRESOLVED_UNCERTAINTY,
+                    REVIEW,
+                    f"no settlement for {payment_id} is on the chain yet, but it can still arrive until its "
+                    "permit has expired. Do not pay it another way before that",
                     invoice_id=record["invoice_id"],
                     payment_id=payment_id,
                 )
@@ -714,11 +880,34 @@ def _format(report: Report) -> str:
     return "\n".join(lines)
 
 
+def _catch_up(store: Any, settings: Settings) -> None:
+    """Read the rest of the contract's history. That can take an hour the first time, and seconds after that."""
+    refusals = 0
+    while True:
+        try:
+            history = read_history(store, settings)
+        except Exception as exc:
+            refusals += 1
+            if refusals > len(CATCH_UP_WAITS) or isinstance(exc, ReconciliationUnavailable):
+                # The report that follows says what is missing. What was read so far is saved.
+                print(f"The history could not be read to the end ({type(exc).__name__}).", file=sys.stderr)
+                return
+            time.sleep(CATCH_UP_WAITS[refusals - 1])
+            continue
+        if history is None or history["caught_up"]:
+            return
+        refusals = 0
+        until = history["through_time"] or f"block {history['through_block']}"
+        print(f"Compared up to {until}, reading on", file=sys.stderr)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Compare recorded payments with what the guard settled (read-only, signs nothing)"
     )
-    parser.add_argument("--from-block", type=int, default=None, help="First block to search (default: 0)")
+    parser.add_argument(
+        "--from-block", type=int, default=None, help="First block to search (default: the whole history)"
+    )
     parser.add_argument("--to-block", type=int, default=None, help="Last block to search (default: latest)")
     parser.add_argument("--lookback-blocks", type=int, default=None, help="Search this many blocks back instead")
     parser.add_argument("--json", action="store_true", help="Emit the report as JSON")
@@ -732,6 +921,8 @@ def main(argv: list[str] | None = None) -> int:
     store.initialize()
     try:
         store.check_network(settings.network.name, settings.network.chain_id, settings.network.label)
+        if args.from_block is None and args.to_block is None and args.lookback_blocks is None:
+            _catch_up(store, settings)
         report = reconcile(
             store,
             settings,
