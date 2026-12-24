@@ -81,7 +81,7 @@ a release renames that section to the new version.
 ### Fixed
 
 - **Compare now** failed against the public Arc node, which refuses quick requests in a row. The app now waits and
-  asks again, up to four times. If the blockchain still can't be read, the page says that nothing was compared
+  asks again, for at most 30 seconds in total. If the blockchain still can't be read, the page says that nothing was compared
   instead of showing 0 payments.
 - An invoice could get stuck between two lists of problems. When a new problem appeared after an approval, such as
   a balance below the reserve, accepting it cancelled what the reviewer had accepted before. Both now count as

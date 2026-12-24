@@ -76,6 +76,8 @@ ATTEMPTED_UNCERTAIN_STATES = frozenset({"SUBMITTED", "NEEDS_RECONCILIATION"})
 #: Bound on how much chain history one run will scan. Exceeding it is reported, never hidden.
 MAX_SCAN_BLOCKS = 200_000
 LOG_CHUNK_BLOCKS = 10_000
+#: Seconds one comparison may spend waiting for a node that limits requests. A full search needed about 5.
+RATE_LIMIT_PATIENCE = 30.0
 
 
 @dataclass(frozen=True)
@@ -360,7 +362,7 @@ def reconcile(
             ],
         )
 
-    rpc = rpc if rpc is not None else RpcClient(view.rpc_url)
+    rpc = rpc if rpc is not None else RpcClient(view.rpc_url, patience=RATE_LIMIT_PATIENCE)
     try:
         chain_id = int(rpc.call("eth_chainId", []), 16)
     except Exception as exc:
