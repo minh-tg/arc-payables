@@ -312,7 +312,12 @@ def _screening_group(settings: Any) -> Group:
 def _limits_group(settings: Any) -> Group:
     return Group(
         "Limits",
-        "What can be paid without a reviewer. The payment contract has its own limits.",
+        "What can be paid without a reviewer. The payment contract has its own limits."
+        + (
+            " Without single sign-on, reviewers type their own name, so one person could approve twice."
+            if settings.second_approver_from_usdc is not None and settings.auth_mode != "oidc"
+            else ""
+        ),
         (
             Requirement(
                 "MAX_INVOICE_USDC",
@@ -327,6 +332,13 @@ def _limits_group(settings: Any) -> Group:
                 "No money is kept back.",
                 kind="number",
                 demo_default="2000",
+            ),
+            Requirement(
+                "SECOND_APPROVER_FROM_USDC",
+                "second_approver_from_usdc",
+                "One reviewer is enough for any amount.",
+                kind="number",
+                required=False,
             ),
             Requirement(
                 "PAYMENT_DUE_WINDOW_DAYS",

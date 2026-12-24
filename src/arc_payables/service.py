@@ -35,10 +35,13 @@ from .policy import (
     SCREENING_CHECK_CODES,
     DeterministicPolicy,
     RecordedInvoice,
+    Reviews,
     accounting_source_consistency,
+    approvals_needed,
     invoice_history,
     load_invoice_history,
     reviewable_checks,
+    reviewer_key,
     reviewer_may_clear,
 )
 from .ports import AccountingConnector, AgentRecommendation, DecisionAgent, PaymentProvider, PermitSigner, Settlement
@@ -649,8 +652,18 @@ class APWorkflow:
                 active.append(record)
         return active
 
+    def _reviews(self, invoice: InvoiceRecord, decision: dict[str, Any]) -> Reviews:
+        """The approvals that count towards this stored decision, by the settings in force now."""
+        amount = self.policy.converter.settlement_amount_usdc(invoice.amount_units, invoice.currency)
+        return Reviews.in_force(
+            self._active_approval(invoice.id),
+            decision["evidence_hash"],
+            decision.get("review_hash") or "",
+            approvals_needed(self.settings, amount),
+        )
+
     def approve(self, invoice_id: str, approval: dict[str, Any]) -> dict[str, Any]:
-        self._invoice_or_404(invoice_id)
+        invoice = self._invoice_or_404(invoice_id)
         position = self.store.review_position(invoice_id)
         decision = self._effective_decision(self.store.get_decision(invoice_id), self.store.get_payment(invoice_id))
         if not decision or decision.get("action") != DecisionAction.ESCALATE.value:
@@ -690,6 +703,14 @@ class APWorkflow:
             raise WorkflowError(422, "incomplete_review", f"These still have to be accepted: {', '.join(missing)}.")
         if not approval.get("approved") and supplied:
             raise WorkflowError(422, "invalid_rejection_scope", "A rejection cannot accept problems at the same time.")
+        if approval.get("approved"):
+            reviews = self._reviews(invoice, decision)
+            accepted_by = {reviewer_key(given) for given in reviews.accepted_by(required)}
+            if len(accepted_by) < reviews.needed and reviewer_key(approval) in accepted_by:
+                # Counting it would change nothing, and the audit trail would read as if two had approved.
+                raise WorkflowError(
+                    409, "second_approver_needed", "You already approved this. A second person has to approve it too."
+                )
         record = {
             "reviewer": approval["reviewer"],
             "approved": bool(approval["approved"]),
@@ -1844,6 +1865,7 @@ class APWorkflow:
             # first. An invoice that is not due yet only waits, exactly as the policy treats it.
             blocking = _beyond_approval(current)
             if to_review and not blocking:
+                reviews = self._reviews(self._invoice_or_404(invoice_id), decision)
                 return [
                     {
                         "action": "review",
@@ -1852,6 +1874,11 @@ class APWorkflow:
                         "reason": "A human must acknowledge each listed exception.",
                         "requires_human_token": True,
                         "acknowledged_checks": to_review,
+                        "approvals_needed": reviews.needed,
+                        "approved_by": [
+                            (given.get("reviewer_identity") or {}).get("subject") or given["reviewer"]
+                            for given in reviews.accepted_by(set(to_review))
+                        ],
                         "note": "A reviewer cannot change the payment destination.",
                     }
                 ]
