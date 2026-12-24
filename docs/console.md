@@ -40,11 +40,11 @@ credentials belong in the environment and in mode-600 files, not in a page reach
 API key. The Setup view reports a secret as set or missing and never in full, and shows a URL as its
 host with the path removed, because the RPC endpoints shipped with this project carry a token there.
 
-The look is a light neutral canvas with a dark theme beside it, one accent, semantic status colours
-that always carry a label as well as a colour, monospaced identifiers and amounts, and tables that
-reflow into labelled rows on a narrow screen rather than shrinking. The design system was prototyped
-in OpenDesign and ported into the console's own static files: no framework, no build step, and no
-external asset.
+The pages are white, or dark if you choose the dark theme, with one typeface and one blue. A coloured
+box marks what to do next: red is blocked, yellow needs a decision, green is ready to pay. Every status
+colour also has a label. Addresses and hashes are monospaced. On a phone each table row becomes a list
+of labelled values. **Invoices** has tabs for all, to do, ready to pay and paid. The files are plain
+HTML, CSS and JavaScript served by the service: no framework, no build step and no external asset.
 
 **The guided view.** A reader may never have held a stablecoin, so a new session opens with the
 explanations switched on: a plain-language introduction to a view, the suggested next move against

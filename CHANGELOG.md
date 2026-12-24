@@ -56,6 +56,9 @@ a release renames that section to the new version.
 - The invoice page puts your next action at the top, above the case and the evidence, and the
   approval form directly under the case it answers. An empty Invoices page explains how invoices
   arrive instead of showing three empty tables.
+- The console has a new look: white pages, one typeface, fewer boxes, and the everyday pages first in the menu.
+  **Invoices** has tabs for all, to do, ready to pay and paid. A blocked invoice starts with what to fix and the
+  button for it. The message to the record owner, all checks and the history open on a click.
 - The console, the check results, the alerts and the error messages are rewritten in plain words. The pages are
   now called Overview, Invoices, Needs attention, Payments, Cash and suppliers, History, Automation and Setup,
   and **Evaluate** is now **Run checks**. Addresses, API fields and codes are unchanged. Scripts that compare
