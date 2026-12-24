@@ -358,3 +358,54 @@ def test_check_paymaster_refuses_a_node_that_is_not_arc_testnet():
         )
     assert result.returncode == 3, result.stdout + result.stderr
     assert "not Arc Testnet" in result.stdout
+
+
+def _limited_node(monkeypatch, refusals, patience=30.0):
+    """A node that answers 429 ``refusals`` times and then answers. Returns the client, requests and waits."""
+    seen, waits = [], []
+    monkeypatch.setattr("arc_payables.verify_arc.time.sleep", waits.append)
+
+    def handler(request):
+        seen.append(request.content)
+        if len(seen) <= refusals:
+            return httpx.Response(429)
+        return httpx.Response(200, json={"jsonrpc": "2.0", "id": 1, "result": "0x1"})
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    return RpcClient("https://rpc.invalid", client, patience=patience), seen, waits
+
+
+def test_a_read_the_node_refuses_for_now_is_asked_again(monkeypatch):
+    rpc, seen, waits = _limited_node(monkeypatch, refusals=2)
+    assert rpc.call("eth_getLogs", []) == "0x1"
+    assert len(seen) == 3 and len(set(seen)) == 1
+    assert waits == [0.5, 1.0]
+
+
+def test_a_node_that_keeps_refusing_is_still_an_error(monkeypatch):
+    rpc, seen, waits = _limited_node(monkeypatch, refusals=99)
+    with pytest.raises(httpx.HTTPStatusError):
+        rpc.call("eth_getLogs", [])
+    assert len(seen) == 5 and sum(waits) == 7.5
+
+
+def test_a_refused_transaction_is_never_sent_again(monkeypatch):
+    rpc, seen, waits = _limited_node(monkeypatch, refusals=1)
+    with pytest.raises(httpx.HTTPStatusError):
+        rpc.call("eth_sendRawTransaction", ["0x00"])
+    assert len(seen) == 1 and waits == []
+
+
+def test_the_waiting_is_limited_for_the_whole_run_and_not_per_call(monkeypatch):
+    rpc, seen, waits = _limited_node(monkeypatch, refusals=10_000)
+    for _ in range(100):
+        with pytest.raises(httpx.HTTPStatusError):
+            rpc.call("eth_getTransactionReceipt", ["0x00"])
+    assert sum(waits) <= 30.0
+
+
+def test_a_client_waits_only_when_it_is_told_to(monkeypatch):
+    rpc, seen, waits = _limited_node(monkeypatch, refusals=1, patience=0.0)
+    with pytest.raises(httpx.HTTPStatusError):
+        rpc.call("eth_getLogs", [])
+    assert len(seen) == 1 and waits == []

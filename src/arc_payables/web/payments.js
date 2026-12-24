@@ -31,9 +31,13 @@ function reconciliationPanel() {
 export function reconciliationResult(report) {
   const coverage = report.coverage || {};
   const fromBlock = coverage.complete_from_block;
-  const searched = fromBlock === 0
-    ? 'the whole blockchain history'
-    : 'only part of the blockchain history, so a missing payment may still exist';
+  // After a failed read nothing was compared, and a count of 0 would look like a result.
+  const count = (value) => (coverage.error ? 'not compared' : String(value));
+  const searched = coverage.error
+    ? 'the blockchain could not be read, try again in a minute'
+    : fromBlock === 0
+      ? 'the whole blockchain history'
+      : 'only part of the blockchain history, so a missing payment may still exist';
   const summary = report.blocking
     ? badge(`${report.blocking} ${report.blocking === 1 ? 'problem' : 'problems'}`, 'bad')
     : report.review
@@ -44,8 +48,8 @@ export function reconciliationResult(report) {
     { class: 'facts' },
     h('dt', {}, 'Provider'), h('dd', {}, coverage.provider || '—'),
     h('dt', {}, 'Contract'), h('dd', { class: 'mono' }, coverage.guard_address || '—'),
-    h('dt', {}, 'Payments here'), h('dd', {}, String(report.records)),
-    h('dt', {}, 'Payments on the blockchain'), h('dd', {}, String(report.observations)),
+    h('dt', {}, 'Payments here'), h('dd', {}, count(report.records)),
+    h('dt', {}, 'Payments on the blockchain'), h('dd', {}, count(report.observations)),
     h('dt', {}, 'Searched'), h('dd', {}, searched),
   );
   const findingRows = (report.findings || []).map((item) =>

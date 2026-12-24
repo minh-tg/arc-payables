@@ -693,7 +693,7 @@ def test_the_cli_compares_a_signed_history_without_any_key(tmp_path, monkeypatch
         permit_signing_private_key=None,
     )
     monkeypatch.setattr(reconcile_module, "get_settings", lambda: settings)
-    monkeypatch.setattr(reconcile_module, "RpcClient", lambda _url: StubRpc(logs=[_log(payment)]))
+    monkeypatch.setattr(reconcile_module, "RpcClient", lambda _url, **_: StubRpc(logs=[_log(payment)]))
     entries = len(store.events(invoice_id))
 
     assert reconcile_module.main([]) == 0
@@ -794,3 +794,21 @@ def test_a_testnet_record_on_a_mainnet_deployment_is_a_chain_mismatch(tmp_path):
     report = reconcile(store, _settings(tmp_path, **MAINNET), rpc=StubRpc(chain_id=5_042, logs=[_log(payment)]))
 
     assert CHAIN_ID_MISMATCH in _kinds(report)
+
+
+def test_the_comparison_waits_for_a_node_that_limits_requests(tmp_path, monkeypatch):
+    """The public Arc node refuses quick requests in a row, and one refusal used to fail the whole run."""
+    asked = []
+
+    class Client:
+        def __init__(self, url, *, patience=0.0):
+            asked.append(patience)
+
+        def call(self, method, params):
+            raise RuntimeError("stop here")
+
+    monkeypatch.setattr(reconcile_module, "RpcClient", Client)
+    settings = _settings(tmp_path)
+    reconcile_module.reconcile(SQLiteEvidenceStore(settings.database_path), settings)
+    assert asked == [reconcile_module.RATE_LIMIT_PATIENCE]
+    assert 10 <= asked[0] <= 60
