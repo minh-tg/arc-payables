@@ -19,3 +19,11 @@ updates:
     directory: "/deploy/erpnext"
     schedule:
       interval: weekly
+    # The test site runs ERPNext 15 with the database and Redis versions it was tested with.
+    ignore:
+      - dependency-name: "frappe/erpnext"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "mariadb"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      - dependency-name: "redis"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
