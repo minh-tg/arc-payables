@@ -75,7 +75,8 @@ async function loadInvoices({ count, total }) {
 const TO_DO = ['RECEIVED', 'EVIDENCE_CHECKING', 'ELIGIBLE', 'HELD', 'ESCALATED', 'ERP_PENDING', 'FAILED', 'NEEDS_RECONCILIATION'];
 const TABS = [
   ['all', 'All', () => true],
-  ['todo', 'To do', ({ state, rejected }) => !rejected && TO_DO.includes(state)],
+  // A rejection does not settle a payment that already exists: it still has to be checked or booked.
+  ['todo', 'To do', ({ state, rejected, payment }) => (!rejected || (payment && payment.state !== 'FAILED')) && TO_DO.includes(state)],
   ['ready', 'Ready to pay', ({ state, rejected }) => !rejected && state === 'ELIGIBLE'],
   ['paid', 'Paid', ({ state }) => ['CONFIRMED', 'ERP_PENDING', 'ERP_RECORDED'].includes(state)],
 ];
@@ -146,7 +147,7 @@ async function renderQueue(root) {
   const invoiceRow = ({ invoice, state, payment, rejected }) =>
     h(
       'tr',
-      { 'data-tabs': tabsOf({ state, rejected }).join(' ') },
+      { 'data-tabs': tabsOf({ state, rejected, payment }).join(' ') },
       h(
         'td',
         {},

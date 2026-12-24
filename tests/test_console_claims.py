@@ -114,7 +114,7 @@ def test_each_invoice_tab_lists_what_its_name_says(tmp_path):
         tmp_path,
         """
 const { tabsOf } = await import('./queue.js');
-const tabs = (state, rejected = false) => tabsOf({state, rejected}).join(' ');
+const tabs = (state, rejected = false, payment = null) => tabsOf({state, rejected, payment}).join(' ');
 assert.equal(tabs('ELIGIBLE'), 'all todo ready');
 assert.equal(tabs('ESCALATED'), 'all todo');
 assert.equal(tabs('ERP_RECORDED'), 'all paid');
@@ -122,5 +122,8 @@ assert.equal(tabs('ERP_PENDING'), 'all todo paid', 'paid, and someone still has 
 assert.equal(tabs('NEEDS_RECONCILIATION'), 'all todo', 'an unclear payment is not listed as paid');
 assert.equal(tabs('FAILED'), 'all todo');
 assert.equal(tabs('ELIGIBLE', true), 'all', 'a rejected invoice is not ready to pay');
+assert.equal(tabs('NEEDS_RECONCILIATION', true, {state: 'NEEDS_RECONCILIATION'}), 'all todo', 'its payment is still open');
+assert.equal(tabs('ERP_PENDING', true, {state: 'CONFIRMED'}), 'all todo paid', 'its payment is still not booked');
+assert.equal(tabs('FAILED', true, {state: 'FAILED'}), 'all');
 """,
     )
