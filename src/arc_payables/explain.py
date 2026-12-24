@@ -126,6 +126,15 @@ CHECKS: dict[str, dict[str, Any]] = {
         "Check the connection to the screening provider and run the checks again, or have a reviewer decide.",
     ),
     "amount_limit": _row("Larger amounts need a reviewer.", "Have a reviewer accept the amount."),
+    "supplier_week_limit": _row(
+        "Only so much may go to one supplier in 7 days without a reviewer. A large bill split into small ones "
+        "would otherwise go through.",
+        "Look at the other payments to this supplier. Then a reviewer can accept this.",
+    ),
+    "day_limit": _row(
+        "Only so much may go out in 24 hours without a reviewer.",
+        "Look at what was paid since yesterday. Then a reviewer can accept this.",
+    ),
     "cash_reserve": _row(
         "The payment must not use up the reserve.", "Wait for more money, or have a reviewer accept it."
     ),

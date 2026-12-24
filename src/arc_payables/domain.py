@@ -325,6 +325,18 @@ class SettledPayment:
 
 
 @dataclass(frozen=True)
+class RecentPayment:
+    """One payment that was sent or can still go out, for the limits on a supplier and a day."""
+
+    supplier_id: str
+    recipient: str | None
+    amount_units: int
+    at: datetime
+    reviewed: bool
+    """A reviewer accepted the invoice, so the amount did not go out unseen."""
+
+
+@dataclass(frozen=True)
 class InvoiceHistory:
     """Other recorded invoices and this supplier's settlements, read before evaluation.
 
@@ -336,6 +348,7 @@ class InvoiceHistory:
     other_invoices: tuple[InvoiceRecord, ...] = ()
     settled_payments: tuple[SettledPayment, ...] = ()
     other_invoice_states: tuple[tuple[str, str], ...] = ()
+    recent_payments: tuple[RecentPayment, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -379,6 +392,8 @@ class Decision:
     audit; it has no authority over the decision itself."""
     review_hash: str = ""
     """The evidence hash without the treasury balance. A human approval is bound to this."""
+    approvals_needed: int = 1
+    """How many different reviewers it takes, counting what the supplier already got this week."""
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -391,6 +406,7 @@ class Decision:
             "policy_checks": [asdict(check) for check in self.checks],
             "evidence_hash": self.evidence_hash,
             "review_hash": self.review_hash,
+            "approvals_needed": self.approvals_needed,
             "policy_version": self.policy_version,
             "evaluated_at": self.evaluated_at.isoformat(),
             "advisory": self.advisory,

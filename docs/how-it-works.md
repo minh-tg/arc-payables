@@ -90,6 +90,22 @@ movements and pauses against those caps, and checks after every call that the ep
 within its cap, that the per-recipient figures still sum to the epoch figure, that budget consumed
 matches what actually settled, and that nothing settled while paused.
 
+## Limits without a reviewer
+
+| Setting | What may go out without a reviewer | Empty means |
+| --- | --- | --- |
+| `MAX_INVOICE_USDC` | one invoice | 1,000 USDC |
+| `MAX_SUPPLIER_WEEK_USDC` | one supplier in 7 days | the same as `MAX_INVOICE_USDC` |
+| `MAX_DAY_USDC` | everyone in 24 hours | five times `MAX_INVOICE_USDC` |
+
+The last two stop a large bill from being paid as several small ones. Above them, the invoice waits for a
+reviewer. Payments that a reviewer accepted don't count, failed ones don't either, and ones with an unclear
+result do. Suppliers are matched by their record and by their wallet. An invoice counts once it is due, and one that
+waits because of these limits goes on by itself when there is room again. Set the same values for the API and the
+worker. These limits are part of the app. The guard's own caps are enforced by the contract.
+
+## Pausing the contract
+
 The guard also has a pause control, held by an address given at deployment. It exists so an incident
 can be stopped without deploying a new guard. The pauser can only stop and resume payments: it cannot
 move tokens, redirect a payment, or raise a cap. Point it at a burn address if no pause authority is

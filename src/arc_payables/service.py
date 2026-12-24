@@ -70,8 +70,9 @@ WITHHELD_CHECKS_FAILED = "WITHHELD_CHECKS_FAILED"
 WITHHELD_REJECTED = "WITHHELD_REJECTED"
 WITHHELD_STOPPED = "WITHHELD_STOPPED"
 #: Checks an unsent payment does not have to pass again. When to pay was settled when it was authorized,
-#: and so was the reserve, with this payment's amount counted.
-NOT_ASKED_BEFORE_A_RESEND = {"payment_timing", "cash_reserve", "treasury_fresh"}
+#: and so were the reserve and the limits on a supplier and a day, with this payment's amount counted.
+RECENT_LIMITS = {"supplier_week_limit", "day_limit"}
+NOT_ASKED_BEFORE_A_RESEND = {"payment_timing", "cash_reserve", "treasury_fresh"} | RECENT_LIMITS
 _WITHHELD_OUTLOOK = (
     " No transaction was found for it, but one sent earlier can still arrive. Do not pay it another way "
     "until this payment has expired."
@@ -503,6 +504,19 @@ class APWorkflow:
         ]
         return list(dict.fromkeys(due))
 
+    def _recent_limit_has_room(self, invoice: InvoiceRecord, stored: dict | None, context: dict[str, Any]) -> bool:
+        """Whether a limit on recent payments that stopped this invoice no longer does.
+
+        Time passes and settings change without any change in the evidence.
+        """
+        failed = {check["code"] for check in (stored or {}).get("policy_checks", []) if not check["passed"]}
+        stopped_by = failed & RECENT_LIMITS
+        if not stopped_by:
+            return False
+        neutral = AgentRecommendation(DecisionAction.ESCALATE.value, "Only the limits are asked.", ())
+        now = self._decide(invoice, context, neutral, self._active_approval(invoice.id) or [])
+        return any(check.passed for check in now.checks if check.code in stopped_by)
+
     def _case_lags(self, invoice_id: str, decision: dict[str, Any]) -> bool:
         """Whether a recorded match nobody may accept is missing from an unpaid invoice's open case."""
         if decision.get("action") == DecisionAction.PAY_NOW.value or not _match_stands(decision["policy_checks"]):
@@ -581,6 +595,7 @@ class APWorkflow:
                 "The accounting data or the balance could not be read. The invoice stays on hold.",
             ) from exc
         fingerprint = compute_evidence_hash(invoice, context["accounting"], context["treasury"], context["screening"])
+        due = due or self._recent_limit_has_room(invoice, stored, context)
         if not due and case is not None and fingerprint == case["fingerprint"]:
             self.store.set_case_checked(invoice_id)
             decision = self.store.get_decision(invoice_id) or {}
@@ -665,7 +680,10 @@ class APWorkflow:
             self._active_approval(invoice.id),
             decision["evidence_hash"],
             decision.get("review_hash") or "",
-            approvals_needed(self.settings, amount),
+            # The decision also counted what the supplier got this week. Turning the rule off ends that too.
+            max(approvals_needed(self.settings, amount), decision.get("approvals_needed", 1))
+            if self.settings.second_approver_from_units is not None
+            else 1,
         )
 
     def approve(self, invoice_id: str, approval: dict[str, Any]) -> dict[str, Any]:
@@ -1027,6 +1045,8 @@ class APWorkflow:
             "erp_status": "PENDING",
             "decision_evidence_hash": fresh_decision.evidence_hash,
             "authorized_at": utcnow().isoformat(),
+            # Payments a reviewer accepted do not count towards the limits on a supplier and a day.
+            "reviewed": bool((given := self._reviews(invoice, fresh_decision.to_dict())).records and given.complete),
             # Who or what authorized this payment: the signed-in person, the credential mode, the
             # worker, or the operator who ran the command. Recorded on the payment and its event.
             "authorized_by": (
@@ -1325,10 +1345,16 @@ class APWorkflow:
             decision = self._decide(invoice, context, neutral, approvals)
         except Exception:
             return WITHHELD_CHECK_UNAVAILABLE
-        failed = {check.code for check in decision.checks if not check.passed} - NOT_ASKED_BEFORE_A_RESEND
+        all_failed = {check.code for check in decision.checks if not check.passed}
+        failed = all_failed - NOT_ASKED_BEFORE_A_RESEND
         unclear = context["screening"].status != ScreeningStatus.CLEAR
-        # An unclear result can be handled by a lower automatic limit instead of a reviewer.
-        if failed & set(SCREENING_CHECK_CODES.values()) or (unclear and "amount_limit" in failed):
+        # An unclear result can be handled by lower automatic limits instead of a reviewer.
+        lower_week_limit = self._screening_handled_by_limit(context["screening"])
+        if (
+            failed & set(SCREENING_CHECK_CODES.values())
+            or (unclear and "amount_limit" in failed)
+            or (lower_week_limit and "supplier_week_limit" in all_failed)
+        ):
             unavailable = context["screening"].status == ScreeningStatus.UNAVAILABLE
             return WITHHELD_CHECK_UNAVAILABLE if unavailable else WITHHELD_SCREENING
         # These follow from a new wallet: the record changed, and the invoice still names the old address.
