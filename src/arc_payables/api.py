@@ -33,6 +33,7 @@ from .forecast import build_forecast
 from .metrics import collect, render
 from .monitoring import rescreen_suppliers, supplier_risk_overview
 from .prioritisation import PaymentPrioritiser
+from .request_limit import RequestSizeLimit
 from .runtime import build_workflow
 from .service import WorkflowError
 from .settings import Settings, get_settings
@@ -285,6 +286,9 @@ def create_app(
     oidc = OIDCAuth(settings, store, oidc_client) if settings.auth_mode == "oidc" else None
     app.state.identity_auth = oidc
     mount_auth(app, oidc, settings.auth_mode if demo_allowed or settings.auth_mode != "demo" else "identity_required")
+
+    # Added before the header policy below, which makes that one the outer layer: a refusal gets its headers too.
+    app.add_middleware(RequestSizeLimit)
 
     @app.middleware("http")
     async def identity_cache_policy(request: Request, call_next):
