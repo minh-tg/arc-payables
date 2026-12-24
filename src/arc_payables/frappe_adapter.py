@@ -237,9 +237,7 @@ class FrappeAccountingConnector:
             page = self.list_documents(doctype, [*filters, *after], fields, limit=PAGE_SIZE, order_by="name asc")
             names = [str(row["name"]) for row in page if row.get("name")]
             if found.keys() & set(names):
-                raise FrappeAdapterError(
-                    None, f"the {doctype} list repeated a page, so it could not be read to the end"
-                )
+                raise FrappeAdapterError(None, f"reading every {doctype} (the same page came twice)")
             found.update(zip(names, (row for row in page if row.get("name")), strict=True))
             if len(page) < PAGE_SIZE or not names:
                 return list(found.values())

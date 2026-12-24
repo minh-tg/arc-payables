@@ -95,7 +95,8 @@ a release renames that section to the new version.
   asks again, for at most 30 seconds in total. If the blockchain still can't be read, the page says that nothing was compared
   instead of showing 0 payments.
 - The forecast counted open customer invoices of every company in ERPNext. It now counts only those of
-  `FRAPPE_COMPANY`.
+  `FRAPPE_COMPANY`. **Load from accounting** also removes invoices from the list that ERPNext no longer reports as
+  open.
 - The app read only the first 200 open bills and customer invoices from ERPNext and did not say that there were
   more. It now reads all of them, 200 at a time. The worker takes in the bills that are due first, and with
   `WORKER_AUTOPAY` on it keeps half of its actions for payments.

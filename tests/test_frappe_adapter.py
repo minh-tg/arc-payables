@@ -358,7 +358,7 @@ def test_a_list_that_repeats_a_page_is_an_error_and_not_endless():
         return httpx.Response(200, json={"data": [{"name": f"ACC-PINV-{number:05}"} for number in range(200)]})
 
     connector = FrappeAccountingConnector(_settings(), httpx.Client(transport=httpx.MockTransport(same_page)))
-    with pytest.raises(FrappeAdapterError, match="could not be read to the end"):
+    with pytest.raises(FrappeAdapterError, match="reading every Purchase Invoice .the same page came twice. failed"):
         connector.list_open_payables()
 
 

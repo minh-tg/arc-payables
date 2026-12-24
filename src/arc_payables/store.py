@@ -1807,6 +1807,15 @@ class SQLiteEvidenceStore:
             ).fetchall()
         return [dict(row) for row in rows]
 
+    def drop_open_receivables_except(self, external_ids: list[str]) -> int:
+        """Forget open inflows the accounting system no longer reports, such as paid ones. Returns how many."""
+        kept = set(external_ids)
+        with self._connect() as connection:
+            rows = connection.execute("SELECT external_id FROM receivables WHERE collected_at IS NULL").fetchall()
+            gone = [(row["external_id"],) for row in rows if row["external_id"] not in kept]
+            connection.executemany("DELETE FROM receivables WHERE external_id=? AND collected_at IS NULL", gone)
+        return len(gone)
+
     def mark_receivable_collected(self, external_id: str, collected_at: str | None = None) -> bool:
         """Stop counting an inflow once the money has arrived. Returns whether it existed."""
         with self._connect() as connection:

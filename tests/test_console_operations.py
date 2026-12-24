@@ -15,6 +15,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+from arc_payables import receivables_cli
 from arc_payables.api import create_app
 from arc_payables.auth import MUTATIONS
 from arc_payables.ports import Receivable
@@ -182,6 +183,34 @@ def test_receivables_sync_is_idempotent_and_collection_stops_counting_them(tmp_p
     assert client.post("/receivables/SINV-1/collect", headers=KEY).json() == {"collected": "SINV-1"}
     assert [row["external_id"] for row in client.get("/receivables", headers=KEY).json()["receivables"]] == ["SINV-2"]
     assert client.post("/receivables/SINV-1/collect", headers=KEY).status_code == 404
+
+
+@pytest.mark.parametrize("load", ["api", "command"])
+def test_loading_again_removes_invoices_that_are_no_longer_reported(tmp_path, monkeypatch, load):
+    """They were paid meanwhile, or belong to another company that an older version still loaded."""
+    client, app = _app(tmp_path)
+    accounting, store = app.state.workflow.accounting, app.state.store
+    invoices = [_receivable(f"SINV-{number}", 1_000_000, date(2026, 10, 20)) for number in (1, 2, 3)]
+    monkeypatch.setattr(accounting, "list_receivables", lambda: invoices)
+    client.post("/receivables/sync", headers=KEY)
+    client.post("/receivables/SINV-3/collect", headers=KEY)
+    invoices[:] = invoices[:1]
+    if load == "api":
+        client.post("/receivables/sync", headers=KEY)
+    else:
+        monkeypatch.setattr(receivables_cli, "create_app", lambda settings: app)
+        monkeypatch.setattr("sys.argv", ["arc-payables-receivables"])
+        with pytest.raises(SystemExit):
+            receivables_cli.main()
+    assert [row["external_id"] for row in store.list_open_receivables()] == ["SINV-1"]
+    # One marked as received by hand is history and stays.
+    with store._connect() as connection:
+        assert connection.execute("SELECT COUNT(*) FROM receivables").fetchone()[0] == 2
+    # A connector that is not set up yet reports nothing, which says nothing about the invoices.
+    invoices.clear()
+    monkeypatch.setattr(accounting, "configured", False, raising=False)
+    client.post("/receivables/sync", headers=KEY)
+    assert len(store.list_open_receivables()) == 1
 
 
 def test_an_unreadable_accounting_system_records_nothing(tmp_path, monkeypatch):
