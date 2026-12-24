@@ -44,8 +44,8 @@ challenged two factors. Validate the IdP policy before any real deployment.
 
 Use TLS at the canonical console origin; the reverse proxy forwards that origin unchanged.
 No CORS credentials or wildcard redirect origins are supported. API/worker remain private single-host
-services. `ENVIRONMENT=production` requires OIDC and forbids insecure loopback exceptions; it does
-**not** enable mainnet or declare the other production controls complete.
+services. `ENVIRONMENT=production` requires OIDC, refuses simulated payments, accounting and sanctions
+checks, and forbids insecure loopback exceptions; it does **not** enable mainnet or declare the other production controls complete.
 `OIDC_ALLOW_INSECURE_LOCALHOST=true` is only for explicit non-production loopback fixtures.
 
 ## Roles and attribution

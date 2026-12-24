@@ -61,6 +61,13 @@ def _env_flag(value: str | None) -> bool:
     return str(value or "").strip().lower() in {"1", "true", "yes", "on"}
 
 
+#: Said after "Production" and "ARC_NETWORK=mainnet". The fixture answers from a list in the demo data.
+_SCREENING_REQUIRED = (
+    "needs a real sanctions check. Set SCREENING_PROVIDER=opensanctions, or SCREENING_PROVIDER=unavailable to have a "
+    "person review every invoice; fixture only simulates the check."
+)
+
+
 def _hosted_violation(values: dict[str, object]) -> str | None:
     """The first reason the hosted profile cannot start, or None. Never names a value."""
     if not values.get("hosted_demo"):
@@ -231,6 +238,12 @@ class Settings(BaseSettings):
                 raise ValueError(
                     "Production requires PERMIT_SIGNING_ADDRESS so a wrong policy key is refused at start-up."
                 )
+            if self.payment_provider == "mock":
+                raise ValueError("Production requires PAYMENT_PROVIDER=circle or local; mock only simulates payments.")
+            if self.accounting_provider == "mock":
+                raise ValueError("Production requires a real ACCOUNTING_PROVIDER; mock only simulates the books.")
+            if self.screening_provider == "fixture":
+                raise ValueError(f"Production {_SCREENING_REQUIRED}")
         if self.auth_mode == "testnet_tokens" and self.environment.strip().lower() not in {
             "local",
             "test",
@@ -335,6 +348,8 @@ class Settings(BaseSettings):
                 raise ValueError(
                     "ARC_NETWORK=mainnet needs a real ACCOUNTING_PROVIDER; mock accounting is testnet only."
                 )
+            if self.screening_provider == "fixture":
+                raise ValueError(f"ARC_NETWORK=mainnet {_SCREENING_REQUIRED}")
             if self.auth_mode != "oidc":
                 # Shared tokens let anyone holding them pay real USDC, and no approval would name a
                 # person. Individual sign-in with MFA is required; a hardware signing key is not.

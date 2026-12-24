@@ -1962,25 +1962,17 @@ class APWorkflow:
 
     def _automatic_limit_units(self, screening) -> int:
         """The automatic limit for this counterparty's risk tier, shared with the policy."""
-        from .risk import effective_limit_units, risk_tier
+        from .risk import effective_limit_units, limit_replaces_review
 
-        tier_limited = (
-            risk_tier(screening.status) == "medium" and self.settings.screening_medium_tier_handling == "limit"
-        )
-        return (
-            effective_limit_units(self.settings, screening.status) if tier_limited else self.settings.max_invoice_units
-        )
+        if limit_replaces_review(self.settings, screening.status):
+            return effective_limit_units(self.settings, screening.status)
+        return self.settings.max_invoice_units
 
     def _screening_handled_by_limit(self, screening) -> bool:
         """True when an unclear screening result is handled by a reduced limit, not a reviewer."""
-        from .domain import ScreeningStatus
-        from .risk import risk_tier
+        from .risk import limit_replaces_review
 
-        return bool(
-            self.settings.screening_medium_tier_handling == "limit"
-            and risk_tier(screening.status) == "medium"
-            and screening.status in {ScreeningStatus.INCONCLUSIVE, ScreeningStatus.UNAVAILABLE}
-        )
+        return limit_replaces_review(self.settings, screening.status)
 
     def _agent_context(self, invoice: InvoiceRecord, context: dict[str, Any]) -> dict[str, Any]:
         return {
