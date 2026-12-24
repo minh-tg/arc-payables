@@ -327,6 +327,20 @@ def _limits_group(settings: Any) -> Group:
                 demo_default="1000",
             ),
             Requirement(
+                "MAX_SUPPLIER_WEEK_USDC",
+                "max_supplier_week_usdc",
+                "One supplier gets at most MAX_INVOICE_USDC in 7 days without a reviewer.",
+                kind="number",
+                required=False,
+            ),
+            Requirement(
+                "MAX_DAY_USDC",
+                "max_day_usdc",
+                "At most five times MAX_INVOICE_USDC goes out in 24 hours without a reviewer.",
+                kind="number",
+                required=False,
+            ),
+            Requirement(
                 "MIN_RESERVE_USDC",
                 "min_reserve_usdc",
                 "No money is kept back.",

@@ -70,8 +70,8 @@ WITHHELD_CHECKS_FAILED = "WITHHELD_CHECKS_FAILED"
 WITHHELD_REJECTED = "WITHHELD_REJECTED"
 WITHHELD_STOPPED = "WITHHELD_STOPPED"
 #: Checks an unsent payment does not have to pass again. When to pay was settled when it was authorized,
-#: and so was the reserve, with this payment's amount counted.
-NOT_ASKED_BEFORE_A_RESEND = {"payment_timing", "cash_reserve", "treasury_fresh"}
+#: and so were the reserve and the limits on a supplier and a day, with this payment's amount counted.
+NOT_ASKED_BEFORE_A_RESEND = {"payment_timing", "cash_reserve", "treasury_fresh", "supplier_week_limit", "day_limit"}
 _WITHHELD_OUTLOOK = (
     " No transaction was found for it, but one sent earlier can still arrive. Do not pay it another way "
     "until this payment has expired."
@@ -665,7 +665,10 @@ class APWorkflow:
             self._active_approval(invoice.id),
             decision["evidence_hash"],
             decision.get("review_hash") or "",
-            approvals_needed(self.settings, amount),
+            # The decision also counted what the supplier got this week. Turning the rule off ends that too.
+            max(approvals_needed(self.settings, amount), decision.get("approvals_needed", 1))
+            if self.settings.second_approver_from_units is not None
+            else 1,
         )
 
     def approve(self, invoice_id: str, approval: dict[str, Any]) -> dict[str, Any]:
@@ -1027,6 +1030,8 @@ class APWorkflow:
             "erp_status": "PENDING",
             "decision_evidence_hash": fresh_decision.evidence_hash,
             "authorized_at": utcnow().isoformat(),
+            # Payments a reviewer accepted do not count towards the limits on a supplier and a day.
+            "reviewed": bool((given := self._reviews(invoice, fresh_decision.to_dict())).records and given.complete),
             # Who or what authorized this payment: the signed-in person, the credential mode, the
             # worker, or the operator who ran the command. Recorded on the payment and its event.
             "authorized_by": (

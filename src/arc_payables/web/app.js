@@ -514,6 +514,8 @@ const HUMAN_TERMS = {
   missing_receipt: 'Goods receipt',
   settlement_currency: 'Currency',
   amount_limit: 'Automatic limit',
+  supplier_week_limit: 'Limit per supplier and week',
+  day_limit: 'Limit per day',
   cash_reserve: 'Reserve',
   treasury_fresh: 'Balance',
   address_screening: 'Supplier screening',

@@ -39,6 +39,9 @@ a release renames that section to the new version.
   `PAYMENT_GUARD_PAUSER_KEY` is gone. Remove it from `.env`, or the service does not start. Keep that key off the
   server and pause the contract with it directly, see `docs/operations.md`. The first start after the update
   copies the history table once, so leave room for a second copy of it on the disk.
+- Without a reviewer, at most `MAX_INVOICE_USDC` now goes to one supplier in 7 days, and at most five times that
+  to everyone in 24 hours. If your suppliers send several smaller bills a week, set `MAX_SUPPLIER_WEEK_USDC` and
+  `MAX_DAY_USDC` to what is normal for you, or those bills wait for a reviewer.
 
 ### Added
 
@@ -96,6 +99,9 @@ a release renames that section to the new version.
 
 ### Fixed
 
+- Several matching bills from one supplier could be paid automatically although together they were far above the
+  automatic limit. The new limits per supplier and per day stop that, and `SECOND_APPROVER_FROM_USDC` counts
+  what the supplier got in the last 7 days too.
 - **Needs attention** lists suppliers that need a new sanctions check. It did so only while payments were
   stopped.
 - Many started sign-ins no longer stop other people from signing in. A started sign-in now lives in the browser

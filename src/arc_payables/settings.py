@@ -183,6 +183,10 @@ class Settings(BaseSettings):
     backup_keep: int = 48
 
     max_invoice_usdc: Decimal = Decimal("1000")
+    # The limit above is per invoice. These two stop many small ones from adding up without a reviewer. Empty
+    # means the limit per invoice for a supplier in 7 days, and five times that for everyone in 24 hours.
+    max_supplier_week_usdc: Decimal | None = Field(default=None, ge=0)
+    max_day_usdc: Decimal | None = Field(default=None, ge=0)
     min_reserve_usdc: Decimal = Decimal("2000")
     # From this amount on, an invoice that needs a reviewer needs two different ones. Empty turns the rule off,
     # and 0 applies it to every invoice that needs a reviewer.
@@ -294,9 +298,9 @@ class Settings(BaseSettings):
             raise ValueError("SECOND_APPROVER_FROM_USDC needs at least two people with the approver role.")
         return self
 
-    @field_validator("second_approver_from_usdc", mode="before")
+    @field_validator("second_approver_from_usdc", "max_supplier_week_usdc", "max_day_usdc", mode="before")
     @classmethod
-    def empty_turns_the_second_approver_off(cls, value: object) -> object:
+    def empty_means_not_set(cls, value: object) -> object:
         return None if isinstance(value, str) and not value.strip() else value
 
     @field_validator("frappe_time_zone")
@@ -534,6 +538,16 @@ class Settings(BaseSettings):
     @property
     def max_invoice_units(self) -> int:
         return int(self.max_invoice_usdc * Decimal(1_000_000))
+
+    @property
+    def max_supplier_week_units(self) -> int:
+        amount = self.max_supplier_week_usdc
+        return self.max_invoice_units if amount is None else int(amount * Decimal(1_000_000))
+
+    @property
+    def max_day_units(self) -> int:
+        amount = self.max_day_usdc
+        return 5 * self.max_invoice_units if amount is None else int(amount * Decimal(1_000_000))
 
     @property
     def second_approver_from_units(self) -> int | None:

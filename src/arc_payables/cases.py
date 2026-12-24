@@ -76,6 +76,8 @@ RECORDS: dict[str, tuple[str, str]] = {
     "invoice_line_total": ("Purchase Invoice", "Accounts payable"),
     "accounting_invoice_match": ("Purchase Invoice", "Accounts payable"),
     "amount_limit": ("Purchase Invoice", "Accounts payable"),
+    "supplier_week_limit": ("Purchase Invoice", "Accounts payable"),
+    "day_limit": ("Purchase Invoice", "Accounts payable"),
     "settlement_currency": ("Purchase Invoice", "Accounts payable"),
     "erp_link_required": ("Purchase Invoice", "Accounts payable"),
     "payment_timing": ("Purchase Invoice", "Accounts payable"),
