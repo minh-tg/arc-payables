@@ -107,3 +107,20 @@ const notes = previewNotes({changed_suppliers: ['Acme'], ignored_columns: []});
 assert.match(notes[0], /or whether it is verified, for: Acme/);
 """,
     )
+
+
+def test_each_invoice_tab_lists_what_its_name_says(tmp_path):
+    _run(
+        tmp_path,
+        """
+const { tabsOf } = await import('./queue.js');
+const tabs = (state, rejected = false) => tabsOf({state, rejected}).join(' ');
+assert.equal(tabs('ELIGIBLE'), 'all todo ready');
+assert.equal(tabs('ESCALATED'), 'all todo');
+assert.equal(tabs('ERP_RECORDED'), 'all paid');
+assert.equal(tabs('ERP_PENDING'), 'all todo paid', 'paid, and someone still has to book it');
+assert.equal(tabs('NEEDS_RECONCILIATION'), 'all todo', 'an unclear payment is not listed as paid');
+assert.equal(tabs('FAILED'), 'all todo');
+assert.equal(tabs('ELIGIBLE', true), 'all', 'a rejected invoice is not ready to pay');
+""",
+    )
