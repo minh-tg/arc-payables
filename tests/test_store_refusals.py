@@ -111,6 +111,8 @@ def test_a_sign_in_is_finished_once_and_forgotten_after_it_expires(runtime):
     assert store.auth_finish_login("state", 300, 0) is True
     assert store.auth_finish_login("state", 300, 299) is False
     assert store.auth_finish_login("other", 600, 300) is True
+    assert store.auth_finish_login("state", 300, 300) is False
+    assert store.auth_finish_login("too-late", 300, 301) is False
     with store._connect() as connection:
         assert [row[0] for row in connection.execute("SELECT state_hash FROM auth_login_states")] == ["other"]
 

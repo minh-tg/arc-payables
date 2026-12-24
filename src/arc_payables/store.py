@@ -779,10 +779,13 @@ class SQLiteEvidenceStore:
                 raise
 
     def auth_finish_login(self, state_hash: str, expires_at: int, now: int) -> bool:
-        """Record a finished sign-in. False when it was finished before, so it works only once.
+        """Record a finished sign-in. False when it was finished before or came too late, so it works only once.
 
-        The table is older than this use: it used to hold sign-ins that were still waiting.
+        Late ones are refused because a row is kept only until its sign-in expires. The table is older than
+        this use: it used to hold sign-ins that were still waiting.
         """
+        if expires_at <= now:
+            return False
         with self._connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
             try:
