@@ -20,7 +20,7 @@ from arc_payables.policy import DeterministicPolicy
 from arc_payables.security import EIP712PermitSigner
 from arc_payables.seed import seed_demo
 from arc_payables.service import APWorkflow
-from arc_payables.settings import Settings
+from arc_payables.settings import Settings, get_settings
 from arc_payables.store import GENESIS_HASH, SQLiteEvidenceStore, _event_digest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -529,3 +529,61 @@ def test_the_anchor_command_does_not_bind_a_fresh_database(tmp_path, monkeypatch
         get_settings.cache_clear()
 
     assert SQLiteEvidenceStore(db).bound_network() is None
+
+
+@pytest.fixture
+def verify_command(tmp_path, monkeypatch, capsys):
+    """Run ``verify`` as an operator would, on a signed history whose head is anchored."""
+    store = _store(tmp_path)
+    report = store.verify_audit_chain()
+    client = _rpc([_anchor_log(report["head"], report["checked"])])
+    for name in list(os.environ):
+        if name.startswith(("ARC_", "AUTH_", "AUDIT_", "PERMIT_", "PAYMENT_", "DATABASE_")):
+            monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("DATABASE_PATH", str(store.path))
+    monkeypatch.setenv("AUDIT_ANCHOR_ADDRESS", ANCHOR_ADDRESS)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(anchor, "RpcClient", lambda _url: client)
+
+    def run(*arguments, remove_signatures=False, **environment):
+        if remove_signatures:
+            with store._connect() as connection:
+                connection.execute("UPDATE audit_events SET signature=NULL, signer=NULL")
+        for name, value in environment.items():
+            monkeypatch.setenv(name, value)
+        get_settings.cache_clear()
+        try:
+            with pytest.raises(SystemExit) as stopped:
+                anchor.main(["verify", *arguments])
+        finally:
+            get_settings.cache_clear()
+        printed = capsys.readouterr()
+        return stopped.value.code, printed.out + printed.err
+
+    return run
+
+
+POLICY_ADDRESS = EIP712PermitSigner(POLICY_KEY).address
+
+
+@pytest.mark.parametrize("variable", ["AUDIT_ANCHOR_SIGNER", "PERMIT_SIGNING_ADDRESS"])
+def test_verify_notices_removed_signatures(verify_command, variable):
+    """The anchored head stays the same without them, because a signature is not part of the hash."""
+    code, text = verify_command(**{variable: POLICY_ADDRESS})
+    assert (code, "signatures present" in text) == (0, True)
+    code, text = verify_command(remove_signatures=True)
+    assert (code, text.splitlines()[0]) == (1, "FAIL  local audit chain does not verify, nothing is compared")
+
+
+def test_verify_needs_a_signer_unless_told_to_compare_hashes_only(verify_command):
+    code, text = verify_command()
+    assert code == 2
+    assert "AUDIT_ANCHOR_SIGNER or PERMIT_SIGNING_ADDRESS" in text
+    code, text = verify_command("--without-signatures", remove_signatures=True)
+    assert (code, "no signatures" in text) == (0, True)
+
+
+def test_verify_accepts_entries_from_before_a_key_rotation(verify_command):
+    new = {"PERMIT_SIGNING_ADDRESS": EIP712PermitSigner(SIGNING_KEY).address}
+    assert verify_command(**new)[0] == 1
+    assert verify_command(PERMIT_SIGNING_RETIRED_ADDRESSES=json.dumps([POLICY_ADDRESS]))[0] == 0

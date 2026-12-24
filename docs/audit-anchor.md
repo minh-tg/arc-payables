@@ -35,8 +35,10 @@ export AUDIT_ANCHOR_SIGNER=0x...                  # the audit signing address
 uv run arc-payables-anchor verify
 ```
 
-`AUDIT_ANCHOR_SIGNER` is optional. Without it the chain is still hash-verified, but its signatures
-are reported as unanchored. `AUDIT_ANCHOR_RPC_URL` defaults to `https://rpc.testnet.arc.io`, and
+Without `AUDIT_ANCHOR_SIGNER` the command uses `PERMIT_SIGNING_ADDRESS`. If neither is set it exits
+with 2, because a signature is not part of an entry's hash and a removed one would go unnoticed.
+`--without-signatures` compares the hashes anyway and reports the signatures as unanchored. After a key
+rotation, `PERMIT_SIGNING_RETIRED_ADDRESSES` keeps older entries valid. `AUDIT_ANCHOR_RPC_URL` defaults to `https://rpc.testnet.arc.io`, and
 `DATABASE_PATH` selects the store. `--full-hashes` prints hashes whole. Exit codes: 0 MATCH, 1
 MISMATCH or a broken local chain, 3 the published head could not be read or is anchored for another
 application.
