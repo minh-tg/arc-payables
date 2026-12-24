@@ -80,6 +80,8 @@ a release renames that section to the new version.
 
 ### Fixed
 
+- The server refuses a request above 4 MB while it is still arriving. Before, it read the whole request into
+  memory, even without a key.
 - **Compare now** failed against the public Arc node, which refuses quick requests in a row. The app now waits and
   asks again, for at most 30 seconds in total. If the blockchain still can't be read, the page says that nothing was compared
   instead of showing 0 payments.
