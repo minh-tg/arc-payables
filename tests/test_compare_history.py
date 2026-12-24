@@ -256,16 +256,30 @@ def test_a_payment_that_can_still_arrive_is_never_called_not_paid(tmp_path, prov
     assert _kinds(reconcile(store, settings, rpc=rpc)) == {NOT_SETTLED_PROVEN}
 
 
-def test_a_lost_request_while_looking_for_the_first_block_is_tried_again_next_time(paid):
+def test_a_permit_that_expired_in_the_newest_blocks_proves_nothing_yet(tmp_path):
+    """The machine that answers can lack these blocks, with the payment in one of them."""
+    workflow, store, invoice_id = _workflow(tmp_path)
+    payment = _settle(workflow, invoice_id)
+    _forget_transaction(store, invoice_id)
+    settings, rpc = _settings(tmp_path), StubRpc(latest=5000)
+    seconds_at = lambda block: int(rpc.call("eth_getBlockByNumber", [hex(block), False])["timestamp"], 16)  # noqa: E731
+    for block, proven in ((4950, False), (4800, True)):
+        permit = {**payment["permit"], "expiry": seconds_at(block)}
+        store.update_payment(invoice_id, {"permit": permit}, "SUBMITTED", "TEST_EXPIRY")
+        assert (NOT_SETTLED_PROVEN in _kinds(reconcile(store, settings, rpc=rpc))) is proven
+
+
+@pytest.mark.parametrize("error", [httpx.ReadTimeout("no answer"), RuntimeError("RPC eth_getCode: internal error")])
+def test_a_lost_request_while_looking_for_the_first_block_is_tried_again_next_time(paid, error):
     _, store, _, settings = paid
 
     class Lost(StubRpc):
         def call(self, method, params):
             if method == "eth_getCode" and int(params[1], 16) < self.latest:
-                raise httpx.ReadTimeout("no answer")
+                raise error
             return super().call(method, params)
 
-    with pytest.raises(httpx.ReadTimeout):
+    with pytest.raises(type(error)):
         read_history(store, settings, rpc=Lost(latest=LATEST, created=CREATED))
     assert _progress(store) is None
     read_history(store, settings, rpc=StubRpc(latest=LATEST, created=CREATED))

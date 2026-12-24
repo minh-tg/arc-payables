@@ -21,6 +21,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import json
+import re
 import sys
 import time
 from dataclasses import dataclass, field
@@ -82,6 +83,8 @@ LOG_CHUNK_BLOCKS = 10_000
 #: The newest blocks are compared but not saved as read. A public node is several machines, and one that is a few
 #: seconds behind would answer "nothing" for blocks it does not have yet.
 UNSAVED_TAIL_BLOCKS = 100
+#: How nodes say that they do not keep old state. A plain "internal error" or a limit on requests is not that.
+NO_OLD_STATE = re.compile(r"trie|prun|state|archive|histor|not available", re.IGNORECASE)
 #: Seconds between the tries of one log query. The public node sometimes answers "internal error" once.
 LOG_RETRY_WAITS = (0.5, 1.0)
 #: Seconds the command waits when the node refuses everything, before it gives up.
@@ -247,7 +250,9 @@ def _creation_block(rpc: Any, guard: str, latest: int) -> int:
                 last = middle
             else:
                 first = middle + 1
-    except RuntimeError:
+    except RuntimeError as exc:
+        if not NO_OLD_STATE.search(str(exc)):
+            raise
         return 0
     return first
 
@@ -664,7 +669,12 @@ def reconcile(
     coverage_is_complete = coverage.get("complete_from_block") == 0 and end >= latest
     searched_until = 0
     with contextlib.suppress(Exception):
-        searched_until = int(str(_patient_call(rpc, "eth_getBlockByNumber", [hex(end), False])["timestamp"]), 16)
+        searched_until = int(
+            str(
+                _patient_call(rpc, "eth_getBlockByNumber", [hex(max(0, end - UNSAVED_TAIL_BLOCKS)), False])["timestamp"]
+            ),
+            16,
+        )
 
     for record in records:
         payment_id = str(record.get("payment_id") or "")
@@ -698,7 +708,8 @@ def reconcile(
             continue
 
         # Until its permit expires, a payment that is not on the chain can still get there. The chain's own clock
-        # counts: a node that stopped yesterday shows nothing of today.
+        # counts: a node that stopped yesterday shows nothing of today. So does the part every machine of a public
+        # node has: the payment can be in the newest blocks and missing from this answer.
         expiry = int(record["permit"].get("expiry") or 0)
         absence_is_proof = coverage_is_complete and 0 < expiry < searched_until
         claimed = _claimed_settled(record)
