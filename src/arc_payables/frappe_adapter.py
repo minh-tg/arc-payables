@@ -406,9 +406,12 @@ class FrappeAccountingConnector:
         """
         if not self.configured:
             return []
+        filters: list = [["docstatus", "=", 1], ["status", "not in", ["Paid", "Cancelled", "Draft"]]]
+        if self.settings.frappe_company:
+            filters.append(["company", "=", self.settings.frappe_company])
         rows = self.list_every_document(
             "Sales Invoice",
-            [["docstatus", "=", 1], ["status", "not in", ["Paid", "Cancelled", "Draft"]]],
+            filters,
             ["name", "customer", "po_no", "grand_total", "currency", "due_date", "posting_date", "status"],
         )
         receivables: list[Receivable] = []

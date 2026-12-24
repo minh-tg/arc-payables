@@ -362,6 +362,23 @@ def test_a_list_that_repeats_a_page_is_an_error_and_not_endless():
         connector.list_open_payables()
 
 
+def test_customer_invoices_of_another_company_are_left_out():
+    """One ERPNext often holds several companies, and their income does not pay this one's bills."""
+    invoices = {"SINV-1": COMPANY, "SINV-2": "Another Company"}
+
+    def handler(request):
+        if _path(request) == "/api/method/frappe.auth.get_logged_user":
+            return httpx.Response(200, json={"message": "ap-agent@example.test"})
+        assert _path(request) == "/api/resource/Sales Invoice"
+        wanted = [value for name, how, value in json.loads(request.url.params["filters"]) if name == "company"]
+        row = {"customer": "C", "currency": "USD", "grand_total": 1, "due_date": "2026-12-24"}
+        found = [{"name": name, **row} for name, company in invoices.items() if not wanted or company in wanted]
+        return httpx.Response(200, json={"data": found})
+
+    connector = FrappeAccountingConnector(_settings(), httpx.Client(transport=httpx.MockTransport(handler)))
+    assert [item.external_id for item in connector.list_receivables()] == ["SINV-1"]
+
+
 def test_discovery_is_empty_while_the_connector_is_unconfigured():
     connector = FrappeAccountingConnector(_settings(frappe_api_secret=None))
     assert connector.configured is False
