@@ -20,7 +20,7 @@ from arc_payables.policy import DeterministicPolicy
 from arc_payables.security import EIP712PermitSigner
 from arc_payables.seed import seed_demo
 from arc_payables.service import APWorkflow
-from arc_payables.settings import Settings
+from arc_payables.settings import Settings, get_settings
 from arc_payables.store import GENESIS_HASH, SQLiteEvidenceStore, _event_digest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -228,6 +228,14 @@ def test_verify_is_inconclusive_when_the_rpc_is_unreachable(tmp_path):
 
     assert outcome.verdict == "INCONCLUSIVE" and outcome.exit_code == 3
     assert "unavailable (RPC unreachable)" in _text(outcome)
+
+
+def test_a_rewritten_history_is_reported_even_when_the_rpc_is_unreachable(tmp_path):
+    store = _store(tmp_path)
+    with store._connect() as connection:
+        connection.execute("UPDATE audit_events SET payload_json='{}' WHERE id=2")
+    outcome = anchor.verify(_rpc(unreachable=True), store, ANCHOR_ADDRESS)
+    assert (outcome.exit_code, "broken at entry 2" in _text(outcome)) == (1, True)
 
 
 def test_verify_is_inconclusive_when_no_anchor_was_published(tmp_path):
@@ -476,6 +484,7 @@ def test_the_anchor_command_refuses_a_database_bound_to_the_other_network(tmp_pa
         "ARC_MAINNET_ACKNOWLEDGE_UNAUDITED_GUARD": "true",
         "PAYMENT_PROVIDER": "local",
         "ACCOUNTING_PROVIDER": "frappe",
+        "SCREENING_PROVIDER": "opensanctions",
         "AUTH_MODE": "oidc",
         "OIDC_ISSUER": "https://identity.example",
         "OIDC_CLIENT_ID": "test",
@@ -514,6 +523,7 @@ def test_the_anchor_command_does_not_bind_a_fresh_database(tmp_path, monkeypatch
         "ARC_MAINNET_ACKNOWLEDGE_UNAUDITED_GUARD": "true",
         "PAYMENT_PROVIDER": "local",
         "ACCOUNTING_PROVIDER": "frappe",
+        "SCREENING_PROVIDER": "opensanctions",
         "AUTH_MODE": "oidc",
         "OIDC_ISSUER": "https://identity.example",
         "OIDC_CLIENT_ID": "test",
@@ -529,3 +539,107 @@ def test_the_anchor_command_does_not_bind_a_fresh_database(tmp_path, monkeypatch
         get_settings.cache_clear()
 
     assert SQLiteEvidenceStore(db).bound_network() is None
+
+
+@pytest.fixture
+def verify_command(tmp_path, monkeypatch, capsys):
+    """Run ``verify`` as an operator would, on a signed history whose head is anchored."""
+    store = _store(tmp_path)
+    report = store.verify_audit_chain()
+    client = _rpc([_anchor_log(report["head"], report["checked"])])
+    for name in list(os.environ):
+        if name.startswith(("ARC_", "AUTH_", "AUDIT_", "PERMIT_", "PAYMENT_", "DATABASE_")):
+            monkeypatch.delenv(name, raising=False)
+    for name, value in {
+        "DATABASE_PATH": str(store.path),
+        "AUDIT_ANCHOR_ADDRESS": ANCHOR_ADDRESS,
+        "PAYMENT_PROVIDER": "local",
+        "AUTH_MODE": "testnet_tokens",
+        "API_KEY": "k",
+        "APPROVAL_TOKEN": "t",
+    }.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(anchor, "RpcClient", lambda _url: client)
+
+    def run(*arguments, remove_signatures=False, **environment):
+        if remove_signatures:
+            with store._connect() as connection:
+                connection.execute("UPDATE audit_events SET signature=NULL, signer=NULL")
+        for name, value in environment.items():
+            monkeypatch.setenv(name, value)
+        get_settings.cache_clear()
+        try:
+            with pytest.raises(SystemExit) as stopped:
+                anchor.main(["verify", *arguments])
+        finally:
+            get_settings.cache_clear()
+        printed = capsys.readouterr()
+        return stopped.value.code, printed.out + printed.err
+
+    return run
+
+
+POLICY_ADDRESS = EIP712PermitSigner(POLICY_KEY).address
+
+
+@pytest.mark.parametrize("variable", ["AUDIT_ANCHOR_SIGNER", "PERMIT_SIGNING_ADDRESS"])
+def test_verify_notices_removed_signatures(verify_command, variable):
+    """The anchored head stays the same without them, because a signature is not part of the hash."""
+    code, text = verify_command(**{variable: POLICY_ADDRESS})
+    assert (code, "signatures present" in text) == (0, True)
+    code, text = verify_command(remove_signatures=True)
+    assert (code, text.splitlines()[0]) == (1, "FAIL  local audit chain does not verify, nothing is compared")
+
+
+def test_verify_needs_a_signer_unless_told_to_compare_hashes_only(verify_command):
+    code, text = verify_command()
+    assert code == 2
+    assert "AUDIT_ANCHOR_SIGNER or PERMIT_SIGNING_ADDRESS" in text
+    code, text = verify_command("--without-signatures", remove_signatures=True)
+    assert (code, "no signatures" in text) == (0, True)
+    # The flag means the same when an address is set.
+    assert verify_command("--without-signatures", PERMIT_SIGNING_ADDRESS=POLICY_ADDRESS)[0] == 0
+
+
+@pytest.mark.parametrize(
+    ("variable", "value"),
+    [("PERMIT_SIGNING_ADDRESS", POLICY_ADDRESS[:-1]), ("PERMIT_SIGNING_RETIRED_ADDRESSES", '["0x12"]')],
+)
+def test_a_typo_in_an_address_is_not_reported_as_a_rewritten_history(verify_command, variable, value):
+    code, text = verify_command(**{"AUDIT_ANCHOR_SIGNER": "", variable: value})
+    assert (code, text.strip()) == (2, f"FAIL  {variable} is not an address")
+
+
+@pytest.mark.parametrize("command", ["verify", "publish"])
+def test_the_demo_key_never_vouches_for_a_history(tmp_path, monkeypatch, capsys, command):
+    """Simulated payments are signed with a key anyone can use, also to sign a history they rewrote."""
+    from arc_payables.runtime import build_workflow
+
+    settings = Settings(_env_file=None, database_path=tmp_path / "demo.sqlite3")
+    workflow = build_workflow(settings)
+    invoice_id, _ = seed_demo(workflow.store)
+    workflow.evaluate(invoice_id)
+    client = _rpc()
+    monkeypatch.setattr(anchor, "RpcClient", lambda _url: client)
+    monkeypatch.setattr("arc_payables.settings.get_settings", lambda: settings)
+    monkeypatch.setenv("AUDIT_ANCHOR_ADDRESS", ANCHOR_ADDRESS)
+    monkeypatch.setenv("AUDIT_ANCHOR_PRIVATE_KEY", SIGNING_KEY)
+    monkeypatch.delenv("AUDIT_ANCHOR_SIGNER", raising=False)
+    with pytest.raises(SystemExit) as stopped:
+        anchor.main([command])
+    assert stopped.value.code == 2
+    # With an address set, the answer names it, so a wrong setting is easy to tell from a rewritten history.
+    settings.permit_signing_address = POLICY_ADDRESS
+    capsys.readouterr()
+    with pytest.raises(SystemExit):
+        anchor.main([command])
+    text = capsys.readouterr().out
+    assert "signature mismatch" in text
+    assert f"{POLICY_ADDRESS} from PERMIT_SIGNING_ADDRESS" in text
+
+
+def test_verify_accepts_entries_from_before_a_key_rotation(verify_command):
+    new = {"PERMIT_SIGNING_ADDRESS": EIP712PermitSigner(SIGNING_KEY).address}
+    assert verify_command(**new)[0] == 1
+    assert verify_command(PERMIT_SIGNING_RETIRED_ADDRESSES=json.dumps([POLICY_ADDRESS]))[0] == 0

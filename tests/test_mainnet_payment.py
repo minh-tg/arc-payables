@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pytest
 from mainnet_settings import MAINNET as _MAINNET
+from mainnet_settings import simulate_clear_screening
 
 from arc_payables.circle_adapter import CircleAdapterError, CircleDeveloperControlledWalletProvider
 from arc_payables.currency import USDCOnlyConverter
@@ -215,9 +216,10 @@ def test_live_run_on_mainnet_refuses_to_pay_without_an_operator(tmp_path, mainne
     assert "--operator" in capsys.readouterr().out
 
 
-def test_live_run_on_mainnet_records_the_named_operator(tmp_path, mainnet, mock_ledger):
+def test_live_run_on_mainnet_records_the_named_operator(tmp_path, mainnet, mock_ledger, monkeypatch):
     from arc_payables.live_run import run
 
+    simulate_clear_screening(monkeypatch)
     settings, store, invoice_id = _live_run_workspace(tmp_path, mainnet)
 
     assert run(_Args(invoice_id, confirm=True, operator="Dana Ortiz"), settings=settings) == 0

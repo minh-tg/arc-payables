@@ -20,6 +20,7 @@ row is worse than no worker, because the operator believes it is running.
 
 from __future__ import annotations
 
+import json
 import signal
 import sys
 import threading
@@ -491,18 +492,20 @@ def _intake(workflow: APWorkflow, remaining: int) -> StepReport:
     remaining -= step.acted
     new = [str(external_id) for external_id in external_ids if external_id and external_id not in known]
     step.skipped += len(external_ids) - len(new)
-    # After a pass that stopped at the limit below, go on behind the last bill it tried.
-    last = workflow.store.get_deployment_setting(INTAKE_RESUME_KEY)
-    if last in new:
-        start = new.index(last) + 1
-        new = new[start:] + new[:start]
-    not_taken, resume_after = 0, None
+    # After a pass that stopped at the limit below, go on behind the last bill it tried. That one may be paid by
+    # now, so all of them are kept and the last one still open counts.
+    saved = workflow.store.get_deployment_setting(INTAKE_RESUME_KEY)
+    position = {external_id: index for index, external_id in enumerate(new)}
+    last = next((position[name] for name in reversed(json.loads(saved or "[]")) if name in position), None)
+    if last is not None:
+        new = new[last + 1 :] + new[: last + 1]
+    not_taken: list[str] = []
     for external_id in new:
         if external_id in known:
             step.skipped += 1
             continue
         step.examined += 1
-        if remaining <= 0 or not_taken >= MAX_NOT_TAKEN_IN_PER_PASS:
+        if remaining <= 0 or len(not_taken) >= MAX_NOT_TAKEN_IN_PER_PASS:
             step.detail["deferred"] = step.detail.get("deferred", 0) + 1
             continue
         try:
@@ -517,7 +520,7 @@ def _intake(workflow: APWorkflow, remaining: int) -> StepReport:
             # settle: a foreign currency it has no rate for, a duplicate invoice number, a record
             # that vanished between the listing and the read. Declining the same ones every pass is
             # not a failure worth alerting on, so the reason is recorded for the operator instead.
-            not_taken, resume_after = not_taken + 1, external_id
+            not_taken.append(external_id)
             step.skipped += 1
             step.detail.setdefault("declined_codes", {})
             step.detail["declined_codes"][exc.code] = step.detail["declined_codes"].get(exc.code, 0) + 1
@@ -525,14 +528,16 @@ def _intake(workflow: APWorkflow, remaining: int) -> StepReport:
             if len(step.detail["declined"]) < 5:
                 step.detail["declined"].append({"external_id": external_id, "code": exc.code, "reason": _reason(exc)})
         except Exception as exc:
-            not_taken, resume_after = not_taken + 1, external_id
+            not_taken.append(external_id)
             step.failed += 1
             step.detail.setdefault("errors", [])
             if len(step.detail["errors"]) < 5:
                 step.detail["errors"].append({"external_id": external_id, "error": _bounded(exc)})
-    resume = resume_after if not_taken >= MAX_NOT_TAKEN_IN_PER_PASS else None
-    if resume != last:
-        workflow.store.set_deployment_setting(INTAKE_RESUME_KEY, resume)
+    if len(not_taken) >= MAX_NOT_TAKEN_IN_PER_PASS:
+        workflow.store.set_deployment_setting(INTAKE_RESUME_KEY, json.dumps(not_taken))
+    elif saved and not step.detail.get("deferred"):
+        # Every bill had its turn. A pass that ran out of actions keeps the place instead.
+        workflow.store.set_deployment_setting(INTAKE_RESUME_KEY, None)
     return step
 
 

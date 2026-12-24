@@ -35,11 +35,16 @@ export AUDIT_ANCHOR_SIGNER=0x...                  # the audit signing address
 uv run arc-payables-anchor verify
 ```
 
-`AUDIT_ANCHOR_SIGNER` is optional. Without it the chain is still hash-verified, but its signatures
-are reported as unanchored. `AUDIT_ANCHOR_RPC_URL` defaults to `https://rpc.testnet.arc.io`, and
-`DATABASE_PATH` selects the store. `--full-hashes` prints hashes whole. Exit codes: 0 MATCH, 1
-MISMATCH or a broken local chain, 3 the published head could not be read or is anchored for another
-application.
+Without `AUDIT_ANCHOR_SIGNER` the command uses `PERMIT_SIGNING_ADDRESS`. If neither is set it exits
+with 2, because a signature is not part of an entry's hash and a removed one would go unnoticed.
+`--without-signatures` compares the hashes only. The output names the address it checked against, which
+has to be the one that signed this history. Simulated payments (`PAYMENT_PROVIDER=mock`) are signed with
+the public demo key, which proves nothing. After a key rotation, `PERMIT_SIGNING_RETIRED_ADDRESSES` keeps
+older entries valid.
+
+`AUDIT_ANCHOR_RPC_URL` defaults to `https://rpc.testnet.arc.io`, and `DATABASE_PATH` selects the store.
+`--full-hashes` prints hashes whole. Exit codes: 0 MATCH, 1 MISMATCH or a broken local chain, 2 a missing
+or invalid setting, 3 the published head could not be read or is anchored for another application.
 
 A MATCH against a longer local chain prints how many newer entries the anchor does not cover. A
 MISMATCH prints both heads whole.

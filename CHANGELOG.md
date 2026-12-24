@@ -53,6 +53,13 @@ a release renames that section to the new version.
 
 ### Changed
 
+- **Check before you upgrade:** mainnet and `ENVIRONMENT=production` no longer start with the simulated sanctions
+  check (`SCREENING_PROVIDER=fixture`, the default). Set `opensanctions`, or `unavailable` to have a person review
+  every invoice. Production also refuses simulated payments and accounting.
+- When OpenSanctions answers without a result for the supplier or the wallet, the invoice needs a review. It used
+  to count as clear.
+- On mainnet, `SCREENING_MEDIUM_TIER_HANDLING=limit` no longer pays a supplier automatically when the sanctions
+  check could not run. A person has to review the invoice.
 - `GET /plan` and `GET /forecast` read the invoice history once instead of once per invoice, so the
   overview and the Invoices page open faster on a long ledger. The checks and their results are the
   same, and evaluating or paying an invoice still reads the history at that moment.
@@ -114,6 +121,9 @@ a release renames that section to the new version.
   bind payments made through the guard. Someone who steals access to the paying wallet can transfer its
   USDC directly, so keep it at what upcoming payments need plus `MIN_RESERVE_USDC`. See
   [docs/how-it-works.md](docs/how-it-works.md#what-the-caps-do-not-cover).
+- `arc-payables-anchor verify` confirmed a history without saying that nobody had checked its signatures. It now
+  needs `AUDIT_ANCHOR_SIGNER` or `PERMIT_SIGNING_ADDRESS` and exits with 2 without them. `--without-signatures`
+  compares the hashes only. It also accepts addresses in `PERMIT_SIGNING_RETIRED_ADDRESSES` after a rotation.
 - Audit verification accepted entries without a signature. Someone who could write to the database file, but
   had no signing key, could edit an entry, recompute the hashes and remove the signatures, and
   `GET /audit/verify` still answered `ok: true`. Clearing the hashes as well worked too. It now reports

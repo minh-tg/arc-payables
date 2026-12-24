@@ -156,6 +156,24 @@ def test_production_refuses_an_environment_held_policy_key():
             pkcs11_user_pin="1234",
             **oidc,
         )
+    complete = dict(
+        environment="production",
+        auth_mode="oidc",
+        signer_backend="pkcs11",
+        permit_signing_address="0x" + "55" * 20,
+        payment_provider="circle",
+        accounting_provider="frappe",
+        screening_provider="opensanctions",
+        **oidc,
+    )
+    assert Settings(_env_file=None, **complete).environment == "production"
+    for simulated, message in (
+        ({"payment_provider": "mock"}, "Production requires PAYMENT_PROVIDER"),
+        ({"accounting_provider": "mock"}, "Production requires a real ACCOUNTING_PROVIDER"),
+        ({"screening_provider": "fixture"}, "Production needs a real sanctions check"),
+    ):
+        with pytest.raises(ValidationError, match=message):
+            Settings(_env_file=None, **{**complete, **simulated})
     # Testnet and local development keep the environment backend, which the demo relies on.
     local = Settings(_env_file=None, permit_signing_private_key=OLD_KEY)
     assert local.signer_backend == "env"

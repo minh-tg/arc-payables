@@ -133,6 +133,16 @@ def test_bills_that_are_declined_every_time_do_not_hide_the_ones_after_them(runt
     assert len(tried) == 151
 
 
+def test_the_place_to_go_on_survives_a_busy_pass_and_a_paid_bill(runtime, monkeypatch):
+    names = [f"CAD-{number:03}" for number in range(120)]
+    tried = _bills(runtime, monkeypatch, names)
+    worker._intake(runtime["workflow"], 25)
+    worker._intake(runtime["workflow"], 0)  # earlier steps used every action
+    names.remove("CAD-049")  # the last one tried was paid in ERPNext
+    worker._intake(runtime["workflow"], 25)
+    assert tried[50:] == [f"CAD-{number:03}" for number in range(50, 100)]
+
+
 def test_a_pass_that_tried_every_bill_starts_from_the_front_again(runtime, monkeypatch):
     tried = _bills(runtime, monkeypatch, ["CAD-1", "CAD-2"])
     for _ in range(2):
