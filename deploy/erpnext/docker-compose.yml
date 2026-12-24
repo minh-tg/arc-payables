@@ -140,11 +140,11 @@ services:
       - db-data:/var/lib/mysql
 
   redis-cache:
-    image: docker.io/redis:6.2-alpine
+    image: docker.io/redis:8.12-alpine
     restart: unless-stopped
 
   redis-queue:
-    image: docker.io/redis:6.2-alpine
+    image: docker.io/redis:8.12-alpine
     restart: unless-stopped
 
 volumes:
