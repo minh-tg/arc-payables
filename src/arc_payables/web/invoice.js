@@ -11,11 +11,13 @@ export function invoiceActions(detail) {
   // A failed payment is final: the server allows a new attempt once its permit has expired, so it
   // does not block evaluating, reviewing or paying again, and there is nothing left to reconcile.
   const live = Boolean(detail.payment) && detail.payment.state !== 'FAILED';
+  const stopped = !live && (detail.next_actions || []).some((action) => action.action === 'allow_payments');
   return {
     blocking, reviewable,
     evaluate: !live,
     approve: !live && detail.decision?.action === 'ESCALATE' && reviewable.length > 0 && blocking.length === 0,
-    pay: !live && detail.decision?.action === 'PAY_NOW' && failed.length === 0,
+    pay: !live && detail.decision?.action === 'PAY_NOW' && failed.length === 0 && !stopped,
+    stopped,
     writeback: detail.payment?.confirmation_status === 'CONFIRMED' && detail.state !== 'ERP_RECORDED',
     reconcile: live && detail.state === 'NEEDS_RECONCILIATION',
   };
@@ -193,6 +195,7 @@ export function nextActionText(detail, actions, flagged, approval) {
   if (detail.state === 'NEEDS_RECONCILIATION') return 'The checks could not run. Run them again. Nothing was paid.';
   if (actions.blocking.some((check) => check.code === 'erp_link_required')) return 'Link this invoice to its bill in the accounting system, then run the checks again.';
   if (actions.blocking.length) return 'Fix what failed, then run the checks again. A reviewer cannot approve this invoice until then.';
+  if (actions.stopped) return 'All checks passed, but all payments are stopped. An approver can allow them again under Setup.';
   if (actions.pay) return 'All checks passed. Check the amount and the wallet, then pay.';
   if (actions.approve && approval === 'off') return 'This needs a reviewer, but approvals are turned off. Set APPROVAL_TOKEN to turn them on.';
   const review = reviewProgress(detail);

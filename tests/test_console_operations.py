@@ -298,8 +298,6 @@ def test_guard_pause_and_unpause_controls(tmp_path):
         "sync_receivables",
         "collect_receivable",
         "send_test_alert",
-        "pause_guard",
-        "unpause_guard",
     ],
 )
 def test_each_new_action_requires_the_operations_role(route):

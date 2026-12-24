@@ -47,7 +47,7 @@ class _Provider(MockPaymentProvider):
         super().__init__(store)
         self.submits = 0
 
-    def submit_authorized(self, payment, on_transaction=None):
+    def submit_authorized(self, payment, on_transaction=None, may_send=None):
         self.submits += 1
         raise AssertionError("the webhook must never submit a payment")
 

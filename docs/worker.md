@@ -71,7 +71,8 @@ The metrics worth alerting on:
 | `arc_payables_payments_needing_attention{reason="unrecorded"}` | Money that left but is not in the ledger. |
 | `arc_payables_audit_chain_ok` | Zero means the audit chain no longer verifies, which outranks everything else here. |
 | `arc_payables_reserve_headroom_usdc` | Negative means the reserve floor is already breached. |
-| `arc_payables_guard_paused` | The operator stopped payments, or somebody else did. |
+| `arc_payables_payments_stopped` | Someone stopped all payments in this app. |
+| `arc_payables_guard_paused` | The payment contract itself is paused, so nothing can settle. |
 
 Labels are deliberately bounded. States, statuses, kinds and outcomes are small vocabularies;
 supplier names and invoice ids are not, and a label whose value grows with the data is how a metrics

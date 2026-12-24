@@ -2,7 +2,7 @@
 // a setting, because credentials belong in the environment and secret files rather than in a page
 // reachable with one shared API key.
 
-import { api, badge, can, collapsible, concept, errorPanel, h, lede, nextStep, panel, refresh, registerView, sectionHeading, table } from './app.js';
+import { actionButton, api, badge, can, collapsible, concept, formatTimestamp, h, lede, nextStep, panel, refresh, registerView, sectionHeading, table, usesOIDC } from './app.js';
 
 function stateBadge(state) {
   if (state === 'set') return badge('Set', 'good');
@@ -148,40 +148,45 @@ async function renderSetup(root) {
 }
 
 function emergencyControlsPanel(data) {
-  const isPaused = Boolean(data?.guard?.paused);
-  const feedback = h('div');
-  const actionBtn = h('button', {
-    class: isPaused ? 'btn' : 'btn danger',
-    type: 'button',
-    onclick: async () => {
-      feedback.replaceChildren();
-      const endpoint = isPaused ? '/guard/unpause' : '/guard/pause';
-      const promptText = isPaused
-        ? 'Allow payments again?'
-        : 'Stop all payments now?';
-      if (!confirm(promptText)) return;
-      try {
-        actionBtn.disabled = true;
-        await api(endpoint, { method: 'POST' });
-        feedback.replaceChildren(h('p', { class: 'good' }, isPaused ? 'Payments are allowed again.' : 'All payments are stopped.'));
-        setTimeout(() => refresh(), 1000);
-      } catch (err) {
-        feedback.replaceChildren(errorPanel(err));
-      } finally {
-        actionBtn.disabled = false;
-      }
-    },
-  }, isPaused ? 'Allow payments again' : 'Stop all payments');
+  const guard = data?.guard || {};
+  const agreed = guard.start_agreed_by || [];
+  const feedback = h('div', { role: 'status', 'aria-live': 'polite' });
+  const approval = data?.deployment?.approval;
+  // With shared keys nobody is signed in, so the person who agrees types a name.
+  const name = guard.paused && !usesOIDC() && (approval === 'token' || guard.approvals_needed > 1)
+    ? h('input', { id: 'allow-reviewer', placeholder: 'Your name', required: true, maxlength: 120 }) : null;
 
+  const stop = (label) => actionButton(label, async () => {
+    if (!confirm('Stop all payments now?')) return;
+    const result = await api('/guard/pause', { method: 'POST' });
+    const lines = ['All payments are stopped.'];
+    if (result.already_started) lines.push(`${result.already_started === 1 ? 'One payment had' : `${result.already_started} payments had`} already started and can still go through.`);
+    feedback.replaceChildren(h('p', { class: 'good' }, lines.join(' ')));
+    setTimeout(() => refresh(), result.already_started ? 6000 : 1000);
+  }, feedback, { class: 'btn danger', 'data-action': 'stop-payments' });
+  const allow = actionButton('Allow payments again', async () => {
+    if (name && !name.reportValidity()) return;
+    if (!confirm('Allow payments again?')) return;
+    const result = await api('/guard/unpause', { method: 'POST', approval: approval === 'token', body: name ? { reviewer: name.value.trim() } : {} });
+    feedback.replaceChildren(h('p', { class: 'good' }, result.waiting_for_second_person ? 'Saved. A second person has to agree too.' : 'Payments are allowed again.'));
+    setTimeout(() => refresh(), 1000);
+  }, feedback, { class: 'btn', 'data-action': 'allow-payments' });
+
+  const controls = [];
+  if (!guard.paused && can('stop')) controls.push(stop('Stop all payments'));
+  if (guard.paused && can('approve')) controls.push(allow);
+  if (guard.paused && agreed.length && can('stop')) controls.push(stop('Keep them stopped'));
   return panel(
     'Emergency stop',
-    lede(
-      'Stops all manual and automatic payments until you allow them again.',
-    ),
-    h('p', {}, isPaused ? badge('Payments are stopped', 'bad') : badge('Payments are allowed', 'good')),
-    can('operate')
-      ? h('div', { class: 'credentials' }, actionBtn)
-      : h('p', { class: 'muted' }, 'Only operators can do this.'),
+    lede('Stops all manual and automatic payments until they are allowed again.'),
+    h('p', {}, guard.paused ? badge('Payments are stopped', 'bad') : badge('Payments are allowed', 'good')),
+    guard.paused ? h('p', {}, `Stopped ${usesOIDC() ? `by ${guard.stopped_by}, ` : ''}${formatTimestamp(guard.stopped_at)}.`) : null,
+    agreed.length ? h('p', {}, `${agreed.join(', ')} agreed to allow them again. A second person has to agree too.`)
+      : guard.paused && guard.approvals_needed > 1 ? h('p', {}, 'Two people have to agree before payments are allowed again.') : null,
+    guard.contract_paused ? h('p', { class: 'warn-text' }, 'The payment contract itself is paused too. Whoever holds its pause key has to end that.') : null,
+    name && can('approve') ? h('label', { class: 'field', for: 'allow-reviewer' }, h('span', {}, 'Name'), name) : null,
+    controls.length ? h('div', { class: 'credentials' }, controls)
+      : h('p', { class: 'muted' }, guard.paused ? 'Only an approver can allow payments again.' : 'Only operators, approvers and admins can do this.'),
     feedback,
   );
 }

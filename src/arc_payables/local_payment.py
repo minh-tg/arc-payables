@@ -34,6 +34,7 @@ from eth_account import Account
 from eth_utils import keccak, to_checksum_address
 
 from .domain import (
+    PAYMENTS_STOPPED,
     PaymentPermit,
     PaymentStatus,
     PaymentSubmission,
@@ -217,7 +218,10 @@ class LocalKeyPaymentProvider:
         return PaymentSubmission(PaymentStatus.NOT_FOUND)
 
     def submit_authorized(
-        self, payment: dict, on_transaction: Callable[[str, str], None] | None = None
+        self,
+        payment: dict,
+        on_transaction: Callable[[str, str], None] | None = None,
+        may_send: Callable[[], bool] | None = None,
     ) -> PaymentSubmission:
         self.assert_arc_network()
         permit = PaymentPermit(**payment["permit"])
@@ -274,6 +278,13 @@ class LocalKeyPaymentProvider:
                 fee_breakdown=dict(fees) or None,
             )
 
+        if may_send and not may_send():
+            return PaymentSubmission(
+                PaymentStatus.NOT_FOUND,
+                failure_code=PAYMENTS_STOPPED,
+                fee_units=sum(fees.values()) if fees else None,
+                fee_breakdown=dict(fees) or None,
+            )
         settled = self._send_and_wait(self.guard_address, call_data, on_transaction, stage="guard")
         add_operation_fee(fees, "guard", settled.fee_units)
         return replace(settled, fee_units=sum(fees.values()), fee_breakdown=dict(fees))
@@ -342,33 +353,6 @@ class LocalKeyPaymentProvider:
 
     def _read_uint(self, signature: str) -> int:
         return decode_uint256(self._eth_call(self.guard_address, "0x" + selector(signature).hex()))
-
-    def set_guard_paused(self, paused: bool) -> str:
-        pauser_key = getattr(self.settings, "payment_guard_pauser_key", None)
-        if not pauser_key:
-            raise RuntimeError("PAYMENT_GUARD_PAUSER_KEY is not configured")
-        from eth_account import Account
-
-        pauser_account = Account.from_key(pauser_key)
-        signature = "pause()" if paused else "unpause()"
-        data = "0x" + selector(signature).hex()
-        nonce = int(self._rpc("eth_getTransactionCount", [pauser_account.address, "pending"]), 16)
-        tx = {
-            "to": self.guard_address,
-            "data": data,
-            "value": 0,
-            "chainId": self.network.chain_id,
-            "nonce": nonce,
-            "gas": 150_000,
-            **self._fee_fields(),
-        }
-        signed = pauser_account.sign_transaction(tx)
-        raw = getattr(signed, "raw_transaction", None) or signed.rawTransaction
-        tx_hash = str(self._rpc("eth_sendRawTransaction", ["0x" + raw.hex()]))
-        receipt = self._wait_receipt(tx_hash)
-        if receipt is None or int(receipt.get("status", "0x0"), 16) != 1:
-            raise RuntimeError("Pause transaction reverted or was not observed")
-        return tx_hash
 
     # -- internals -----------------------------------------------------------------------
 

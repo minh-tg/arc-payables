@@ -133,10 +133,35 @@ the pass and shown in the Console's Worker view, so a silent webhook is visible 
 Fill this in before any real funds move. A table of role names is not ownership; a person who knows
 they are on the hook is.
 
+## Stopping all payments
+
+**Stop all payments** under Setup works with every payment provider, for manual and automatic payments. The
+stop is saved in the database, so it also holds for the worker and after a restart.
+
+- **Who:** an operator, an approver or an admin can stop. Allowing payments again takes an approver, or two
+  different ones when `SECOND_APPROVER_FROM_USDC` is set, whatever amount it is set to. With shared keys it
+  takes the approval token if one is configured, otherwise the API key is enough.
+- **What it catches:** a new payment is refused in the same database step that would authorize it. One that is
+  being sent is asked again right before the money moves, and is put on hold.
+- **What it can't catch:** a payment whose last request had already left. The page and the answer of the API
+  (`already_started`) say how many had started.
+- **Afterwards:** a payment on hold is checked again once payments are allowed. It then goes out if its permit
+  is still valid. If you don't want that, reject the invoice first.
+- Both steps are in the signed history and send an alert if `ALERT_WEBHOOK_URL` is set.
+
+This switch depends on this app and its database. The payment contract has a pause of its own that also works
+if the server is in the wrong hands. Keep that key away from the server, and pause the contract with it:
+
+```sh
+cast send <guard address> "pause()" --rpc-url <RPC URL> --interactive     # "unpause()" ends it
+```
+
 ## Incident runbook
 
-1. **Stop spending.** `WORKER_AUTOPAY=false`, or stop the worker. Reconcile or rotate before
-   resuming. Nothing else is decided before this.
+1. **Stop spending.** Press **Stop all payments** under Setup, or call `POST /guard/pause`. See
+   [Stopping all payments](#stopping-all-payments). Also set `WORKER_AUTOPAY=false` or stop the worker, because
+   the stop is part of the database and restoring a backup can undo it. Reconcile or rotate before resuming.
+   Nothing else is decided before this.
 2. **Preserve.** Take a backup if the database is still readable; keep the sidecars, the logs and the
    raw chain data. Do not edit records to make a report pass.
 3. **Classify.** `arc-payables-reconcile` separates a *proven* fault (blocking) from an *unresolved*
@@ -145,7 +170,8 @@ they are on the hook is.
 4. **Contain.** If a key is suspect, follow compromise recovery in [docs/signing.md](signing.md) and
    do **not** mark the compromised address as retired.
 5. **Recover.** Restore only if data is lost, using the newest verified backup, and reconcile
-   everything after its `recovery_point` by hand.
+   everything after its `recovery_point` by hand. Then press **Stop all payments** again before the worker
+   starts: the backup may be from before the stop.
 6. **Close.** Reconciliation clean, audit chain verified, alerts delivered, and a written record of
    what happened and what changed as a result.
 

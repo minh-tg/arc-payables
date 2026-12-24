@@ -14,6 +14,7 @@ from eth_account import Account
 from .accounting import CENT, bookable_fee_amount
 from .domain import (
     PAYABLE_INVOICE_STATUSES,
+    PAYMENTS_STOPPED,
     USDC_SCALE,
     AccountingEvidence,
     ERPWriteResult,
@@ -395,11 +396,6 @@ class MockPaymentProvider:
         # A real provider often cannot name the network fee while the transfer is still being
         # indexed. Deferred models that: the settlement reports no fee, and a later ask reports it.
         self.deferred_fee = deferred_fee
-        self._guard_paused = False
-
-    def set_guard_paused(self, paused: bool) -> str:
-        self._guard_paused = bool(paused)
-        return "0x" + hashlib.sha256(f"mock-pause:{paused}".encode()).hexdigest()
 
     def get_balance(self) -> TreasurySnapshot:
         return TreasurySnapshot(
@@ -430,12 +426,12 @@ class MockPaymentProvider:
             return PaymentSubmission(PaymentStatus.UNCERTAIN, failure_code="MOCK_UNCERTAIN")
         return PaymentSubmission(PaymentStatus.NOT_FOUND)
 
-    def submit_authorized(self, payment: dict, on_transaction=None) -> PaymentSubmission:
+    def submit_authorized(self, payment: dict, on_transaction=None, may_send=None) -> PaymentSubmission:
         with self._lock:
             self.submission_calls += 1
-            return self._submit_authorized_locked(payment, on_transaction)
+            return self._submit_authorized_locked(payment, on_transaction, may_send)
 
-    def _submit_authorized_locked(self, payment: dict, on_transaction=None) -> PaymentSubmission:
+    def _submit_authorized_locked(self, payment: dict, on_transaction=None, may_send=None) -> PaymentSubmission:
         payment_id = payment["payment_id"]
         idempotency_key = payment["idempotency_key"]
         if idempotency_key in self._payments_by_key:
@@ -458,11 +454,6 @@ class MockPaymentProvider:
             raise ValueError("Payment permit domain or fields are invalid")
         if permit.expiry <= int(time.time()):
             raise ValueError("Payment permit is expired")
-        if self._guard_paused:
-            result = PaymentSubmission(PaymentStatus.FAILED, failure_code="GUARD_PAUSED")
-            self._payments_by_id[payment_id] = result
-            self._payments_by_key[idempotency_key] = result
-            return result
         if self.failure_mode == "insufficient_balance" or self._balance_units < permit.amount_units:
             result = PaymentSubmission(PaymentStatus.FAILED, failure_code="INSUFFICIENT_BALANCE")
             self._payments_by_id[payment_id] = result
@@ -497,6 +488,13 @@ class MockPaymentProvider:
             if on_transaction:
                 on_transaction("approve", f"mock-approve-{idempotency_key}")
             add_operation_fee(fees, "approve", self.approve_fee_units)
+        if may_send and not may_send():
+            return PaymentSubmission(
+                PaymentStatus.NOT_FOUND,
+                failure_code=PAYMENTS_STOPPED,
+                fee_units=sum(fees.values()) if fees else None,
+                fee_breakdown=dict(fees) or None,
+            )
         if on_transaction:
             on_transaction("contract_execution", f"mock-{idempotency_key}")
         add_operation_fee(fees, "guard", None if self.deferred_fee else self.fee_units)

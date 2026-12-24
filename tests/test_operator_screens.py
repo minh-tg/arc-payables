@@ -16,6 +16,8 @@ from fastapi.testclient import TestClient
 
 from arc_payables.attention import build_attention
 from arc_payables.domain import WorkflowState, utcnow
+from arc_payables.metrics import collect
+from arc_payables.monitoring import rescreen_suppliers
 from arc_payables.settings import Settings
 from arc_payables.setup_check import inventory, live_checks
 
@@ -297,6 +299,16 @@ def test_a_breached_reserve_and_a_broken_chain_are_critical(runtime, monkeypatch
     assert reserve["severity"] == "critical"
     # Critical first, so the top of the page is the worst thing.
     assert body["items"][0]["severity"] == "critical"
+
+
+def test_a_due_sanctions_check_is_listed_while_payments_are_allowed(runtime):
+    """It was listed only while payments were stopped, and then also with nothing due."""
+    due = [item for item in build_attention(runtime["workflow"])["items"] if item["code"] == "screenings_due"]
+    assert [item["count"] for item in due] == [collect(runtime["workflow"])["screenings_due"]]
+
+    rescreen_suppliers(runtime["workflow"], force=True, source="test")
+    runtime["workflow"].stop_payments({"reviewer": "Dana"})
+    assert "screenings_due" not in {item["code"] for item in build_attention(runtime["workflow"])["items"]}
 
 
 def test_attention_reads_the_same_snapshot_as_the_metrics(runtime):

@@ -90,6 +90,10 @@ def evaluate_alerts(
             )
         )
 
+    stop = snapshot.get("payments_stop")
+    if stop:
+        alerts.append(Alert("payments_stopped", WARNING, "all payments are stopped", {"since": stop["stopped_at"]}))
+
     unconfirmed = int(snapshot.get("payments_uncertain") or 0)
     if unconfirmed:
         alerts.append(

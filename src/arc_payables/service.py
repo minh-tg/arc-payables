@@ -13,6 +13,7 @@ from typing import Any
 from .cases import CLEARED, HUMAN_REVIEW, OPEN, case_items, draft_item, template_draft, validate_draft
 from .deliberation import build_case_draft_planner, build_decision_agent
 from .domain import (
+    PAYMENTS_STOPPED,
     AccountingEvidence,
     Decision,
     DecisionAction,
@@ -51,8 +52,10 @@ from .store import (
     DuplicateInvoiceNumber,
     InvoiceMovedOn,
     PaymentAttemptChanged,
+    PaymentsStopped,
     ReviewerRevoked,
     ReviewPosition,
+    SamePersonAgain,
     SQLiteEvidenceStore,
     canonical_json,
     invoice_to_dict,
@@ -65,6 +68,7 @@ WITHHELD_WALLET_CHANGED = "WITHHELD_WALLET_CHANGED"
 WITHHELD_CHECK_UNAVAILABLE = "WITHHELD_CHECK_UNAVAILABLE"
 WITHHELD_CHECKS_FAILED = "WITHHELD_CHECKS_FAILED"
 WITHHELD_REJECTED = "WITHHELD_REJECTED"
+WITHHELD_STOPPED = "WITHHELD_STOPPED"
 #: Checks an unsent payment does not have to pass again. When to pay was settled when it was authorized,
 #: and so was the reserve, with this payment's amount counted.
 NOT_ASKED_BEFORE_A_RESEND = {"payment_timing", "cash_reserve", "treasury_fresh"}
@@ -83,6 +87,8 @@ WITHHELD_REASONS = {
     + " The invoice then shows which check.",
     WITHHELD_REJECTED: "Do not pay. This payment is on hold because a reviewer rejected the invoice."
     + _WITHHELD_OUTLOOK,
+    WITHHELD_STOPPED: "This payment is on hold because all payments are stopped. Once they are allowed again, "
+    "it is checked again and can still go out." + _WITHHELD_OUTLOOK,
     WITHHELD_CHECK_UNAVAILABLE: "This payment is on hold because the checks could not run again. "
     "It is tried again until it expires. Check the connections to accounting and screening." + _WITHHELD_OUTLOOK,
 }
@@ -898,6 +904,8 @@ class APWorkflow:
             if settled_after_all is not None:
                 return settled_after_all
             replaces = existing["payment_id"]
+        if self.store.payments_stop() is not None:
+            raise self._stopped_error()
 
         # Read before external evidence. The atomic authorization write checks this revision
         # so concurrent requests cannot spend two obligations against the same old balance.
@@ -1041,6 +1049,8 @@ class APWorkflow:
                 expected_session_hash=authorization_session_hash,
                 replaces_failed_payment_id=replaces,
             )
+        except PaymentsStopped as exc:
+            raise self._stopped_error() from exc
         except Exception as exc:
             raise WorkflowError(
                 409,
@@ -1246,7 +1256,12 @@ class APWorkflow:
         if self.rejected(invoice.id):
             # Asked last, because the checks take a few requests and a reviewer can decide while they run.
             withhold = WITHHELD_REJECTED
-        elif withhold == WITHHELD_CHECK_UNAVAILABLE and payment.get("withheld_reason") != WITHHELD_REJECTED:
+        elif withhold is None and not self._may_send():
+            withhold = WITHHELD_STOPPED
+        elif withhold == WITHHELD_CHECK_UNAVAILABLE and payment.get("withheld_reason") not in {
+            WITHHELD_REJECTED,
+            WITHHELD_STOPPED,
+        }:
             # An outage takes back nothing that an earlier check found.
             withhold = payment.get("withheld_reason") or withhold
         decisions = int(payment.get("resume_decisions") or 0) + 1
@@ -1327,6 +1342,77 @@ class APWorkflow:
             return WITHHELD_WALLET_CHANGED
         return WITHHELD_CHECKS_FAILED if failed or not wallet else None
 
+    @staticmethod
+    def _stopped_error() -> WorkflowError:
+        return WorkflowError(
+            409, "payments_stopped", "All payments are stopped. An approver can allow them again under Setup."
+        )
+
+    def _may_send(self) -> bool:
+        return self.store.payments_stop() is None
+
+    def stop_payments(self, actor: dict[str, Any]) -> int:
+        """Stop all payments, whoever sends them. Returns how many had already started."""
+        try:
+            return self.store.stop_payments(actor)
+        except ReviewerRevoked as exc:
+            raise WorkflowError(403, "reviewer_revoked", "Your access was removed. Nothing was changed.") from exc
+
+    def allow_payments(self, actor: dict[str, Any]) -> dict[str, Any] | None:
+        """Agree to allow payments again. Returns the stop if a second person still has to agree."""
+        try:
+            return self.store.allow_payments(
+                actor,
+                needed=self.approvals_to_allow_payments(),
+                same_person=lambda one, other: reviewer_key(one) == reviewer_key(other),
+            )
+        except SamePersonAgain as exc:
+            raise WorkflowError(
+                409, "second_approver_needed", "You already agreed to this. A second person has to agree too."
+            ) from exc
+        except ReviewerRevoked as exc:
+            raise WorkflowError(403, "reviewer_revoked", "Your access was removed. Nothing was changed.") from exc
+
+    def approvals_to_allow_payments(self) -> int:
+        """A stop covers payments of every size, so the second approver rule applies whatever its amount is."""
+        return 1 if self.settings.second_approver_from_units is None else 2
+
+    def _hold_while_stopped(
+        self, invoice: InvoiceRecord, payment: dict, result: PaymentSubmission | None = None
+    ) -> dict[str, Any]:
+        """Keep an authorized payment that was not sent. It is checked again, and sent or closed, later."""
+        current = self.store.get_payment(invoice.id)
+        if (
+            current is None
+            or current["payment_id"] != payment["payment_id"]
+            or current["state"]
+            not in {
+                WorkflowState.AUTHORIZED.value,
+                WorkflowState.SUBMITTED.value,
+                WorkflowState.NEEDS_RECONCILIATION.value,
+            }
+            or current.get("provider_stage") not in {None, "approve_reset", "approve"}
+        ):
+            # Another request with the same permit was faster. What it recorded stands.
+            return self.get_invoice(invoice.id)
+        with contextlib.suppress(PaymentAttemptChanged):
+            self.store.update_payment(
+                invoice.id,
+                {
+                    # The operation on record stays: it can be the allowance, which is looked up before a resend.
+                    **(_merged_fee(current, result) if result else {}),
+                    "confirmation_status": "UNCERTAIN",
+                    "failure_code": WITHHELD_STOPPED,
+                    "withheld_reason": WITHHELD_STOPPED,
+                    "needs_evaluation": True,
+                },
+                WorkflowState.NEEDS_RECONCILIATION.value,
+                "PERMIT_WITHHELD",
+                {"expiry": int(payment["permit"]["expiry"]), "reason": WITHHELD_STOPPED},
+                unchanged_since=current,
+            )
+        return self.get_invoice(invoice.id)
+
     def _send_existing_permit(self, invoice: InvoiceRecord, payment: dict) -> dict[str, Any]:
         def record_transaction(stage: str, provider_tx_id: str) -> None:
             self._update_payment(
@@ -1342,8 +1428,12 @@ class APWorkflow:
                 {"stage": stage, "provider_transaction_id": provider_tx_id},
             )
 
+        if not self._may_send():
+            return self._hold_while_stopped(invoice, payment)
         try:
-            result = self.payment_provider.submit_authorized(payment, on_transaction=record_transaction)
+            result = self.payment_provider.submit_authorized(
+                payment, on_transaction=record_transaction, may_send=self._may_send
+            )
         except Exception as exc:
             state = WorkflowState.NEEDS_RECONCILIATION if getattr(exc, "uncertain", True) else WorkflowState.FAILED
             self._update_payment(
@@ -1358,6 +1448,8 @@ class APWorkflow:
                 {"error_type": type(exc).__name__, "uncertain": state == WorkflowState.NEEDS_RECONCILIATION},
             )
             return self.get_invoice(invoice.id)
+        if result.status == PaymentStatus.NOT_FOUND and result.failure_code == PAYMENTS_STOPPED:
+            return self._hold_while_stopped(invoice, payment, result)
         if result.status == PaymentStatus.CONFIRMED:
             if not result.transaction_hash:
                 self._update_payment(
@@ -1844,6 +1936,15 @@ class APWorkflow:
                     "reason": "Link this captured invoice to an ERPNext payable before it can be paid.",
                     "requires_human_token": True,
                     "body": {"purchase_invoice_id": "<ERPNext Purchase Invoice name>", "reviewer": "<name>"},
+                }
+            ]
+        if decision["action"] == DecisionAction.PAY_NOW.value and not self._may_send():
+            return [
+                {
+                    "action": "allow_payments",
+                    "method": "POST",
+                    "path": "/guard/unpause",
+                    "reason": str(self._stopped_error()),
                 }
             ]
         if decision["action"] == DecisionAction.PAY_NOW.value:

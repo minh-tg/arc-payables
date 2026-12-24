@@ -1,12 +1,13 @@
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import secrets
 import sqlite3
 import time
 import uuid
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import asdict
 from datetime import UTC, date, datetime
@@ -123,6 +124,10 @@ class NetworkMismatch(RuntimeError):
     """The database holds another Arc network's records than the one configured."""
 
 
+class PaymentsStopped(ValueError):
+    """Someone stopped all payments, so nothing new may be authorized."""
+
+
 class PaymentAttemptChanged(ValueError):
     """The invoice's live payment is no longer the attempt a write was about."""
 
@@ -149,6 +154,10 @@ class ReviewPosition(NamedTuple):
     state: str | None
     reviews: str | None
     decision: str | None
+
+
+class SamePersonAgain(ValueError):
+    """A second person is needed, and this is the first one again."""
 
 
 class InvoiceMovedOn(ValueError):
@@ -316,6 +325,89 @@ class SQLiteEvidenceStore:
                     "ON CONFLICT(key) DO UPDATE SET value=excluded.value,recorded_at=excluded.recorded_at",
                     (name, value, utcnow().isoformat()),
                 )
+
+    @staticmethod
+    def _payments_stop(connection: sqlite3.Connection) -> dict | None:
+        row = connection.execute("SELECT value FROM deployment_settings WHERE key='payments_stop'").fetchone()
+        return json.loads(row["value"]) if row else None
+
+    def payments_stop(self) -> dict | None:
+        """Who stopped all payments and when, or None while payments are allowed."""
+        with self._connect() as connection:
+            return self._payments_stop(connection)
+
+    def stop_payments(self, actor: dict) -> int:
+        """Stop all payments. Returns how many had already started and can still go through.
+
+        `create_payment` reads the stop in the transaction that authorizes a payment, and the sender reads it
+        again right before the money moves. A payment that got past both is one of those counted here.
+        Stopping again takes back an agreement to start that still waits for a second person.
+        """
+        with self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            try:
+                self._auth_assert_not_revoked(connection, actor.get("reviewer_identity") or {})
+                stop = self._payments_stop(connection)
+                started = connection.execute(
+                    "SELECT COUNT(*) FROM payments WHERE state IN (?,?,?) "
+                    "AND json_extract(record_json,'$.withheld_reason') IS NULL",
+                    (
+                        WorkflowState.AUTHORIZED.value,
+                        WorkflowState.SUBMITTED.value,
+                        WorkflowState.NEEDS_RECONCILIATION.value,
+                    ),
+                ).fetchone()[0]
+                if stop is None or stop["start_agreed_by"]:
+                    stop = {"stopped_at": utcnow().isoformat(), "stopped_by": actor, "start_agreed_by": []}
+                    self._save_payments_stop(connection, stop)
+                    self._append_event(
+                        connection, None, "PAYMENTS_STOPPED", "STOPPED", {"by": actor, "already_started": started}
+                    )
+                connection.commit()
+                return int(started)
+            except Exception:
+                connection.rollback()
+                raise
+
+    def allow_payments(self, actor: dict, *, needed: int, same_person: Callable[[dict, dict], bool]) -> dict | None:
+        """Take the stop back once `needed` different people agree. Returns the stop while it still stands."""
+        with self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            try:
+                self._auth_assert_not_revoked(connection, actor.get("reviewer_identity") or {})
+                stop = self._payments_stop(connection)
+                if stop is not None:
+                    agreed = []
+                    for given in stop["start_agreed_by"]:
+                        # Someone who lost access in the meantime does not count any more.
+                        with contextlib.suppress(ReviewerRevoked):
+                            self._auth_assert_not_revoked(connection, given.get("reviewer_identity") or {})
+                            agreed.append(given)
+                    if not any(same_person(given, actor) for given in agreed):
+                        agreed.append(actor)
+                    elif len(agreed) < needed:
+                        raise SamePersonAgain("The same person cannot agree twice")
+                    if len(agreed) >= needed:
+                        connection.execute("DELETE FROM deployment_settings WHERE key='payments_stop'")
+                        self._append_event(connection, None, "PAYMENTS_ALLOWED", "ALLOWED", {"by": agreed})
+                        stop = None
+                    else:
+                        stop["start_agreed_by"] = agreed
+                        self._save_payments_stop(connection, stop)
+                        self._append_event(connection, None, "PAYMENTS_START_AGREED", "STOPPED", {"by": actor})
+                connection.commit()
+                return stop
+            except Exception:
+                connection.rollback()
+                raise
+
+    @staticmethod
+    def _save_payments_stop(connection: sqlite3.Connection, stop: dict) -> None:
+        connection.execute(
+            "INSERT INTO deployment_settings(key,value,recorded_at) VALUES('payments_stop',?,?) "
+            "ON CONFLICT(key) DO UPDATE SET value=excluded.value,recorded_at=excluded.recorded_at",
+            (canonical_json(stop), utcnow().isoformat()),
+        )
 
     def health(self) -> bool:
         with self._connect() as connection:
@@ -945,6 +1037,8 @@ class SQLiteEvidenceStore:
                 ):
                     connection.commit()
                     return json.loads(existing["record_json"]), False
+                if self._payments_stop(connection) is not None:
+                    raise PaymentsStopped("All payments are stopped")
                 if expected_revision is not None:
                     # Compare inside the same writer transaction as authorization. Two invoices
                     # checked against the same balance cannot both obtain permits, even if the
@@ -1831,9 +1925,11 @@ class SQLiteEvidenceStore:
         return row["state"] if row else WorkflowState.RECEIVED.value
 
     def _append_event(
-        self, connection: sqlite3.Connection, invoice_id: str, event_type: str, state: str, payload: dict
+        self, connection: sqlite3.Connection, invoice_id: str | None, event_type: str, state: str, payload: dict
     ) -> None:
         """Append one hash-linked entry. Must run inside the caller's BEGIN IMMEDIATE block.
+
+        `invoice_id` is None for an entry about the whole deployment, such as stopping all payments.
 
         Reading the head and inserting in the same transaction is what keeps the chain from
         forking under concurrent writers.

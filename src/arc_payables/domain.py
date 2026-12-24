@@ -184,6 +184,10 @@ class ScreeningStatus(StrEnum):
     INCONCLUSIVE = "INCONCLUSIVE"
 
 
+#: A provider answers NOT_FOUND with this when `may_send` said no right before the payment itself.
+PAYMENTS_STOPPED = "PAYMENTS_STOPPED"
+
+
 class PaymentStatus(StrEnum):
     PENDING = "PENDING"
     CONFIRMED = "CONFIRMED"

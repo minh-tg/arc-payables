@@ -38,7 +38,7 @@ class DisabledPaymentProvider:
     def inspect_payment(self, payment):
         raise RuntimeError("Circle payment configuration is incomplete")
 
-    def submit_authorized(self, payment, on_transaction=None):
+    def submit_authorized(self, payment, on_transaction=None, may_send=None):
         raise RuntimeError("Circle payment configuration is incomplete")
 
 
