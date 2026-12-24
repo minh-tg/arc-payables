@@ -1,5 +1,5 @@
 // One decision workspace. UI affordances never replace the server's policy or authorization.
-import { actionButton, api, approvalToken, can, collapsible, usesOIDC, badge, concept, confirmPayment, deploymentContext, errorPanel, explain, explainAction, formatTimestamp, h, humanizeCode, panel, plainWords, refresh, registerView, sectionHeading, stateLabel, stateTone, table, formatAmount, formatDate } from './app.js';
+import { actionButton, api, approvalToken, can, collapsible, usesOIDC, badge, confirmPayment, deploymentContext, errorPanel, explain, explainAction, formatTimestamp, h, humanizeCode, panel, plainWords, refresh, registerView, stateLabel, stateTone, table, formatAmount, formatDate } from './app.js';
 
 export function invoiceActions(detail) {
   const checks = detail.decision?.policy_checks || [];
@@ -46,7 +46,10 @@ function caseRecord(item, blocked, approvalOn = true, approvable = true) {
 
 // The case file: what failed, which record to correct and who usually handles it. Nothing here is a
 // control. A cleared case is deliberately neutral, because passing checks are not an approval.
-function caseCard(caseFile, blocked, approvalOn = true, approvable = true) {
+//
+// `fixesAbove` is set when the records to correct are already in the box at the top of the page. The card
+// then lists only what a reviewer decides, so no problem is on the page twice.
+function caseCard(caseFile, blocked, approvalOn = true, approvable = true, fixesAbove = false) {
   const open = caseFile.status === 'open';
   const status = open ? 'Not solved' : caseFile.status === 'cleared' ? 'Solved' : humanizeCode(caseFile.status);
   // When every item is one a reviewer can accept, there is no record to correct.
@@ -75,13 +78,42 @@ function caseCard(caseFile, blocked, approvalOn = true, approvable = true) {
       ? 'The last check found no problems. The invoice is not approved or paid yet.'
       : null;
   const events = caseFile.events || [];
+  const history = h(
+    'details',
+    {},
+    h('summary', {}, `What happened so far (${events.length})`),
+    table(
+      ['When', 'Event', 'Detail'],
+      events.map((event) =>
+        h('tr', {}, h('td', {}, formatTimestamp(event.at)), h('td', {}, humanizeCode(event.type)), h('td', {}, event.detail || '—')),
+      ),
+    ),
+  );
+  const checked = caseFile.last_checked_at ? `Checked again ${formatTimestamp(caseFile.last_checked_at)}` : open && caseFile.rejected ? 'Not checked while rejected' : 'Not checked again yet';
+  if (open && !flagged && !caseFile.rejected && (fixesAbove || allReview)) {
+    const reviews = (caseFile.items || []).filter((item) => item.fix === 'human_review');
+    return panel(
+      !reviews.length ? 'Status' : fixesAbove ? 'Then a reviewer decides on these' : 'A reviewer decides on these',
+      fixesAbove || reviewOnly && approvalOn ? null : h('p', {}, lead),
+      reviews.length ? table(
+        ['Problem', 'Details', 'Usually handled by'],
+        reviews.map((item) => h('tr', {},
+          h('td', { style: 'font-weight: 600;' }, humanizeCode(item.check_code)),
+          h('td', {}, item.detail, explainAction('checks', item.check_code) ? h('p', { class: 'muted' }, explainAction('checks', item.check_code)) : null),
+          h('td', {}, item.owner_role),
+        )),
+      ) : null,
+      h('p', { class: 'muted' }, `${checked}. The next automatic run checks it again.`),
+      history,
+    );
+  }
   const card = panel(
     'What is wrong',
     h(
       'div',
       { class: 'finding-head' },
       badge(status, open ? 'warn' : 'neutral'),
-      h('span', { class: 'finding-code' }, caseFile.last_checked_at ? `Checked again ${formatTimestamp(caseFile.last_checked_at)}` : open && caseFile.rejected ? 'Not checked while rejected' : 'Not checked again yet'),
+      h('span', { class: 'finding-code' }, checked),
     ),
     lead ? h('p', {}, lead) : null,
     table(
@@ -97,21 +129,18 @@ function caseCard(caseFile, blocked, approvalOn = true, approvable = true) {
         ),
       ),
     ),
-    h(
-      'details',
-      {},
-      h('summary', {}, `What happened so far (${events.length})`),
-      table(
-        ['When', 'Event', 'Detail'],
-        events.map((event) =>
-          h('tr', {}, h('td', {}, formatTimestamp(event.at)), h('td', {}, humanizeCode(event.type)), h('td', {}, event.detail || '—')),
-        ),
-      ),
-    ),
+    history,
   );
-  card.classList.add('finding');
-  if (open) card.classList.add('warning');
   return card;
+}
+
+// One record to correct, as it stands in the box at the top: what is wrong, what to do, where and who.
+function fixItem(item) {
+  return h('div', { class: 'fix' },
+    h('p', {}, h('strong', {}, humanizeCode(item.check_code)), ': ', item.detail),
+    explainAction('checks', item.check_code) ? h('p', {}, explainAction('checks', item.check_code)) : null,
+    h('p', { class: 'muted' }, caseRecord(item, true), ` · usually ${item.owner_role}`),
+  );
 }
 
 // The planner's unsent note to the record owner. Text only: nothing here sends, copies or edits it,
@@ -121,7 +150,7 @@ function draftCard(draft) {
   const meta = draft.source === 'model'
     ? `Written by the language model, ${formatTimestamp(draft.created_at)}`
     : `Standard text, ${formatTimestamp(draft.created_at)}`;
-  return panel(
+  return collapsible(
     'Message you can send',
     h('div', { class: 'finding-head' }, badge('Not sent', 'neutral'), h('span', { class: 'finding-code' }, meta)),
     h('div', { class: 'check' }, h('span', { style: 'min-width:0;overflow-wrap:anywhere' }, draft.text)),
@@ -132,12 +161,10 @@ function draftCard(draft) {
 // A missing case is nothing to show. Any other failure is reported inside the case's own panel, so
 // the rest of the invoice page still renders whatever the case route did. The unsent draft is a
 // second card after the case card, only while the case is open.
-function casePanel(result, blocked, approvalOn = true, approvable = true) {
+function casePanel(result, blocked, approvalOn = true, approvable = true, fixesAbove = false) {
   if (result && result.status === 404) return [];
   if (result instanceof Error) return [panel('What is wrong', errorPanel(result))];
-  const nodes = [caseCard(result, blocked, approvalOn, approvable)];
-  if (result.status === 'open' && result.draft) nodes.push(draftCard(result.draft));
-  return nodes;
+  return [caseCard(result, blocked, approvalOn, approvable, fixesAbove)];
 }
 
 // What to do next, in the server's order (service.py _next_actions): a payment that already exists comes
@@ -153,11 +180,25 @@ export function nextActionText(detail, actions, flagged, approval) {
   if (detail.rejected) return `A reviewer rejected this invoice. A reviewer has to reopen it first${actions.approve && approval !== 'off' ? ' or approve it' : ''}.`;
   if (detail.state === 'NEEDS_RECONCILIATION') return 'The checks could not run. Run them again. Nothing was paid.';
   if (actions.blocking.some((check) => check.code === 'erp_link_required')) return 'Link this invoice to its bill in the accounting system, then run the checks again.';
-  if (actions.blocking.length) return 'Fix the problems below, then run the checks again. A reviewer cannot approve this invoice until then.';
+  if (actions.blocking.length) return 'Fix what failed, then run the checks again. A reviewer cannot approve this invoice until then.';
   if (actions.pay) return 'All checks passed. Check the amount and the wallet, then pay.';
   if (actions.approve && approval === 'off') return 'This needs a reviewer, but approvals are turned off. Set APPROVAL_TOKEN to turn them on.';
   if (actions.approve) return 'A reviewer has to accept the problems below. The checks then run again. Nothing is paid yet.';
   return detail.decision ? detail.decision.reason : 'Run the checks. This does not pay anything.';
+}
+
+// The box at the top: its colour, the records to correct, and whether the notes on a possible duplicate
+// belong beside it. A failed payment can be tried again, so it counts as no payment here. When the last
+// checks could not run, the stored result is an old one and neither its colour nor its problems apply.
+export function nextStepBox(detail, actions, flagged, openCase) {
+  const live = Boolean(detail.payment) && detail.payment.state !== 'FAILED';
+  if (live) return { tone: actions.writeback || actions.reconcile ? 'critical' : '', fixes: [], beforePaying: false };
+  if (detail.state === 'NEEDS_RECONCILIATION' && !detail.rejected && !flagged) return { tone: 'warning', fixes: [], beforePaying: true };
+  // With a sanctions or risk match, or after a rejection, correcting a record is not the next step.
+  const fixes = openCase && !flagged && !detail.rejected && actions.blocking.length
+    ? (openCase.items || []).filter((item) => item.fix !== 'human_review') : [];
+  const tone = flagged || actions.blocking.length ? 'critical' : actions.approve || detail.rejected ? 'warning' : actions.pay ? 'good' : '';
+  return { tone, fixes, beforePaying: true };
 }
 
 async function renderInvoice(root, [invoiceId]) {
@@ -178,16 +219,22 @@ async function renderInvoice(root, [invoiceId]) {
   const feedback = h('div', { role: 'status', 'aria-live': 'polite' });
   const mutate = async (path, options = {}) => { await api(path, { method: 'POST', ...options }); await refresh(); };
 
-  root.append(sectionHeading({ title: invoice.invoice_number, trailing: h('a', { class: 'btn', href: '#/queue' }, 'Back to invoices') }));
-  root.append(h('div', { class: 'invoice-summary card' },
-    h('div', {}, badge(stateLabel(detail.state, detail.payment), stateTone(detail.state)), plainWords('states', detail.state), h('p', { class: 'muted' }, `${supplier?.name || invoice.supplier_id} · Due ${formatDate(invoice.due_date)}`)),
+  root.append(h('p', { class: 'crumbs' }, h('a', { href: '#/queue' }, 'Invoices'), ` / ${invoice.invoice_number}`));
+  root.append(h('div', { class: 'invoice-summary' },
+    h('div', {},
+      h('div', { class: 'invoice-summary-title' }, h('h2', { class: 'section-title' }, supplier?.name || invoice.supplier_id), badge(stateLabel(detail.state, detail.payment), stateTone(detail.state))),
+      h('p', { class: 'muted' }, `${invoice.invoice_number} · due ${formatDate(invoice.due_date)}`),
+      plainWords('states', detail.state)),
     h('div', { class: 'invoice-amount' }, formatAmount(invoice.amount), h('span', { class: 'muted' }, ' USDC')),
   ));
   const stages = h('ol', { class: 'payment-stages', 'aria-label': 'Payment progress' },
     [['Checked', Boolean(decision)], ['Authorized', Boolean(detail.payment)], ['Paid', detail.payment?.confirmation_status === 'CONFIRMED'], ['Booked', detail.state === 'ERP_RECORDED']].map(([label, complete]) => h('li', { class: complete ? 'done' : '' }, `${complete ? '✓ ' : ''}${label}`)),
   );
-  root.append(stages);
-  const caseNodes = casePanel(caseResult, actions.blocking.length > 0, setup?.deployment?.approval !== 'off', actions.approve);
+  // Before a payment exists there is nothing to follow yet.
+  if (detail.payment) root.append(stages);
+  const openCase = caseResult && !(caseResult instanceof Error) && caseResult.status === 'open' ? caseResult : null;
+  const { tone, fixes, beforePaying } = nextStepBox(detail, actions, flagged, openCase);
+  const caseNodes = casePanel(caseResult, actions.blocking.length > 0, setup?.deployment?.approval !== 'off', actions.approve, fixes.length > 0);
   root.append(...caseNodes);
   const addressesMatch = supplier?.wallet && invoice.invoice_payee_address && supplier.wallet.toLowerCase() === invoice.invoice_payee_address.toLowerCase();
   const addressBadge = !invoice.invoice_payee_address
@@ -218,13 +265,13 @@ async function renderInvoice(root, [invoiceId]) {
         h('h3', {}, supplier?.fromSnapshot ? 'Supplier record at the last check' : 'Supplier record'),
         h('p', { class: 'mono' }, supplier?.wallet || 'No wallet'),
         badge(supplier?.wallet_verified ? 'Verified' : 'Not verified', supplier?.wallet_verified ? 'good' : 'bad'),
-        h('p', { class: 'muted', style: 'font-size: var(--text-sm); margin-top: 8px; margin-bottom: 0;' }, detail.payment?.confirmation_status === 'CONFIRMED' ? (paidTo && supplier?.wallet && paidTo.toLowerCase() !== supplier.wallet.toLowerCase() ? (supplier.fromSnapshot ? 'Paid to a different wallet than the one in the record at the last check. See the payment below.' : 'Paid to a different wallet than the one in the record now. See the payment below.') : 'Already paid. See the payment below.') : detail.payment && detail.payment.state !== 'FAILED' ? 'A payment is on its way. See its status below.' : destinationReady ? 'Payments go here.' : hasWallet ? `This wallet has to be verified before it can be paid. ${walletHelp}` : `This supplier has no wallet yet. ${walletHelp}`),
+        h('p', { class: 'muted destination-note' }, detail.payment?.confirmation_status === 'CONFIRMED' ? (paidTo && supplier?.wallet && paidTo.toLowerCase() !== supplier.wallet.toLowerCase() ? (supplier.fromSnapshot ? 'Paid to a different wallet than the one in the record at the last check. See the payment below.' : 'Paid to a different wallet than the one in the record now. See the payment below.') : 'Already paid. See the payment below.') : detail.payment && detail.payment.state !== 'FAILED' ? 'A payment is on its way. See its status below.' : destinationReady ? 'Payments go here.' : hasWallet ? `This wallet has to be verified before it can be paid. ${walletHelp}` : `This supplier has no wallet yet. ${walletHelp}`),
       ),
       h('div', { class: 'destination' },
         h('h3', {}, 'On the invoice'),
         h('p', { class: 'mono' }, invoice.invoice_payee_address || 'None'),
         addressBadge,
-        h('p', { class: 'muted', style: 'font-size: var(--text-sm); margin-top: 8px; margin-bottom: 0;' }, addressNote),
+        h('p', { class: 'muted destination-note' }, addressNote),
       ),
     ),
     h('p', { class: 'guide-note' }, `Bill in accounting: ${invoice.purchase_invoice_id || 'not linked'}`),
@@ -246,11 +293,14 @@ async function renderInvoice(root, [invoiceId]) {
     );
   }
 
-  const next = panel('Next step',
+  const copy = h('div', { class: 'next-step-copy' },
+    h('h2', {}, fixes.length ? 'Fix this first' : 'Next step'),
+    fixes.map(fixItem),
     h('p', {}, nextActionText(detail, actions, flagged, setup?.deployment?.approval)),
   );
+  const next = h('section', { class: `card finding next-step ${tone}` }, copy);
   const controls = h('div', { class: 'action-row' });
-  if (actions.evaluate && !detail.rejected && can('operate')) controls.append(actionButton(decision ? 'Run checks again' : 'Run checks', () => mutate(`${base}/evaluate`), feedback, { class: !decision ? 'btn-primary' : '', 'data-action': 'evaluate' }));
+  if (actions.evaluate && !detail.rejected && can('operate')) controls.append(actionButton(decision ? 'Run checks again' : 'Run checks', () => mutate(`${base}/evaluate`), feedback, { class: !decision || fixes.length ? 'btn-primary' : '', 'data-action': 'evaluate' }));
   if (actions.pay && can('pay')) controls.append(actionButton(setup?.deployment?.payment_provider === 'mock' ? 'Pay (simulated)' : 'Pay', async () => {
     // Re-read the mode at the moment of confirmation. Unknown/missing metadata must fail closed.
     const deployment = await deploymentContext();
@@ -260,9 +310,10 @@ async function renderInvoice(root, [invoiceId]) {
   if (actions.writeback && can('operate')) controls.append(actionButton('Book the payment again', () => mutate(`${base}/payment/erp-writeback`), feedback, { class: 'btn-primary' }));
   if (actions.reconcile && can('pay')) controls.append(actionButton('Check or finish payment', () => mutate(`${base}/payment/reconcile`), feedback));
   if (detail.payment) controls.append(h('a', { class: 'btn', href: `#/payments/${encodeURIComponent(invoice.id)}` }, 'Payment details'));
-  next.append(controls, feedback);
+  copy.append(feedback);
+  if (controls.childElementCount) next.append(controls);
   // What to do comes before the evidence for it: a held invoice can list a dozen checks.
-  stages.after(next, ...(linkPanel ? [linkPanel] : []));
+  root.querySelector(detail.payment ? '.payment-stages' : '.invoice-summary').after(next, ...(linkPanel ? [linkPanel] : []));
   // The approval form answers the case, so it sits directly under it.
   const placeReview = (node) => (caseNodes.at(-1) || linkPanel || next).after(node);
 
@@ -276,7 +327,7 @@ async function renderInvoice(root, [invoiceId]) {
       : '';
     // While a case is open, its table above is the one list of what failed and who fixes it, so the
     // full evidence starts closed instead of listing every failure a second time.
-    const caseOpen = caseResult && !(caseResult instanceof Error) && caseResult.status === 'open' && (caseResult.items || []).length > 0;
+    const caseOpen = Boolean(openCase?.items?.length);
     const passedCount = material.filter((check) => check.passed).length;
     // The case lists only what someone has to fix; a check that failed for another reason (an invoice
     // that is not due yet) is shown here, so closing the full table hides nothing that still fails.
@@ -284,15 +335,17 @@ async function renderInvoice(root, [invoiceId]) {
       const inCase = new Set((caseResult.items || []).map((item) => item.check_code));
       const alsoFailing = material.filter((check) => !check.passed && !inCase.has(check.code));
       if (alsoFailing.length) {
-        root.append(panel('Also failing',
-          table(['Check', 'Result'], alsoFailing.map((check) => h('tr', {},
-            h('td', {}, h('div', { style: 'font-weight: 500;' }, humanizeCode(check.code))),
-            h('td', {}, check.detail, explainAction('checks', check.code) ? h('p', { class: 'muted' }, explainAction('checks', check.code)) : null),
-          ))),
-        ));
+        caseNodes[0].querySelector('details').before(...alsoFailing.map((check) => h('p', { class: 'muted' },
+          `Also not passed: ${humanizeCode(check.code)}. ${check.detail} ${explainAction('checks', check.code) || ''}`)));
       }
     }
-    root.append((caseOpen ? collapsible : panel)(caseOpen ? `All checks · ${passedCount} of ${material.length} passed` : 'Checks',
+    // Two notes are worth a look before money goes out, even though they do not stop the payment.
+    const lookFirst = advisory.filter((check) => check.code !== 'history_insufficient');
+    if (lookFirst.length && beforePaying) {
+      next.after(h('section', { class: 'card finding warning' }, h('h2', {}, 'Look at this before paying'), lookFirst.map((check) => h('p', {}, check.detail))));
+    }
+    // Closed when the table has nothing to add: everything passed, or the failures are listed above.
+    root.append((caseOpen || passedCount === material.length ? collapsible : panel)(`All checks (${passedCount} of ${material.length} passed)`,
       h('p', { class: 'muted' }, `${passedCount} of ${material.length} passed.${advisoryNote}`),
       table(['Check', 'Result', 'What to do', 'Details'], [...checks].sort((a, b) => Number(a.passed) - Number(b.passed)).map((check) => {
         const advisoryCheck = ADVISORY_CHECKS.has(check.code);
@@ -367,7 +420,8 @@ async function renderInvoice(root, [invoiceId]) {
       h('dt', {}, 'Booking entry for the fee'), h('dd', {}, detail.payment.erp_fee_entry_id || (detail.payment.erp_fee_status === 'NOT_APPLICABLE' ? 'No fee' : detail.payment.fee_units == null ? 'Not known yet' : 'Not booked yet'))),
   ));
   const verdict = h('div', { role: 'status', 'aria-live': 'polite' });
-  root.append(panel(concept('audit_chain', 'History'),
+  if (openCase?.draft) root.append(draftCard(openCase.draft));
+  const historyPanel = collapsible('History',
     actionButton('Check history', async () => {
       const result = await api('/audit/verify');
       verdict.replaceChildren(
@@ -386,7 +440,9 @@ async function renderInvoice(root, [invoiceId]) {
       );
     }, verdict, { 'data-action': 'verify-audit' }), verdict,
     table(['When', 'What happened', 'Status', 'Hash', 'Signature'], events.map((event) => h('tr', {}, h('td', {}, formatTimestamp(event.created_at)), h('td', {}, humanizeCode(event.type)), h('td', {}, event.state ? badge(event.state, stateTone(event.state)) : '—'), h('td', { title: event.event_hash || '' }, short(event.event_hash)), h('td', {}, event.signature ? badge('Signed', 'good') : 'Unsigned')))),
-  ));
+  );
+  historyPanel.id = 'invoice-history';
+  root.append(historyPanel);
 }
 
 registerView('invoice', renderInvoice);

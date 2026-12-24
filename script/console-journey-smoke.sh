@@ -41,7 +41,7 @@ assert_no_payment
 browser open "http://127.0.0.1:$PORT/console/#/invoice/demo-invoice-suspicious"
 ready
 browser click 'button[data-action=evaluate]'
-browser wait --text 'Fix the problems below'
+browser wait --text 'Fix what failed'
 check "if(document.querySelector('[data-action=review-payment]') || [...document.querySelectorAll('button')].some(b=>b.textContent.includes('Accept and run checks again'))) throw Error('Blocking evidence offered approval/payment');"
 check "const detail=await(await fetch('/invoices/demo-invoice-suspicious')).json(); const block=detail.decision.policy_checks.find(c=>c.code==='accounting_invoice_match'); if(detail.state!=='ESCALATED'||!block||block.passed||block.overridable) throw Error('Hard accounting block missing'); if(document.querySelector('.destination.trusted p.mono').textContent!=='0x1111111111111111111111111111111111111111'||document.querySelector('.destination input, .destination select, .destination [contenteditable]')) throw Error('Trusted destination editable or wrong');"
 assert_no_payment
@@ -86,6 +86,7 @@ check "if(document.querySelector('[data-action=review-payment]')) throw Error('D
 browser reload
 ready
 check "const payments=await(await fetch('/payments')).json(); if(payments.count!==1 || document.querySelector('[data-action=review-payment]')) throw Error('Reload offered or created duplicate payment');"
+browser click '#invoice-history > summary'
 browser click 'button[data-action=verify-audit]'
 browser wait --text 'No changes found'
 browser click 'a[href="#/payments/demo-invoice-legitimate"]'

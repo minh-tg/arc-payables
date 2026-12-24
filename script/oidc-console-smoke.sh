@@ -42,7 +42,7 @@ browser wait --fn "document.querySelector('.journey-step')?.classList.contains('
 browser open "http://127.0.0.1:$PORT/console/#/invoice/demo-invoice-suspicious"
 ready
 browser click 'button[data-action=evaluate]'
-browser wait --text 'Fix the problems below'
+browser wait --text 'Fix what failed'
 browser open "http://127.0.0.1:$PORT/console/#/invoice/demo-invoice-legitimate"
 ready
 browser click 'button[data-action=evaluate]'
@@ -69,6 +69,7 @@ browser wait 'dialog[open]'
 browser click '[data-action=confirm-payment]'
 browser wait --text 'Paid and booked'
 check "const detail=await(await fetch('/invoices/demo-invoice-legitimate')).json(); const payments=await(await fetch('/payments')).json(); if(detail.state!=='ERP_RECORDED'||payments.count!==1) throw Error('Expected exactly one recorded mock payment');"
+browser click '#invoice-history > summary'
 browser click '[data-action=verify-audit]'
 browser wait --text 'No changes found'
 for width in 1440 390 320; do

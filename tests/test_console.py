@@ -364,17 +364,17 @@ def test_phone_header_keeps_refresh_on_the_title_row():
     assert "#environment-label { grid-column: 1; grid-row: 2;" in rules
 
 
-def test_the_three_faces_are_bundled_and_served_with_their_licences(tmp_path):
+def test_both_faces_are_bundled_and_served_with_their_licences(tmp_path):
     html = (WEB_DIR / "index.html").read_text()
     files = re.findall(r"url\('(fonts/[\w.-]+\.woff2)'\)", html)
-    assert len(files) == 3, files
+    assert len(files) == 2, files
     client = _client(tmp_path)
     for name in files:
         assert (WEB_DIR / name).is_file(), name
         response = client.get(f"/console/{name}")
         assert response.status_code == 200, name
         assert response.content[:4] == b"wOF2", name
-    for licence in ("OFL-SourceSerif4.txt", "OFL-PublicSans.txt", "OFL-IBMPlexMono.txt"):
+    for licence in ("OFL-PublicSans.txt", "OFL-IBMPlexMono.txt"):
         assert "SIL Open Font License" in (WEB_DIR / "fonts" / licence).read_text(), licence
 
 
@@ -392,7 +392,7 @@ def test_the_explanations_off_view_never_hands_null_to_append():
     assert "return null" not in body
 
 
-def test_every_module_and_both_interface_fonts_are_preloaded():
+def test_every_module_and_the_interface_font_are_preloaded():
     html = (WEB_DIR / "index.html").read_text()
     preloaded = set(re.findall(r'<link rel="modulepreload" href="([a-z]+\.js)"', html))
     assert preloaded == {path.name for path in WEB_DIR.glob("*.js")}, (

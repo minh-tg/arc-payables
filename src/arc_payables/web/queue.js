@@ -70,6 +70,23 @@ async function loadInvoices({ count, total }) {
   return { items, next, total: first.total };
 }
 
+// Which invoices the list shows. A paid invoice that is not booked yet is on both lists: the money is out
+// and someone still has to book it. One that is only waiting for its due date asks nothing of anyone.
+const TO_DO = ['RECEIVED', 'EVIDENCE_CHECKING', 'ELIGIBLE', 'HELD', 'ESCALATED', 'CONFIRMED', 'ERP_PENDING', 'FAILED', 'NEEDS_RECONCILIATION'];
+const TABS = [
+  ['all', 'All', () => true],
+  // A rejection does not settle a payment that already exists: it still has to be checked or booked.
+  ['todo', 'To do', ({ state, rejected, payment }) => (!rejected || (payment && payment.state !== 'FAILED')) && TO_DO.includes(state)],
+  ['ready', 'Ready to pay', ({ state, rejected }) => !rejected && state === 'ELIGIBLE'],
+  ['paid', 'Paid', ({ state }) => ['CONFIRMED', 'ERP_PENDING', 'ERP_RECORDED'].includes(state)],
+];
+export function tabsOf(item) {
+  return TABS.filter(([, , matches]) => matches(item)).map(([key]) => key);
+}
+// Kept while the page re-renders after Run checks or Refresh, and back to All on another page.
+let chosenTab = 'all';
+window.addEventListener('hashchange', () => { chosenTab = 'all'; });
+
 async function renderQueue(root) {
   // The invoice list is paged: 50 at a time, newest first, and more on request.
   const [plan, first, history] = await Promise.all([api('/plan'), loadInvoices(queueShown), api('/plans')]);
@@ -100,7 +117,12 @@ async function renderQueue(root) {
   // The plan runs a live, read-only decision for every invoice. One nobody has evaluated yet is a
   // preview, and its row says so; /plan lists those ids, whichever page they would sit on.
   const unevaluated = new Set(plan.unevaluated || []);
-  root.append(sectionHeading({ title: 'Invoices' }));
+  const addPanel = can('operate') ? addPayablePanel() : null;
+  root.append(sectionHeading({ title: 'Invoices', trailing: addPanel && h('button', { onclick: () => {
+    addPanel.open = true;
+    addPanel.scrollIntoView({ block: 'start' });
+    addPanel.querySelector('summary').focus({ preventScroll: true });
+  } }, 'Add an invoice') }));
 
   const feedback = h('div', { role: 'status', 'aria-live': 'polite' });
   const evaluate = async (invoiceId) => {
@@ -125,15 +147,15 @@ async function renderQueue(root) {
   const invoiceRow = ({ invoice, state, payment, rejected }) =>
     h(
       'tr',
-      {},
+      { 'data-tabs': tabsOf({ state, rejected, payment }).join(' ') },
       h(
         'td',
         {},
         h('a', { href: `#/invoice/${encodeURIComponent(invoice.id)}`, style: 'font-weight: 500;' }, invoice.invoice_number || invoice.id),
       ),
       supplierCell(invoice.supplier_id),
-      h('td', { class: 'num' }, money(invoice.amount)),
       h('td', { class: 'date', title: invoice.due_date || null }, formatDate(invoice.due_date)),
+      h('td', { class: 'num' }, money(invoice.amount)),
       h('td', {}, badge(stateLabel(state, payment), stateTone(state))),
       h(
         'td',
@@ -151,8 +173,27 @@ async function renderQueue(root) {
       ),
     );
 
-  const headers = ['Invoice', 'Supplier', 'Amount', 'Due', 'Status', ''];
+  const headers = ['Invoice', 'Supplier', 'Due', 'Amount', 'Status', ''];
   const invoiceTable = table(headers, invoices.map(invoiceRow));
+  const tabs = h('div', { class: 'tabs', role: 'group', 'aria-label': 'Filter invoices' });
+  const tabNote = h('p', { class: 'muted' });
+  const showTab = (key) => {
+    chosenTab = key;
+    const rows = [...invoiceTable.querySelectorAll('tbody tr')];
+    for (const row of rows) row.hidden = !row.dataset.tabs?.split(' ').includes(key);
+    // The list loads in pages, so a count over the loaded rows is only the real one once all are here.
+    const complete = invoices.length >= total;
+    tabs.replaceChildren(...TABS.map(([name, label, matches]) => h('button', {
+      'aria-pressed': String(name === key),
+      onclick: () => { showTab(name); tabs.querySelector('[aria-pressed="true"]').focus(); },
+    }, complete ? `${label} ${invoices.filter(matches).length}` : label)));
+    const empty = rows.length > 0 && rows.every((row) => row.hidden);
+    invoiceTable.hidden = empty;
+    tabNote.replaceChildren(
+      !complete && key !== 'all' ? `This only looks through the newest ${invoices.length} invoices. Show more to include older ones.`
+        : empty ? 'No invoices here.' : '');
+    tabNote.hidden = !tabNote.textContent;
+  };
   const more = h('div', { class: 'action-row' });
   // Its own live region: sharing the Evaluate one would let a finished page erase a failed evaluation.
   const pageStatus = h('div', { role: 'status', 'aria-live': 'polite', class: 'muted' });
@@ -189,8 +230,9 @@ async function renderQueue(root) {
         const active = document.activeElement;
         const keepsFocus = active && active !== document.body && !more.contains(active);
         showMore();
+        showTab(chosenTab);
         fillSupplierNames();
-        if (!keepsFocus) newRows[0]?.querySelector('a')?.focus();
+        if (!keepsFocus) newRows.find((row) => !row.hidden)?.querySelector('a')?.focus();
         pageStatus.replaceChildren(`${newRows.length} more invoices. ${invoices.length} of ${total} shown.`);
       }, pageStatus),
       h('span', { class: 'muted' }, ` ${invoices.length} of ${total} shown`),
@@ -210,15 +252,10 @@ async function renderQueue(root) {
       demo ? h('p', { class: 'muted' }, 'To try it out, load the two example invoices on the Overview.') : null,
       demo ? h('a', { class: 'btn', href: '#/overview' }, 'Open overview') : null,
     ));
-  } else root.append(
-    panel(
-      `${total} ${total === 1 ? 'invoice' : 'invoices'}`,
-      invoiceTable,
-      more,
-      pageStatus,
-      feedback,
-    ),
-  );
+  } else {
+    root.append(h('section', { class: 'card', 'aria-label': 'Invoices' }, tabs, tabNote, invoiceTable, more, pageStatus, feedback));
+    showTab(chosenTab);
+  }
 
   const orderedRows = plan.ordered.map((entry, index) =>
     h(
@@ -251,7 +288,7 @@ async function renderQueue(root) {
     h('h3', {}, 'Not payable now'),
     table(['Invoice', 'Amount', 'Status', 'Reason'], excludedRows),
   ));
-  if (can('operate')) root.append(addPayablePanel());
+  if (addPanel) root.append(addPanel);
 
   const capacity = h(
     'div',

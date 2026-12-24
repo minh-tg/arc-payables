@@ -107,3 +107,51 @@ const notes = previewNotes({changed_suppliers: ['Acme'], ignored_columns: []});
 assert.match(notes[0], /or whether it is verified, for: Acme/);
 """,
     )
+
+
+def test_each_invoice_tab_lists_what_its_name_says(tmp_path):
+    _run(
+        tmp_path,
+        """
+const { tabsOf } = await import('./queue.js');
+const tabs = (state, rejected = false, payment = null) => tabsOf({state, rejected, payment}).join(' ');
+assert.equal(tabs('ELIGIBLE'), 'all todo ready');
+assert.equal(tabs('ESCALATED'), 'all todo');
+assert.equal(tabs('ERP_RECORDED'), 'all paid');
+assert.equal(tabs('ERP_PENDING'), 'all todo paid', 'paid, and someone still has to book it');
+assert.equal(tabs('CONFIRMED'), 'all todo paid', 'paid, and the booking has not started');
+assert.equal(tabs('NEEDS_RECONCILIATION'), 'all todo', 'an unclear payment is not listed as paid');
+assert.equal(tabs('FAILED'), 'all todo');
+assert.equal(tabs('ELIGIBLE', true), 'all', 'a rejected invoice is not ready to pay');
+assert.equal(tabs('NEEDS_RECONCILIATION', true, {state: 'NEEDS_RECONCILIATION'}), 'all todo', 'its payment is still open');
+assert.equal(tabs('ERP_PENDING', true, {state: 'CONFIRMED'}), 'all todo paid', 'its payment is still not booked');
+assert.equal(tabs('FAILED', true, {state: 'FAILED'}), 'all');
+""",
+    )
+
+
+def test_the_box_at_the_top_follows_the_current_state_and_not_an_old_result(tmp_path):
+    _run(
+        tmp_path,
+        """
+const { nextStepBox } = await import('./invoice.js');
+const record = {check_code: 'accounting_match', fix: 'source_record'};
+const openCase = {items: [record, {check_code: 'amount_limit', fix: 'human_review'}]};
+const none = {blocking: []};
+const pay = {blocking: [], pay: true};
+const blocked = {blocking: [{code: 'accounting_match'}]};
+const box = (detail, actions, flagged = false) => nextStepBox(detail, actions, flagged, openCase);
+assert.deepEqual(box({state: 'ELIGIBLE'}, pay), {tone: 'good', fixes: [], beforePaying: true});
+assert.deepEqual(box({state: 'HELD'}, blocked), {tone: 'critical', fixes: [record], beforePaying: true});
+assert.deepEqual(box({state: 'HELD'}, blocked, true).fixes, [], 'a risk match comes first');
+assert.deepEqual(box({state: 'HELD', rejected: true}, blocked).fixes, []);
+for (const old of [pay, blocked]) {
+  assert.deepEqual(box({state: 'NEEDS_RECONCILIATION'}, old), {tone: 'warning', fixes: [], beforePaying: true});
+}
+assert.equal(box({state: 'NEEDS_RECONCILIATION'}, blocked, true).tone, 'critical', 'a risk match stays red');
+const retry = box({state: 'ELIGIBLE', payment: {state: 'FAILED'}}, pay);
+assert.ok(retry.beforePaying, 'a possible duplicate is shown again before a second attempt');
+assert.equal(box({state: 'NEEDS_RECONCILIATION', payment: {state: 'NEEDS_RECONCILIATION'}}, {...none, reconcile: true}).tone, 'critical');
+assert.equal(box({state: 'ERP_RECORDED', payment: {state: 'CONFIRMED'}}, none).beforePaying, false);
+""",
+    )

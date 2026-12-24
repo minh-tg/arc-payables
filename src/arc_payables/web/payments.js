@@ -102,7 +102,7 @@ function filters(state, onPick) {
   ];
   return h(
     'div',
-    { class: 'credentials' },
+    { class: 'tabs', role: 'group', 'aria-label': 'Filter payments' },
     options.map(([key, label]) =>
       h(
         'button',
@@ -356,7 +356,7 @@ async function renderPayments(root, [reference] = []) {
         h('td', { class: 'num' }, money(row.amount_usdc)),
         h('td', { class: 'mono', title: row.recipient || null }, row.recipient ? shortHash(row.recipient) : '—'),
         h('td', {}, row.confirmation_status ? badge(row.confirmation_status, stateTone(row.confirmation_status)) : '—', row.simulated ? badge('Simulated', 'warn') : null, ),
-        h('td', {}, row.erp_status ? badge(row.erp_status === 'RECORDED' ? 'Booked' : row.erp_status, stateTone(row.erp_status)) : '—'),
+        h('td', {}, row.erp_status ? row.erp_status === 'RECORDED' ? badge('Booked', 'good') : badge(row.erp_status, stateTone(row.erp_status)) : '—'),
         h('td', { class: 'num' }, row.fee_usdc ? money(row.fee_usdc) : '—'),
         h(
           'td',
@@ -410,7 +410,7 @@ async function renderPayments(root, [reference] = []) {
   root.append(reconciliationPanel());
 
   const lookupInput = h('input', { 'aria-label': 'Payment reference', placeholder: 'Invoice number or transaction hash' });
-  const reportHost = h('div', {});
+  const reportHost = h('div', { class: 'report' });
   const lookup = h(
     'button',
     {
