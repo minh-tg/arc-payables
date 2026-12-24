@@ -10,10 +10,10 @@ from fastapi import HTTPException
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-#: The largest valid request is a CSV file of 200,000 characters. JSON can need six bytes for one of them.
-MAX_BODY_BYTES = 2 * 1024 * 1024
+#: The largest valid requests hold 200,000 characters of text, and JSON can need 12 bytes for one, an emoji.
+MAX_BODY_BYTES = 4 * 1024 * 1024
 
-TOO_LARGE = {"code": "body_too_large", "message": "This request is too large. The limit is 2 MB."}
+TOO_LARGE = {"code": "body_too_large", "message": "This request is too large. The limit is 4 MB."}
 
 
 class RequestSizeLimit:

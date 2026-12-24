@@ -56,5 +56,7 @@ def test_a_body_at_the_limit_still_reaches_the_sign_in_check(client):
     assert client.post("/invoices/csv", content=body, headers=JSON).status_code == 401
 
 
-def test_the_largest_csv_file_fits_even_when_every_character_is_escaped():
-    assert len(json.dumps({"content": "\u0001" * 200_000, "plan_id": "a" * 64})) < MAX_BODY_BYTES
+@pytest.mark.parametrize("character", ["a", "\u0001", "\N{GRINNING FACE}"])
+def test_the_largest_text_fits_however_it_is_written(client, character):
+    body = json.dumps({"content": character * 200_000}).encode()
+    assert client.post("/invoices/csv", content=body, headers=JSON).status_code == 401
