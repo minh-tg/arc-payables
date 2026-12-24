@@ -100,6 +100,24 @@ assert.match(said({complete_from_block: 0}), /Payments here 0/);
     )
 
 
+def test_the_payments_page_says_how_far_the_blockchain_was_compared(tmp_path):
+    _run(
+        tmp_path,
+        """
+const { comparedNote, reconciliationResult } = await import('./payments.js');
+const at = '2026-12-24T14:00:00+00:00';
+const note = (status) => { const made = comparedNote(status); return made ? text([made]) : null; };
+assert.equal(note(null), null);
+assert.equal(note({compared_through: null, caught_up: false, unknown_payments: 0}), null);
+assert.match(note({compared_through: at, caught_up: true, unknown_payments: 0}), /Compared up to .*2026.*No unknown payments/);
+assert.doesNotMatch(note({compared_through: at, caught_up: false, unknown_payments: 0}), /No unknown/);
+assert.match(note({compared_through: at, caught_up: true, unknown_payments: 2}), /2 payments this app doesn't know/);
+const part = text(reconciliationResult({blocking: 0, review: 1, findings: [], records: 0, observations: 0, coverage: {complete_from_block: 5, compared_through: at}}));
+assert.match(part, /everything up to .*2026.* and the newest day/);
+""",
+    )
+
+
 def test_the_history_check_claims_signatures_only_when_it_compared_them(tmp_path):
     _run(
         tmp_path,

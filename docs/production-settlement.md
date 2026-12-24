@@ -29,12 +29,12 @@ Reporting an unresolved one as settled hides money that left. So the tool never 
 single "ok": it reports a blocked conclusion and an unresolved question separately, and the exit
 code reflects only the first.
 
-The one case where absence *is* proof is a search that starts at block 0. That is why the default
-range is from genesis, and why a partial range changes the conclusion rather than the confidence:
+The one case where absence *is* proof is a search of the contract's whole history. That is what a run without a
+range does, and why a partial range changes the conclusion rather than the confidence:
 
 | Search range | Record claims settled, no event found | Record attempted, no event found |
 | --- | --- | --- |
-| from block 0 | `settlement_without_evidence` — **blocking** | `not_settled_proven` — review |
+| whole history | `settlement_without_evidence` — **blocking** | `not_settled_proven` — review |
 | from a later block | `unresolved_uncertainty` — review | `unresolved_uncertainty` — review |
 
 A recorded transaction hash is better evidence than any range: the receipt either contains the
@@ -57,11 +57,25 @@ guard's event for this payment or it does not, so that path needs no window at a
 | `amount_mismatch`, `recipient_mismatch`, `token_mismatch`, `evidence_mismatch`, `payer_mismatch` | blocking | The permit on file is not the permit that was paid. | The decision that was paid is not the decision on file. Treat as an incident. |
 | `guard_mismatch`, `chain_id_mismatch` | blocking | The record belongs to a different deployment or chain. | Reconcile it against the deployment that authorized it. |
 | `malformed_event` | blocking | A log from the guard address cannot be decoded. | Settlement history is not fully accounted for; inspect the raw logs. |
-| `unresolved_uncertainty` | review | Absence within a partial range, or a receipt that could not be read. | Re-run with `--from-block 0`, or resolve from the recorded transaction, the guard's `used()` mapping, or the provider. **Never resend on this evidence alone.** |
+| `unresolved_uncertainty` | review | Absence within a partial range, or a receipt that could not be read. | Re-run without a range, or resolve from the recorded transaction, the guard's `used()` mapping, or the provider. **Never resend on this evidence alone.** |
 | `provider_resolution_required` | review | A custodial submission is not visible on chain. | Only the provider can resolve its outcome. |
 | `not_settled_proven` | review | The authorization did not settle, and the search covered the whole chain. | Re-evaluate the invoice; do not resend the old authorization. |
-| `range_truncated` | review | The requested range exceeded the scan cap, so only the newest part was searched. | Caveat about coverage, not a funds fault. Narrow the range if you need the older history. |
+| `range_truncated` | review | The history is still being read, or a range you gave is wider than 200,000 blocks. | No fault. Let the worker go on, or run the command without a range: it reads to the end. |
 | `provider_not_live` | review | The configured provider is the mock, which moves no money. | Nothing to reconcile. This report says nothing about a real chain. |
+
+## How far it looks
+
+The app saves every payment event of the contract and up to which block it has read. It starts at the block the
+contract was created in, so a comparison without a range covers everything the contract ever paid.
+
+The worker reads on with every pass, at most 200,000 blocks (about a day of Arc blocks). The first time, a contract
+that is two months old takes a few hours that way, because the public node limits requests. **Compare now** on the Payments page does the same step and
+also looks at the newest day, and the page says up to which date everything was compared. The command reads to the
+end in one go, which can take an hour the first time. You can stop it and start it again, it goes on where it was.
+
+A payment on the blockchain that this app has no record of raises the alert `unknown_payments` for a day and stays in
+the metric `arc_payables_unknown_payments`. Stop all payments and find out who signed it. There is a harmless case
+too: the contract was used with another database before, or an older backup was restored.
 
 ## Running it
 
@@ -75,7 +89,7 @@ uv run arc-payables-reconcile
 # JSON, for a scheduler or a dashboard
 uv run arc-payables-reconcile --json
 
-# A bounded window, when the chain is large (absence is then not proof)
+# Only a part, for looking something up (absence is then not proof)
 uv run arc-payables-reconcile --from-block 64000000 --to-block 64100000
 ```
 
@@ -101,8 +115,8 @@ for what it did and did not look at.
 ### On an unresolved finding
 
 Unresolved is not the same as failed. The financial remedy for a wrong "failed" here is paying twice.
-Re-run with `--from-block 0` to convert uncertainty into a conclusion; if the range is too large to
-scan, resolve the individual payment from its transaction, the guard's `used(paymentId)` mapping, or
+Re-run without a range to convert uncertainty into a conclusion; if the node cannot be read to the
+end, resolve the individual payment from its transaction, the guard's `used(paymentId)` mapping, or
 the provider, and record the answer.
 
 ## Production settlement: the architecture this needs

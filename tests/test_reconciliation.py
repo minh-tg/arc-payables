@@ -156,7 +156,9 @@ class StubRpc:
         logs: list[dict] | None = None,
         receipts: dict[str, dict] | None = None,
         fail_on: set[str] | None = None,
+        created: int = 0,
     ):
+        self.created = created
         self.chain_id = chain_id
         self.latest = latest
         self.logs = logs or []
@@ -179,6 +181,10 @@ class StubRpc:
             return [log for log in self.logs if start <= int(log["blockNumber"], 16) <= end]
         if method == "eth_getTransactionReceipt":
             return self.receipts.get(params[0])
+        if method == "eth_getCode":
+            return "0x60" if int(params[1], 16) >= self.created else "0x"
+        if method == "eth_getBlockByNumber":
+            return {"timestamp": hex(1_790_000_000 + int(params[0], 16) // 2)}
         raise AssertionError(f"unexpected RPC call {method}")
 
 
@@ -530,7 +536,9 @@ def test_a_range_wider_than_the_cap_is_scanned_from_the_newest_end_and_reported(
     payment = _settle(workflow, invoice_id)
     monkeypatch.setattr(reconcile_module, "MAX_SCAN_BLOCKS", 100)
 
-    report = reconcile(store, _settings(tmp_path), rpc=StubRpc(logs=[_log(payment, block=9_999)], latest=10_000))
+    report = reconcile(
+        store, _settings(tmp_path), rpc=StubRpc(logs=[_log(payment, block=9_999)], latest=10_000), from_block=0
+    )
     assert RANGE_TRUNCATED in _kinds(report)
     assert report.coverage["from_block"] == 10_000 - 100 + 1
     assert report.ok is True  # truncation is a caveat about coverage, not a funds fault
@@ -541,7 +549,7 @@ def test_a_range_of_exactly_the_cap_is_searched_completely(tmp_path, monkeypatch
     payment = _settle(workflow, invoice_id)
     monkeypatch.setattr(reconcile_module, "MAX_SCAN_BLOCKS", 100)
 
-    report = reconcile(store, _settings(tmp_path), rpc=StubRpc(logs=[_log(payment, block=0)], latest=99))
+    report = reconcile(store, _settings(tmp_path), rpc=StubRpc(logs=[_log(payment, block=0)], latest=99), from_block=0)
     assert RANGE_TRUNCATED not in _kinds(report)
     assert (report.coverage["from_block"], report.observations) == (0, 1)
 

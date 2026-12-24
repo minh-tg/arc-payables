@@ -99,6 +99,10 @@ a release renames that section to the new version.
 
 ### Fixed
 
+- **Compare now** and `arc-payables-reconcile` looked at the newest 28 hours only, so an older payment without a
+  record was never found. They now cover everything since the contract was created. The worker reads on with every
+  pass, the Payments page says up to which date everything was compared, and a payment this app doesn't know
+  raises an alert.
 - Several matching bills from one supplier could be paid automatically although together they were far above the
   automatic limit. The new limits per supplier and per day stop that, and `SECOND_APPROVER_FROM_USDC` counts
   what the supplier got in the last 7 days too.

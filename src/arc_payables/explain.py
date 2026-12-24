@@ -276,6 +276,7 @@ STEPS: dict[str, dict[str, Any]] = {
     "autopay": _row("Pays invoices that passed all checks."),
     "rescreen": _row("Checks suppliers against sanctions and risk lists again."),
     "observe": _row("Reads the wallet balance and the payment limits."),
+    "compare": _row("Looks on the blockchain for payments that this app doesn't know."),
 }
 
 #: Why a settled payment is not in the books yet. An adapter can also report a code of its own, and

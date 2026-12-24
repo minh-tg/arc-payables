@@ -232,6 +232,9 @@ def run_pass(
         report.steps.append(_rescreen(workflow))
 
     report.steps.append(_observe(workflow))
+    comparison = _compare(workflow)
+    if comparison is not None:
+        report.steps.append(comparison)
 
     report.finished_at = now()
     _raise_alerts(workflow, report, alerts_sink)
@@ -781,6 +784,26 @@ def _observe(workflow: APWorkflow) -> StepReport:
         limits = workflow.payment_provider.guard_limits()
         if limits:
             step.detail["guard"] = {key: round(value / 1_000_000, 6) for key, value in limits.items()}
+    return step
+
+
+def _compare(workflow: APWorkflow) -> StepReport | None:
+    """Read the contract's payments on and count the ones this app has no record of.
+
+    Last, because a slow node must not hold up a payment.
+    """
+    from .reconcile import read_history
+
+    step = StepReport(name="compare")
+    try:
+        history = read_history(workflow.store, workflow.settings)
+        if history is None:
+            return None
+        step.detail = {"compared_through": history["through_time"], "caught_up": bool(history["caught_up"])}
+        step.detail["unknown_payments"] = len(workflow.store.unknown_contract_payments())
+    except Exception as exc:
+        step.error = _bounded(exc)
+        step.failed += 1
     return step
 
 
