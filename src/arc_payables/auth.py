@@ -27,6 +27,8 @@ SESSION_COOKIE = "__Host-arc_payables_session"
 LOGIN_COOKIE = "__Host-arc_payables_login"
 DEV_SESSION_COOKIE = "arc_payables_session"
 DEV_LOGIN_COOKIE = "arc_payables_login"
+#: How long a started sign-in can be finished.
+LOGIN_SECONDS = 300
 ROLE_PERMISSIONS = {
     "reader": {"read"},
     "operator": {"read", "operate"},
@@ -82,7 +84,6 @@ def fail(status: int, code: str) -> HTTPException:
                 "oidc_unavailable": "Identity verification is unavailable; access remains blocked.",
                 "oidc_invalid": "The identity provider response could not be verified.",
                 "login_state_invalid": "This sign-in request expired or was already used.",
-                "login_capacity": "Too many sign-ins are in progress; try again in a few minutes.",
                 "session_capacity": "This deployment has reached its session limit; sign in again shortly.",
             }.get(code, "Identity access remains blocked."),
         },
@@ -126,6 +127,7 @@ class OIDCAuth:
         self._keys = None
         self._fetched_at = 0.0
         self._lock = threading.Lock()
+        self._login_key = store.deployment_secret("login_key").encode()
 
     @property
     def secure_cookie(self) -> bool:
@@ -181,13 +183,29 @@ class OIDCAuth:
             self._metadata, self._keys, self._fetched_at = metadata, keys, time.monotonic()
             return metadata, keys
 
+    def _login_value(self, purpose: str, cookie: str) -> str:
+        """The state, nonce or PKCE verifier that belongs to one login cookie.
+
+        A started sign-in is kept in the browser only. Rows in the database would need a limit, and a stranger
+        could use that limit up and lock everyone out. Without the key nobody can make a cookie that fits.
+        """
+        value = hmac.new(self._login_key, f"{purpose}.{cookie}".encode(), hashlib.sha256).digest()
+        return base64.urlsafe_b64encode(value).rstrip(b"=").decode()
+
+    def _started_login(self, cookie: str | None, state: str | None) -> int:
+        """When the sign-in this cookie and state belong to expires. Anything else is refused."""
+        if cookie and state and len(cookie) <= 200:
+            _, _, expires = cookie.rpartition(".")
+            if hmac.compare_digest(state.encode(), self._login_value("state", cookie).encode()):
+                # The expiry is part of what the state was made from, so it cannot be changed.
+                if int(expires) > int(time.time()):
+                    return int(expires)
+        raise fail(401, "login_state_invalid")
+
     def login(self):
         metadata, _ = self.configuration()
-        state, nonce, verifier, browser = (secrets.token_urlsafe(32) for _ in range(4))
-        try:
-            self.store.auth_save_login(digest(state), digest(nonce), verifier, digest(browser), int(time.time()))
-        except RuntimeError as exc:
-            raise fail(503, "login_capacity") from exc
+        browser = f"{secrets.token_urlsafe(32)}.{int(time.time()) + LOGIN_SECONDS}"
+        state, nonce, verifier = (self._login_value(purpose, browser) for purpose in ("state", "nonce", "verifier"))
         challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
         params = {
             "response_type": "code",
@@ -205,13 +223,19 @@ class OIDCAuth:
         url = metadata["authorization_endpoint"]
         response = RedirectResponse(url + ("&" if "?" in url else "?") + urlencode(params), status_code=302)
         response.set_cookie(
-            self.login_cookie, browser, max_age=300, httponly=True, secure=self.secure_cookie, samesite="lax", path="/"
+            self.login_cookie,
+            browser,
+            max_age=LOGIN_SECONDS,
+            httponly=True,
+            secure=self.secure_cookie,
+            samesite="lax",
+            path="/",
         )
         response.headers["Cache-Control"] = "no-store"
         response.headers["Referrer-Policy"] = "no-referrer"
         return response
 
-    def _decode_identity(self, token: str, login: dict, access_token: str | None):
+    def _decode_identity(self, token: str, nonce: str, access_token: str | None):
         try:
             header = jwt.get_unverified_header(token)
             if header.get("alg") != "RS256" or not isinstance(header.get("kid"), str):
@@ -246,7 +270,7 @@ class OIDCAuth:
                 not isinstance(claims["sub"], str)
                 or not 1 <= len(claims["sub"]) <= 255
                 or not isinstance(claims["nonce"], str)
-                or not hmac.compare_digest(digest(claims["nonce"]), login["nonce_hash"])
+                or not hmac.compare_digest(claims["nonce"].encode(), nonce.encode())
                 or claims["exp"] <= now
                 or claims["exp"] <= claims["iat"]
                 or claims["auth_time"] > now + self.settings.oidc_clock_skew_seconds
@@ -281,10 +305,8 @@ class OIDCAuth:
 
     def callback(self, request: Request, code: str | None, state: str | None):
         cookie = request.cookies.get(self.login_cookie)
-        if not state or not code or not cookie:
-            raise fail(401, "login_state_invalid")
-        login = self.store.auth_consume_login(digest(state), digest(cookie), int(time.time()))
-        if login is None:
+        login_expires = self._started_login(cookie, state)
+        if not code or not cookie or not state or self.store.auth_login_finished(digest(state)):
             raise fail(401, "login_state_invalid")
         metadata, _ = self.configuration()
         data = {
@@ -292,7 +314,7 @@ class OIDCAuth:
             "code": code,
             "client_id": self.settings.oidc_client_id,
             "redirect_uri": self.settings.oidc_redirect_uri,
-            "code_verifier": login["verifier"],
+            "code_verifier": self._login_value("verifier", cookie),
         }
         secret = self.settings.oidc_client_secret
         method = "client_secret_basic" if secret else "none"
@@ -314,8 +336,12 @@ class OIDCAuth:
                 raise ValueError("Invalid ID token")
         except Exception as exc:
             raise fail(503, "oidc_unavailable") from exc
-        identity, claims = self._decode_identity(token, login, tokens.get("access_token"))
+        identity, claims = self._decode_identity(token, self._login_value("nonce", cookie), tokens.get("access_token"))
         now = int(time.time())
+        # Written down only after the identity was verified, so a stranger cannot fill this list. Two requests
+        # at once can both get here, and only the first one is recorded.
+        if not self.store.auth_finish_login(digest(state), login_expires, now):
+            raise fail(401, "login_state_invalid")
         session = secrets.token_urlsafe(32)
         expires = min(
             claims["exp"],
