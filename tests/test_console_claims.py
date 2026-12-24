@@ -87,6 +87,19 @@ assert.match(said(1, 3), /1 problem .*3 more to look at/);
     )
 
 
+def test_a_comparison_that_could_not_read_the_blockchain_shows_no_counts(tmp_path):
+    _run(
+        tmp_path,
+        """
+const { reconciliationResult } = await import('./payments.js');
+const said = (coverage) => text(reconciliationResult({blocking: 1, review: 0, findings: [], records: 0, observations: 0, coverage}));
+assert.match(said({error: 'HTTPStatusError'}), /Payments here not compared/);
+assert.match(said({error: 'HTTPStatusError'}), /could not be read, try again in a minute/);
+assert.match(said({complete_from_block: 0}), /Payments here 0/);
+""",
+    )
+
+
 def test_the_history_check_claims_signatures_only_when_it_compared_them(tmp_path):
     _run(
         tmp_path,
