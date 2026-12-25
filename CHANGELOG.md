@@ -129,6 +129,8 @@ a release renames that section to the new version.
 
 ### Fixed
 
+- The ERPNext sandbox setup works with ERPNext 15.129.2 again. That version refuses a supplier in "All Supplier Groups",
+  so the demo supplier is now in "Services". A demo supplier from an earlier setup keeps its group.
 - After a real payment, the console no longer adds "With simulated payments, no money moved." to a paid invoice. The
   note now shows only for simulated payments.
 - A payment stays marked as simulated or real when `PAYMENT_PROVIDER` changes later. Before, all old payments in the
