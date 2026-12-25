@@ -308,8 +308,8 @@ class AccountingEvidence:
     source_supplier_id: str | None = None
     source_invoice_id: str | None = None
     source_invoice_lines: tuple[InvoiceLine, ...] = ()
-    corrects_invoice_id: str | None = None
-    """The cancelled bill this one replaces, if it is a corrected copy. Only read when a bill is imported."""
+    corrects_invoice_ids: tuple[str, ...] = ()
+    """The cancelled bills this one replaces, if it is a corrected copy. Only read when a bill is imported."""
 
 
 @dataclass(frozen=True)

@@ -1273,7 +1273,8 @@ def test_a_bill_corrected_twice_still_finds_its_invoice(runtime):
     erp = ErpBills(_bill("PINV-1"))
     workflow.accounting = erp.connector()
     first, _ = workflow.import_invoice("PINV-1", "first")
-    erp.correct("PINV-1", "PINV-1-1")
+    # The first correction had another mistake: a currency the app cannot convert.
+    erp.correct("PINV-1", "PINV-1-1", currency="JPY")
     erp.correct("PINV-1-1", "PINV-1-2")
 
     second, created = workflow.import_invoice("PINV-1-2", "second")
@@ -1281,7 +1282,6 @@ def test_a_bill_corrected_twice_still_finds_its_invoice(runtime):
     assert (second.id, created, second.purchase_invoice_id) == (first.id, False, "PINV-1-2")
 
 
-def test_bills_that_name_each_other_do_not_loop(runtime):
 def test_the_fee_entry_names_what_the_supplier_got(monkeypatch):
     """The invoice can name another amount by now, when a person booked the payment by hand."""
     connector = FrappeAccountingConnector(_settings())
@@ -1310,6 +1310,7 @@ def test_the_fee_entry_names_what_the_supplier_got(monkeypatch):
     assert "exactly 100" in str(posted[0]) and "120" not in str(posted[0])
 
 
+def test_bills_that_name_each_other_do_not_loop(runtime):
     from arc_payables.service import WorkflowError
 
     workflow = runtime["workflow"]

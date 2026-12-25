@@ -74,8 +74,6 @@ WITHHELD_STOPPED = "WITHHELD_STOPPED"
 PAID_FOR_ANOTHER_BILL = "PAID_FOR_ANOTHER_BILL"
 PAID_ANOTHER_AMOUNT = "PAID_ANOTHER_AMOUNT"
 BOOKING_MISMATCHES = {PAID_FOR_ANOTHER_BILL, PAID_ANOTHER_AMOUNT}
-#: How many cancelled bills are read back to find the one an invoice came from.
-MAX_CORRECTIONS = 20
 #: Checks an unsent payment does not have to pass again. When to pay was settled when it was authorized,
 #: and so were the reserve and the limits on a supplier and a day, with this payment's amount counted.
 RECENT_LIMITS = {"supplier_week_limit", "day_limit"}
@@ -263,40 +261,35 @@ class APWorkflow:
             raise WorkflowError(
                 502, "accounting_read_failed", "The invoice could not be read from ERPNext. Nothing was imported."
             ) from exc
-        if evidence.corrects_invoice_id:
+        if evidence.corrects_invoice_ids:
             # A corrected copy keeps the number, so it belongs to the invoice of the cancelled bill. A rejection
             # or a payment there refuses the link, as it does for a person.
             known = self.store.find_invoice_by_number(invoice.supplier_id, invoice.invoice_number)
-            if known and known.purchase_invoice_id not in {None, external_id}:
+            if known and known.purchase_invoice_id in evidence.corrects_invoice_ids:
                 try:
-                    corrected = self._is_corrected_copy(evidence, known.purchase_invoice_id)
-                    adopt_payee = corrected and self._payee_is_from_its_bill(known)
+                    adopt_payee = self._payee_is_from_its_bill(known, invoice.invoice_payee_address)
                 except Exception as exc:
                     raise WorkflowError(
                         502, "accounting_read_failed", "The cancelled bill could not be read. Nothing was imported."
                     ) from exc
-                if corrected:
-                    self.link_to_purchase_invoice(known.id, external_id, "automatic import", adopt_payee=adopt_payee)
-                    return self._invoice_or_404(known.id), False
+                self.link_to_purchase_invoice(known.id, external_id, "automatic import", adopt_payee=adopt_payee)
+                return self._invoice_or_404(known.id), False
         # Only the simulated ledger has payables that came from an uploaded file.
         uploader = getattr(self.accounting, "uploaded_by", None)
         return self.create_invoice(
             invoice, idempotency_key, uploaded_by=uploader(external_id) if uploader is not None else None
         )
 
-    def _is_corrected_copy(self, evidence: AccountingEvidence, older_bill: str | None) -> bool:
-        """Whether a bill replaces `older_bill`, directly or through other cancelled bills in between."""
-        bill, seen = evidence.corrects_invoice_id, set[str]()
-        while bill and bill not in seen and len(seen) < MAX_CORRECTIONS:
-            if bill == older_bill:
-                return True
-            seen.add(bill)
-            bill = self.accounting.import_invoice(bill)[1].corrects_invoice_id
-        return False
+    def _payee_is_from_its_bill(self, invoice: InvoiceRecord, corrected: str | None) -> bool:
+        """Whether the wallet on this invoice was read from its bill, and not from a document someone uploaded.
 
-    def _payee_is_from_its_bill(self, invoice: InvoiceRecord) -> bool:
-        """Whether the wallet on this invoice was read from its bill, and not from a document someone uploaded."""
-        if invoice.source_document_hash or not invoice.purchase_invoice_id:
+        The bill is read only if the corrected one names another wallet.
+        """
+        if (
+            invoice.source_document_hash
+            or not invoice.purchase_invoice_id
+            or invoice.invoice_payee_address == corrected
+        ):
             return False
         bill, _evidence = self.accounting.import_invoice(invoice.purchase_invoice_id)
         return bill.invoice_payee_address == invoice.invoice_payee_address
