@@ -87,6 +87,8 @@ a release renames that section to the new version.
 
 ### Changed
 
+- The ERPNext sandbox uses ERPNext 15.129.2. On an existing sandbox, `script/erpnext-sandbox-setup.sh` backs up the site
+  and updates its database. `deploy/erpnext/README.md` has the steps.
 - Overview no longer says that invoices passed all checks when nobody has run them yet. The amount is now called
   **Can be paid**, and the line below says why if nothing can be paid.
 - The demo guide stays open until all four steps are done. Before, it closed after the first payment and hid the second

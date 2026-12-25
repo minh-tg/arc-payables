@@ -327,20 +327,19 @@ make sense.
 
 ## Update an existing sandbox
 
-After the pinned version in `docker-compose.yml` changed, the next `podman-compose up -d` starts the new version
-on your existing data. Back up the site first, then start the new version and update its database:
+When the ERPNext version in `docker-compose.yml` has changed, run the setup script again from the repository root:
 
 ```bash
-podman-compose start db redis-cache redis-queue backend
-podman-compose exec backend bench --site tameion.localhost backup
-podman-compose pull
-podman-compose up -d
-podman-compose exec backend bench --site tameion.localhost migrate
+bash script/erpnext-sandbox-setup.sh
 ```
 
-If the sandbox was set up before v15.129.2, run `bash script/erpnext-demo-reset.sh` from the repository root
-once. ERPNext now refuses every change to a supplier in "All Supplier Groups", and the script moves the demo
-supplier to "Services".
+It starts the new version, backs up the site and updates its database. If the backup fails, it stops before the
+update. The backup stays in the `sites` volume, under `tameion.localhost/private/backups`. Do not start the new
+version with `podman-compose up -d` alone: that skips the backup and the database update.
+
+If the sandbox was set up before v15.129.2, also run `bash script/erpnext-demo-reset.sh` once. ERPNext now
+refuses every change to a supplier in "All Supplier Groups", and the script moves the demo supplier to
+"Services".
 
 ## Troubleshooting
 

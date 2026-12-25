@@ -18,7 +18,22 @@ BASH = shutil.which("bash")
 # Basic utilities the script itself calls. Some systems (NixOS) keep none of them on the default
 # search path, so they are linked into one directory instead of adding the real PATH, which would
 # let the script reach a real podman or docker.
-CORE_UTILITIES = ("cat", "chmod", "dirname", "grep", "head", "mkdir", "mktemp", "rm", "sed", "tr")
+CORE_UTILITIES = (
+    "awk",
+    "cat",
+    "chmod",
+    "dirname",
+    "grep",
+    "head",
+    "mkdir",
+    "mktemp",
+    "rm",
+    "sed",
+    "seq",
+    "sort",
+    "tail",
+    "tr",
+)
 
 
 def _system_path(scratch: Path) -> str:
@@ -154,3 +169,70 @@ def test_the_dry_run_leaves_the_repository_untouched(stub_tools):
     assert run(["--dry-run"], bindir).returncode == 0
     after = subprocess.run(["git", "status", "--porcelain"], cwd=ROOT, capture_output=True, text=True).stdout
     assert before == after
+
+
+def _run_on_an_existing_site(tmp_path, in_site, running, backup_works=True, settings=None):
+    """Runs a copy of the script, because it writes its private files next to itself."""
+    copy = tmp_path / "copy"
+    (copy / "script").mkdir(parents=True)
+    (copy / "deploy" / "erpnext").mkdir(parents=True)
+    env_file = copy / ".secret" / "erpnext-sandbox.env"
+    if settings is not None:
+        env_file.parent.mkdir()
+        env_file.write_text(settings)
+    script = shutil.copy(SCRIPT, copy / "script")
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    calls = tmp_path / "calls"
+    for name in ("podman", "python3", "rm", "uv"):
+        (bindir / name).write_text(f"#!{BASH}\nexit 0\n")
+    # Stops at the first `bench execute`, which comes right after the site step.
+    (bindir / "podman-compose").write_text(
+        f"""#!{BASH}
+case "$*" in
+  *"bench version") echo "erpnext {running}" ;;
+  *list-apps) [ -z "{in_site}" ] || echo "erpnext {in_site} UNVERSIONED" ;;
+  *" backup") echo backup >> "{calls}"; exit {0 if backup_works else 1} ;;
+  *" migrate") echo migrate >> "{calls}" ;;
+  *execute*) exit 1 ;;
+esac
+"""
+    )
+    for stub in bindir.iterdir():
+        stub.chmod(0o755)
+    result = subprocess.run(
+        [BASH, str(script)],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        env={"PATH": f"{bindir}:{_system_path(tmp_path)}", "HOME": str(tmp_path), "TMPDIR": str(tmp_path)},
+    )
+    return result, calls.read_text().split() if calls.exists() else [], env_file
+
+
+@pytest.mark.parametrize(
+    ("in_site", "running", "backup_works", "steps", "says"),
+    [
+        ("15.121.5", "15.129.2", True, ["backup", "migrate"], "Updating it to 15.129.2, after a backup"),
+        ("15.121.5", "15.129.2", False, ["backup"], "The backup failed, so the site was not updated"),
+        ("15.129.2", "15.129.2", True, [], "already exists; left untouched"),
+        ("15.129.2", "15.121.5", True, [], "starts the older 15.121.5. Nothing was changed"),
+        ("", "15.129.2", True, [], "Could not read the ERPNext version"),
+    ],
+)
+def test_an_existing_site_is_updated_only_after_a_backup(tmp_path, in_site, running, backup_works, steps, says):
+    result, done, _ = _run_on_an_existing_site(tmp_path, in_site, running, backup_works)
+    assert says in result.stdout + result.stderr
+    assert done == steps
+    # Only a site that is up to date goes on to the next step.
+    assert ("4. Setup wizard" in result.stdout) == ("left untouched" in says or "Updating" in says)
+
+
+def test_an_updated_sandbox_keeps_its_settings_and_is_not_set_up_again(tmp_path):
+    """The later steps refuse a demo bill that was paid, after they cleared the account settings."""
+    settings = "FRAPPE_API_KEY=k\nFRAPPE_API_SECRET=s\nFRAPPE_COMPANY='Arc Demo Inc'\n"
+    result, done, env_file = _run_on_an_existing_site(tmp_path, "15.121.5", "15.129.2", settings=settings)
+    assert result.returncode == 0, result.stderr
+    assert done == ["backup", "migrate"]
+    assert "The sandbox is updated" in result.stdout and "4. Setup wizard" not in result.stdout
+    assert env_file.read_text() == settings

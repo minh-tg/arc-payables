@@ -8,7 +8,8 @@
 # The pass starts the Compose stack, creates the site tameion.localhost, completes the setup wizard,
 # creates the integration user ap-agent@arc-demo.test with its API keys, and runs the ERPNext
 # bootstrap for the demo purchase invoice. A step whose result already exists is reported and
-# skipped. Nothing is forced, no site is dropped, no volume is removed.
+# skipped. Nothing is forced, no site is dropped, no volume is removed. When the ERPNext version in the
+# Compose file is newer than the site's database, the site is backed up and its database updated.
 #
 # Two private files are written (mode 600, inside the git-ignored .secret/):
 #   .secret/erpnext-admin-password.txt  the ERPNext Administrator password, generated once
@@ -137,6 +138,41 @@ site_exists() {
   compose exec -T backend bash -c "test -d /home/frappe/frappe-bench/sites/$SITE" >/dev/null 2>&1
 }
 
+# The ERPNext version in the output of `bench version` or `bench list-apps`.
+erpnext_version() {
+  compose exec -T backend bench "$@" 2>/dev/null | awk '$1 == "erpnext" { print $2; exit }' || true
+}
+
+# The containers may run a newer ERPNext than the one that last updated this site's database.
+SITE_UPDATED=0
+update_site_if_needed() {
+  local running in_site
+  running="$(erpnext_version version)"
+  in_site="$(erpnext_version --site "$SITE" list-apps)"
+  if [ -z "$running" ] || [ -z "$in_site" ]; then
+    echo "Could not read the ERPNext version of site $SITE, so nothing was changed. Inspect 'podman-compose logs --tail=80 db backend'." >&2
+    exit 1
+  fi
+  if [ "$running" = "$in_site" ]; then
+    echo "   Site $SITE already exists; left untouched."
+    return 0
+  fi
+  if [ "$(printf '%s\n%s\n' "$running" "$in_site" | sort -V | tail -n 1)" = "$in_site" ]; then
+    echo "Site $SITE was last used with ERPNext $in_site, but this Compose file starts the older $running. Nothing was changed." >&2
+    exit 1
+  fi
+  echo "   Site $SITE already exists with ERPNext $in_site. Updating it to $running, after a backup."
+  if ! compose exec -T backend bench --site "$SITE" backup; then
+    echo "The backup failed, so the site was not updated." >&2
+    exit 1
+  fi
+  if ! compose exec -T backend bench --site "$SITE" migrate; then
+    echo "The update failed. The backup from just before it is in the site's private/backups folder." >&2
+    exit 1
+  fi
+  SITE_UPDATED=1
+}
+
 # frappe.client.get_value with a filter, printed by bench execute. Read-only.
 bench_get_value() {
   compose exec -T backend bench --site "$SITE" execute frappe.client.get_value --kwargs "$1" 2>/dev/null || true
@@ -226,7 +262,7 @@ PY
 print_plan() {
   step 1 "Container tool: $TOOL_LABEL"
   step 2 "Pull and start deploy/erpnext/docker-compose.yml (project tameion-erpnext-sandbox)"
-  step 3 "Create site $SITE if it is absent, with a generated Administrator password kept in .secret/erpnext-admin-password.txt"
+  step 3 "Create site $SITE if it is absent, or back it up and update it to a newer ERPNext version, with a generated Administrator password kept in .secret/erpnext-admin-password.txt"
   step 4 "Complete the setup wizard non-interactively if company $COMPANY ($COMPANY_ABBR) is absent (USD, America/Moncton)"
   step 5 "Create integration user $AGENT_EMAIL with the demo roles if absent and write .secret/erpnext-sandbox.env with its API key and secret"
   step 6 "Run arc-payables-erpnext-bootstrap for $COMPANY with the demo wallet and reference $INVOICE_REFERENCE --apply"
@@ -257,7 +293,7 @@ compose ps
 step 3 "Site $SITE"
 wait_for_backend
 if site_exists; then
-  echo "   Site $SITE already exists; left untouched."
+  update_site_if_needed
 else
   ensure_admin_password
   compose exec -T backend bench new-site "$SITE" \
@@ -265,6 +301,12 @@ else
     --admin-password "$(cat "$ADMIN_PASSWORD_FILE")" \
     --mariadb-user-host-login-scope='%' --install-app erpnext --set-default
   echo "   Site $SITE created; the Administrator password is in $ADMIN_PASSWORD_FILE."
+fi
+
+# The steps below are for a new sandbox. The last one refuses a demo bill that was paid since.
+if [ "$SITE_UPDATED" -eq 1 ] && grep -q '^FRAPPE_COMPANY=' "$ENV_FILE" 2>/dev/null; then
+  echo "   The sandbox is updated. $ENV_FILE is unchanged."
+  exit 0
 fi
 
 step 4 "Setup wizard (USD, $COMPANY, $COMPANY_ABBR)"
