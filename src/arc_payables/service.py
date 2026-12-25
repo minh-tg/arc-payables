@@ -1975,7 +1975,7 @@ class APWorkflow:
             fee_units=fee_units,
             settled_on=local_day(payment.get("settled_at")),
             settled_at=recorded_moment(payment.get("settled_at")),
-            simulated=self.settings.payment_provider == "mock",
+            simulated=is_simulated(payment),
         )
 
         payment_entry_id = payment.get("erp_entry_id")

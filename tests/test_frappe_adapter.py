@@ -736,6 +736,35 @@ def test_a_simulated_payment_is_never_booked_as_an_arc_transaction():
     assert counters == {"create": 1, "submit": 1, "fee_create": 0}
 
 
+@pytest.mark.parametrize(("provider", "simulated"), [("mock", False), ("circle", True)])
+def test_a_reference_follows_the_payment_and_not_the_payment_setting(provider, simulated):
+    """The payment was made with another setting and is booked later, such as after ERPNext was down."""
+    entries: dict[str, dict] = {}
+    fee_entries: dict[str, dict] = {}
+    counters = {"create": 0, "submit": 0, "fee_create": 0}
+    connector = FrappeAccountingConnector(
+        _settings(payment_provider=provider),
+        httpx.Client(transport=httpx.MockTransport(_payment_handler(entries, counters, fee_entries=fee_entries))),
+    )
+    tx_hash = "0x" + "ab" * 32
+    settlement = Settlement(
+        payment_id="0x01",
+        transaction_hash=tx_hash,
+        chain_id=5_042_002,
+        amount_units=_invoice().amount_units,
+        fee_units=10_000,
+        settled_on=date(2026, 12, 1),
+        simulated=simulated,
+    )
+    connector.record_payment(_invoice(), settlement)
+    connector.record_fee(_invoice(), settlement)
+
+    prefix = "SIMULATED" if simulated else "ARC-TESTNET"
+    assert entries["PE-1"]["reference_no"] == f"{prefix}:{tx_hash}"
+    assert fee_entries["JV-1"]["cheque_no"] == f"{prefix}-FEE:{tx_hash}"
+    assert ("simulated" in fee_entries["JV-1"]["user_remark"]) == simulated
+
+
 def test_network_fee_is_booked_as_its_own_expense_entry():
     entries: dict[str, dict] = {}
     fee_entries: dict[str, dict] = {}

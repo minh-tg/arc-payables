@@ -40,8 +40,8 @@ FEE_REFERENCE = "{prefix}-FEE:{tx_hash}"
 """Reference number on the network-fee Journal Entry for the same transaction."""
 
 SIMULATED_PAYMENT_REFERENCE = "SIMULATED:{tx_hash}"
-"""Reference number when the payment provider is the mock: the hash is made up and exists on no chain,
-so the books must not present it as an Arc transaction."""
+"""Reference number of a simulated payment: the hash is made up and exists on no chain, so the books must
+not present it as an Arc transaction."""
 
 SIMULATED_FEE_REFERENCE = "SIMULATED-FEE:{tx_hash}"
 
@@ -87,7 +87,7 @@ class FrappeAccountingConnector:
 
     @property
     def simulated(self) -> bool:
-        """True when payments come from the mock provider and no transaction exists on chain."""
+        """Whether payments made now are simulated. One made earlier says so itself: the setting may have changed."""
         return str(getattr(self.settings, "payment_provider", "") or "").lower() == "mock"
 
     def _reference_prefix(self, chain_id: int | None) -> str:
@@ -97,15 +97,17 @@ class FrappeAccountingConnector:
         network = network_for_chain_id(chain_id) if chain_id is not None else None
         return (network or self.settings.network).reference_prefix
 
-    def payment_reference(self, tx_hash: str, chain_id: int | None = None) -> str:
+    def payment_reference(self, tx_hash: str, chain_id: int | None = None, simulated: bool | None = None) -> str:
         """The Payment Entry reference for a settlement. Writing and finding use this one method."""
-        return (SIMULATED_PAYMENT_REFERENCE if self.simulated else PAYMENT_REFERENCE).format(
+        made_up = self.simulated if simulated is None else simulated
+        return (SIMULATED_PAYMENT_REFERENCE if made_up else PAYMENT_REFERENCE).format(
             prefix=self._reference_prefix(chain_id), tx_hash=tx_hash
         )
 
-    def fee_reference(self, tx_hash: str, chain_id: int | None = None) -> str:
+    def fee_reference(self, tx_hash: str, chain_id: int | None = None, simulated: bool | None = None) -> str:
         """The fee Journal Entry reference for a settlement."""
-        return (SIMULATED_FEE_REFERENCE if self.simulated else FEE_REFERENCE).format(
+        made_up = self.simulated if simulated is None else simulated
+        return (SIMULATED_FEE_REFERENCE if made_up else FEE_REFERENCE).format(
             prefix=self._reference_prefix(chain_id), tx_hash=tx_hash
         )
 
@@ -144,6 +146,7 @@ class FrappeAccountingConnector:
             settlement.settled_on,
             chain_id=settlement.chain_id,
             settled_at=settlement.settled_at,
+            simulated=settlement.simulated,
         )
 
     def record_fee(self, invoice: InvoiceRecord, settlement) -> ERPWriteResult | None:
@@ -156,15 +159,17 @@ class FrappeAccountingConnector:
             chain_id=settlement.chain_id,
             settled_at=settlement.settled_at,
             paid_units=settlement.amount_units,
+            simulated=settlement.simulated,
         )
 
-    def fee_source(self) -> str:
+    def fee_source(self, simulated: bool | None = None) -> str:
         """Where the fee figure comes from, for the remark on the fee entry."""
+        if self.simulated if simulated is None else simulated:
+            return "simulated, no transaction exists"
         provider = str(getattr(self.settings, "payment_provider", "") or "").lower()
         return {
             "circle": "the sum of the network fees Circle reported for this payment's operations",
             "local": "measured from this payment's transaction receipts on chain",
-            "mock": "simulated, no transaction exists",
         }.get(provider, "as reported by the payment provider")
 
     @property
@@ -478,8 +483,9 @@ class FrappeAccountingConnector:
         *,
         chain_id: int | None = None,
         settled_at: datetime | None = None,
+        simulated: bool | None = None,
     ) -> ERPWriteResult:
-        reference = self.payment_reference(tx_hash, chain_id)
+        reference = self.payment_reference(tx_hash, chain_id, simulated)
         existing = self.find_payment_entry(reference)
         if existing:
             self._verify_existing_entry(existing, invoice, mapping)
@@ -550,6 +556,7 @@ class FrappeAccountingConnector:
         chain_id: int | None = None,
         settled_at: datetime | None = None,
         paid_units: int | None = None,
+        simulated: bool | None = None,
     ) -> ERPWriteResult | None:
         """Book the Arc network fee as our own expense, keyed to the transaction.
 
@@ -561,7 +568,7 @@ class FrappeAccountingConnector:
         """
         if fee_units <= 0:
             return None
-        reference = self.fee_reference(tx_hash, chain_id)
+        reference = self.fee_reference(tx_hash, chain_id, simulated)
         existing = self.find_fee_expense(reference)
         if existing:
             self._verify_existing_fee_entry(existing, fee_units, mapping)
@@ -583,7 +590,7 @@ class FrappeAccountingConnector:
                 smallest_unit=self._currency_smallest_unit(mapping.company_currency),
                 tx_hash=tx_hash,
                 supplier_amount_units=invoice.amount_units if paid_units is None else paid_units,
-                fee_source=self.fee_source(),
+                fee_source=self.fee_source(simulated),
                 exchange_rate=mapping.source_exchange_rate,
             )
         except AccountingMappingError as exc:

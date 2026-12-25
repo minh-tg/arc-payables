@@ -101,15 +101,23 @@ def verify_settlement(
     # The reference prefix is the configured network's. That equals the prefix the writeback used,
     # which comes from the payment's own chain: a database is bound to one Arc network
     # (store.bind_network), so every payment it holds was signed for the configured chain.
+    # Only the payment's own record says whether it was simulated, and this tool does not read it. So both
+    # references are looked up, starting with the one that fits the payment setting.
+    simulated = connector.simulated
     try:
-        entry = connector.find_payment_entry(connector.payment_reference(tx_hash))
+        entry = connector.find_payment_entry(connector.payment_reference(tx_hash, simulated=simulated))
+        if entry is None:
+            simulated = not simulated
+            entry = connector.find_payment_entry(connector.payment_reference(tx_hash, simulated=simulated))
     except FrappeAdapterError as exc:
         report.add("payment_entry_found", False, str(exc))
         return report
     if not report.add(
         "payment_entry_found",
         entry is not None,
-        "no Payment Entry carries this transaction hash" if entry is None else f"{entry.get('name')}",
+        "no Payment Entry carries this transaction hash"
+        if entry is None
+        else f"{entry.get('name')}" + (", a simulated payment" if simulated else ""),
     ):
         return report
     assert entry is not None
@@ -161,7 +169,7 @@ def verify_settlement(
     _check_ledger(report, connector, "payment_entry", report.payment_entry)
 
     try:
-        fee = connector.find_fee_expense(connector.fee_reference(tx_hash))
+        fee = connector.find_fee_expense(connector.fee_reference(tx_hash, simulated=simulated))
     except FrappeAdapterError as exc:
         report.add("fee_entry_found", False, str(exc))
         return report
