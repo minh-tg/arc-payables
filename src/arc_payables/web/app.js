@@ -538,6 +538,8 @@ const HUMAN_TERMS = {
   treasury_unreadable: 'Balance could not be read',
   payments_stopped: 'Payments are stopped',
   unknown_payments: 'Payments this app does not know',
+  range_truncated: 'Not everything read yet',
+  backup_overdue: 'No recent backup',
   guard_paused: 'Payment contract is paused',
   pending_settlement: 'An earlier payment is still open',
   replan_limit_reached: 'Too much changed during this run',

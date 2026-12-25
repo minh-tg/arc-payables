@@ -232,12 +232,15 @@ def run_pass(
         report.steps.append(_rescreen(workflow))
 
     report.steps.append(_observe(workflow))
+    # Read before the comparison. The public node limits requests, and the comparison may use up what it allows:
+    # the alert about a low balance must not depend on what is left.
+    snapshot = _snapshot(workflow, report)
     comparison = _compare(workflow)
     if comparison is not None:
         report.steps.append(comparison)
 
     report.finished_at = now()
-    _raise_alerts(workflow, report, alerts_sink)
+    _raise_alerts(workflow, report, snapshot, alerts_sink)
     report.alerts.extend(case_alerts)
     report.alert_delivery.extend(case_delivery)
     _record(workflow, report)
@@ -369,16 +372,25 @@ def _backoff_remaining(payment: dict, now: datetime) -> int | None:
     return remaining if remaining > 0 else None
 
 
-def _raise_alerts(workflow: APWorkflow, report: PassReport, sink: Any | None) -> None:
-    """Work out what is worth telling someone, record it on the pass, and send if configured."""
-    from .alerting import evaluate_alerts, log_alerts
+def _snapshot(workflow: APWorkflow, report: PassReport) -> dict[str, Any] | None:
     from .metrics import collect
 
     try:
-        snapshot = collect(workflow)
+        return collect(workflow)
     except Exception as exc:  # pragma: no cover - collect reads defensively already
         report.alert_delivery.append({"code": "snapshot_failed", "error": _bounded(exc)})
+        return None
+
+
+def _raise_alerts(workflow: APWorkflow, report: PassReport, snapshot: dict[str, Any] | None, sink: Any | None) -> None:
+    """Work out what is worth telling someone, record it on the pass, and send if configured."""
+    from .alerting import evaluate_alerts, log_alerts
+    from .metrics import marked_unknown_payments
+
+    if snapshot is None:
         return
+    # The comparison can have found some since.
+    snapshot["unknown_payments"] = marked_unknown_payments(workflow, utcnow())
     # The pass being reported is not recorded yet, so it is added to the streak the store knows.
     streak = snapshot["worker_consecutive_failures"]
     consecutive = 0 if report.outcome == "ok" else streak + 1
@@ -792,11 +804,12 @@ def _compare(workflow: APWorkflow) -> StepReport | None:
 
     Last, because a slow node must not hold up a payment.
     """
-    from .reconcile import read_history, unknown_payments
+    from .reconcile import LOG_CHUNK_BLOCKS, read_history, unknown_payments
 
     step = StepReport(name="compare")
     try:
-        history = read_history(workflow.store, workflow.settings)
+        # A few queries per pass, because the pages and the payments ask the same node.
+        history = read_history(workflow.store, workflow.settings, max_blocks=5 * LOG_CHUNK_BLOCKS)
         if history is None:
             return None
         step.detail = {"compared_through": history["through_time"], "caught_up": bool(history["caught_up"])}

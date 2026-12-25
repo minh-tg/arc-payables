@@ -42,9 +42,17 @@ a release renames that section to the new version.
 - Without a reviewer, at most `MAX_INVOICE_USDC` now goes to one supplier in 7 days, and at most five times that
   to everyone in 24 hours. If your suppliers send several smaller bills a week, set `MAX_SUPPLIER_WEEK_USDC` and
   `MAX_DAY_USDC` to what is normal for you, or those bills wait for a reviewer.
+- The Compose setup has a third service, `backup`, and a second volume, `arc-payables-backups`. If you changed the file,
+  add both. Backups made before stay in `data/backups` in the old volume, and the Automation page lists the new ones.
+- With real payments, the worker now raises `backup_overdue` when the newest backup in `BACKUP_DIRECTORY` is older than
+  an hour. Outside of Compose, run the backup job (`docs/operations.md`), or set `BACKUP_ALERT_AFTER_MINUTES=0`.
+- The database file becomes readable for its owner only. If the API, the worker or your own scripts run as different
+  users, run them as the same one.
 
 ### Added
 
+- Automatic backups: a job every 15 minutes, an alert and a warning when they stop, and `copy-backup.sh` for encrypted
+  copies in another place.
 - **Stop all payments** under Setup now works with every payment provider, Circle included, and also stops the
   worker. A payment that is being sent is held back right before the money moves. It survives a restart, is
   written to the signed history and sends an alert. New metric: `arc_payables_payments_stopped`.
@@ -99,6 +107,7 @@ a release renames that section to the new version.
 
 ### Fixed
 
+- The database file could be read by every user of the machine.
 - **Compare now** and `arc-payables-reconcile` looked at the newest 28 hours only, so an older payment without a
   record was never found. They now cover everything since the contract was created. The worker reads on with every
   pass, the Payments page says up to which date everything was compared, and a payment this app doesn't know

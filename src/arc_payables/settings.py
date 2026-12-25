@@ -181,6 +181,10 @@ class Settings(BaseSettings):
     # the console never ships data anywhere on its own.
     backup_directory: Path = Path("data/backups")
     backup_keep: int = 48
+    # On top of the newest ones, one backup per day stays for this many days. A mistake is often noticed late.
+    backup_keep_days: int = Field(default=14, ge=0)
+    # With real payments, someone is told when the newest good backup is older than this. 0 turns it off.
+    backup_alert_after_minutes: int = Field(default=60, ge=0)
 
     max_invoice_usdc: Decimal = Decimal("1000")
     # The limit above is per invoice. These two stop many small ones from adding up without a reviewer. Empty

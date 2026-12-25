@@ -17,6 +17,20 @@ in [docs/production-settlement.md](production-settlement.md).
 
 ## Backups
 
+The [Compose setup](https://github.com/minh-tg/arc-payables/blob/main/deploy/arc-payables/README.md) has a `backup`
+service that runs every 15 minutes, so there is nothing to start by hand. Everywhere else, start the job yourself and
+let it run next to the API and the worker:
+
+```sh
+uv run arc-payables-backup --destination data/backups --every-minutes 15 --keep 48 --keep-days 14
+```
+
+`BACKUP_DIRECTORY` of the API and the worker has to be that directory. With real payments, the worker raises the alert
+`backup_overdue` when the newest good backup there is older than `BACKUP_ALERT_AFTER_MINUTES` (60). 0 turns the alert
+off, for example when you back up in another way.
+
+A single backup:
+
 ```sh
 # Consistent copy plus manifest, verifying the copy before it is published
 uv run arc-payables-backup --destination /srv/backups/arc-payables --keep 48
@@ -42,8 +56,50 @@ Each run writes `*.sqlite3` plus `*.manifest.json` containing:
 | `database.recovery_point` | The newest timestamps the copy contains. **This is the RPO input.** |
 | `duration_seconds`, `hook` | How long the backup took, and whether it actually left the host. |
 
-`--keep N` prunes older backups with their manifests. A file with no manifest is never deleted: it
+`--keep N` prunes older backups with their manifests. `--keep-days N` also keeps the last one of each of the newest N
+days, because a mistake is often noticed late. A file with no manifest is never deleted: it
 was not written by this tool, and removing it would hide the real problem.
+
+### A copy in another place
+
+A backup on the same machine is gone when the machine is. `deploy/arc-payables/copy-backup.sh` takes the newest
+backup out of the `backup` service, encrypts it with [age](https://age-encryption.org) and writes it to another disk
+or, over ssh, to another machine.
+
+1. On your own computer, not on the server, run `age-keygen -o arc-payables-backup.key`. It prints a public key. Keep
+   the file in your password manager as well: without it, the copies are worthless.
+2. On the server, try it once. The directory must exist:
+
+   ```sh
+   BACKUP_RECIPIENT=age1... BACKUP_TARGET=backup@other-host:arc-payables \
+     deploy/arc-payables/copy-backup.sh
+   ```
+
+3. Add it to cron, every hour:
+
+   ```text
+   MAILTO=you@example.com
+   BACKUP_RECIPIENT=age1...
+   BACKUP_TARGET=backup@other-host:arc-payables
+   5 * * * * /srv/arc-payables/deploy/arc-payables/copy-backup.sh >/dev/null
+   ```
+
+The server only knows the public key, so it cannot read the copies. The app does not know whether they arrive: cron
+sends the error by mail, so check that this mail reaches you. Delete old copies on the other machine, so that someone
+on this server cannot.
+
+**Once a month, restore one from the other place.** On your own computer, in a checkout of the release you run:
+
+```sh
+scp backup@other-host:arc-payables/arc-payables-20260101T020000Z.tar.age .
+mkdir restore-test
+age -d -i arc-payables-backup.key arc-payables-20260101T020000Z.tar.age | tar -C restore-test -xf -
+uv run arc-payables-restore-drill --backup restore-test/arc-payables-20260101T020000Z.sqlite3 \
+  --scratch restore-test/restored.sqlite3
+rm -r restore-test
+```
+
+### With your own tool
 
 **Encryption and off-host storage are the hook's job, not this tool's.** Name the tool you use
 (`restic`, `rclone`, `age` with a recipient key) rather than letting backups accumulate on the host
@@ -93,7 +149,7 @@ access. For anchoring, run `arc-payables-reconcile` and the audit verification e
 1. Stop the worker, then the API. Do not restore under a running writer.
 2. Preserve the current database, including any `-wal`/`-shm` sidecars, even if it is the damaged
    one. It is evidence.
-3. Restore the verified backup to the configured `DATABASE_PATH` **on the same release** as the code
+3. Stop the backup job too, so it does not back up the damaged database. Restore the verified backup to the configured `DATABASE_PATH` **on the same release** as the code
    that will open it, and check `schema_migrations` before starting.
 4. Start the API, then the worker. Keep `WORKER_AUTOPAY=false` until reconciliation is clean.
 5. Run `arc-payables-reconcile`, then the audit verification. Anything that settled after the

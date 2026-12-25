@@ -73,6 +73,7 @@ The metrics worth alerting on:
 | `arc_payables_audit_chain_ok` | Zero means the audit chain no longer verifies, which outranks everything else here. |
 | `arc_payables_reserve_headroom_usdc` | Negative means the reserve floor is already breached. |
 | `arc_payables_unknown_payments` | The contract paid something this app has no record of. |
+| `arc_payables_backup_overdue` | The newest good backup is too old, or there is none. |
 | `arc_payables_payments_stopped` | Someone stopped all payments in this app. |
 | `arc_payables_guard_paused` | The payment contract itself is paused, so nothing can settle. |
 

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from decimal import Decimal
+
 import httpx
 import pytest
 from test_reconciliation import (
@@ -168,6 +170,20 @@ def test_a_contract_that_is_a_minute_old_has_nothing_left_to_read(paid):
     assert reconcile(store, settings, rpc=rpc).ok
 
 
+def test_a_node_that_answers_nothing_for_dropped_state_means_starting_at_block_zero(paid):
+    """Taken at its word, everything the contract paid before that would be skipped for good."""
+    _, store, _, settings = paid
+
+    class Forgetful(StubRpc):
+        def call(self, method, params):
+            if method == "eth_getCode" and int(params[1], 16) < self.latest - 1000:
+                return "0x"
+            return super().call(method, params)
+
+    read_history(store, settings, rpc=Forgetful(latest=50_000, created=10_000))
+    assert _progress(store)["from_block"] == 0
+
+
 def test_no_contract_at_the_address_is_an_error_and_saves_nothing(paid):
     _, store, _, settings = paid
     with pytest.raises(module.ReconciliationUnavailable, match="no contract"):
@@ -199,7 +215,9 @@ def test_an_old_end_block_proves_nothing_about_later_ones(tmp_path):
 def test_the_worker_reads_on_and_someone_is_told_about_an_unknown_payment(paid, monkeypatch):
     workflow, store, payment, settings = paid
     rpc = StubRpc(
-        latest=LATEST, created=LATEST - DAY, logs=[_log(payment, block=LATEST - 500), _unknown(payment, LATEST - 700)]
+        latest=LATEST,
+        created=LATEST - 40_000,
+        logs=[_log(payment, block=LATEST - 500), _unknown(payment, LATEST - 700)],
     )
     monkeypatch.setattr(module, "RpcClient", lambda *args, **kwargs: rpc)
     workflow.settings = settings
@@ -216,6 +234,24 @@ def test_the_worker_reads_on_and_someone_is_told_about_an_unknown_payment(paid, 
         entry["new"] = False
     alerts = evaluate_alerts(outcome="ok", consecutive_failures=0, snapshot=snapshot, settings=settings)
     assert "unknown_payments" not in {alert.code for alert in alerts}
+
+
+def test_the_low_balance_alert_does_not_depend_on_what_the_node_still_allows(paid, monkeypatch):
+    workflow, _, _, settings = paid
+    workflow.settings = settings.model_copy(update={"min_reserve_usdc": Decimal(10**9)})
+    rpc = StubRpc(latest=LATEST, created=CREATED)
+    monkeypatch.setattr(module, "RpcClient", lambda *args, **kwargs: rpc)
+
+    def balance():
+        if _asked(rpc):
+            raise RuntimeError("429")
+        return original()
+
+    original = workflow.payment_provider.get_balance
+    monkeypatch.setattr(workflow.payment_provider, "get_balance", balance)
+    report = worker.run_pass(workflow, rescreen=False)
+    assert len(_asked(rpc)) == 5
+    assert "reserve_breached" in {alert["code"] for alert in report.alerts}
 
 
 def test_a_node_that_does_not_answer_is_a_problem_of_that_step_only(paid, monkeypatch):
@@ -298,10 +334,11 @@ def test_what_was_saved_is_compared_when_the_node_stops_answering(paid, monkeypa
         latest=LATEST, created=LATEST - 5000, logs=[_log(payment, block=LATEST - 900), _unknown(payment, LATEST - 800)]
     )
     read_history(store, settings, rpc=first)
-    clients = [StubRpc(latest=LATEST, fail_on={"eth_getLogs"}), StubRpc(latest=LATEST, created=LATEST - 5000)]
+    clients = [StubRpc(latest=LATEST + 5 * DAY, fail_on={"eth_getLogs"}), StubRpc(latest=LATEST, created=LATEST - 5000)]
     monkeypatch.setattr(module, "RpcClient", lambda *args, **kwargs: clients.pop(0))
     report = reconcile(store, settings)
     assert _kinds(report) == {SETTLED_NOT_RECORDED, RANGE_TRUNCATED}
+    assert len(report.findings) == 2 and report.coverage["newest_read"] is False
     assert report.observations == 2 and report.coverage["complete_from_block"] != 0
     assert clients == [], "reading and comparing each get a client with its own patience"
 

@@ -14,7 +14,7 @@ COPY migrations/ ./migrations/
 COPY deploy/arc-payables/worker_healthcheck.py ./deploy/arc-payables/worker_healthcheck.py
 
 RUN uv sync --frozen --no-dev \
-    && install -d -o 10001 -g 10001 /app/data
+    && install -d -m 0700 -o 10001 -g 10001 /app/data /app/backups
 
 USER 10001:10001
 EXPOSE 8000

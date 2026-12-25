@@ -54,6 +54,11 @@ jobs:
       # from a developer machine that has already run forge build.
       - name: Build the contracts the Python suite loads
         run: forge build
+      # Without it, the tests of the encrypted backup copy are skipped.
+      - name: Install age
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y age
       # Fails below fail_under in pyproject.toml.
       - name: Run tests with coverage
         run: uv run pytest -q --cov --cov-report=

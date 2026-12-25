@@ -19,7 +19,7 @@ Container build and isolated mock runtime checks passed; public hosting/TLS/reso
 and owner manual acceptance are separate gates. Do not expose the live-provider profile as a demo.
 
 
-This Compose stack runs one API and one worker on one host. Both use the same SQLite database volume. The API starts first. The worker waits until `/ready` succeeds. Both services use the `unless-stopped` restart policy. The container engine must be active for that policy to take effect.
+This Compose stack runs one API, one worker and one backup job on one host. All use the same SQLite database volume. The API starts first. The worker waits until `/ready` succeeds. All of them use the `unless-stopped` restart policy. The container engine must be active for that policy to take effect.
 
 This is a single-host deployment. SQLite is not shared across hosts. Do not scale the worker service to multiple replicas. Payment writes are idempotent, but the worker loop is not a distributed queue.
 
@@ -37,7 +37,7 @@ Edit `.secret` for the target environment. It is git-ignored and excluded from t
 Each release publishes the image at `ghcr.io/minh-tg/arc-payables` with tags `X.Y.Z`, `X.Y` and
 `latest`. To run a release instead of building from your checkout:
 
-1. In `docker-compose.yml`, set `image:` on both services to a pinned tag such as
+1. In `docker-compose.yml`, set `image:` on all three services to a pinned tag such as
    `ghcr.io/minh-tg/arc-payables:0.2.0`, and delete the `build:` block from the `api` service.
    Otherwise Compose builds your checkout and labels the result with the release tag.
 2. Pull it: `podman-compose -f deploy/arc-payables/docker-compose.yml pull`.
@@ -76,6 +76,18 @@ The API healthcheck requests `/ready`. This checks database access and required 
 The worker healthcheck reads the latest `worker_runs.finished_at` value from the shared database. It marks the worker unhealthy if no pass was recorded in the last 15 minutes, or five worker intervals, whichever is longer. An unhealthy healthcheck is visible in `podman-compose ps`; Compose does not restart a still-running container just because its healthcheck failed. The restart policy handles process exit. Use `/worker/status` to inspect pass outcomes, alerts, and consecutive failures.
 
 Configure [individual OIDC identity](../../docs/identity.md) before exposing external-provider access. Use **Sign in with SSO**, then select **Worker**. The view shows the last pass, its steps, alerts, and any alert delivery errors. `AUTH_MODE=testnet_tokens` is an explicit development-only migration path for shared API/approval tokens, not production identity. OIDC ignores those tokens. A separate `METRICS_API_KEY` may be provisioned for read-only scraping; it cannot authorize staff or financial actions.
+
+## Backups
+
+The `backup` service makes a verified copy of the database every 15 minutes in the volume `arc-payables-backups`. It
+keeps the newest 48 and the last one of each of the newest 14 days. To change that, edit `--keep` and `--keep-days`
+in `docker-compose.yml`, and set `BACKUP_KEEP` and `BACKUP_KEEP_DAYS` in `.secret` to the same values for the **Back up
+now** button. The job itself does not see `.secret`. When the newest good one is older than an hour,
+the worker raises the alert `backup_overdue` and the Automation page shows a warning.
+
+That volume is on the same machine. `copy-backup.sh` puts an encrypted copy somewhere else. See
+[docs/operations.md](../../docs/operations.md#a-copy-in-another-place) for setting it up and for the monthly restore
+test.
 
 ## Reconciliation and incident response
 

@@ -215,6 +215,10 @@ ATTENTION: dict[str, dict[str, Any]] = {
     "payments_stopped": _row(
         "All payments are stopped.", "Setup shows who stopped them. An approver can allow them again there."
     ),
+    "backup_overdue": _row(
+        "There is no recent backup.",
+        "Check whether the backup job is running. Until it does, make one by hand under Automation.",
+    ),
     "unknown_payments": _row(
         "The contract paid something that this app has no record of.",
         "Stop all payments under Setup, then press Compare now on the Payments page to see them. It is harmless if "

@@ -3,6 +3,7 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import json
+import os
 import secrets
 import sqlite3
 import time
@@ -206,7 +207,24 @@ class SQLiteEvidenceStore:
         finally:
             connection.close()
 
+    def _keep_private(self) -> None:
+        """Only the owner of the database file may read it: it holds suppliers, amounts and sign-in names.
+
+        An existing file is changed by its path. Opening and closing it here would drop the locks that this
+        process's SQLite connections hold on it. SQLite gives new -wal and -shm files the rights of the database.
+        """
+        if str(self.path) == ":memory:":
+            return
+        if not self.path.exists():
+            os.close(os.open(self.path, os.O_CREAT | os.O_RDWR, 0o600))
+        for path in (self.path, Path(f"{self.path}-wal"), Path(f"{self.path}-shm")):
+            # A file of another user stays as it is. That user decides who reads it.
+            with contextlib.suppress(FileNotFoundError, PermissionError):
+                if path.stat().st_mode & 0o077:
+                    path.chmod(0o600)
+
     def initialize(self) -> None:
+        self._keep_private()
         migrations = Path(__file__).resolve().parent / "migrations"
         if not migrations.exists():
             migrations = Path(__file__).resolve().parents[2] / "migrations"
@@ -330,6 +348,12 @@ class SQLiteEvidenceStore:
     def _payments_stop(connection: sqlite3.Connection) -> dict | None:
         row = connection.execute("SELECT value FROM deployment_settings WHERE key='payments_stop'").fetchone()
         return json.loads(row["value"]) if row else None
+
+    def in_use_since(self) -> datetime | None:
+        """When this database was created."""
+        with self._connect() as connection:
+            row = connection.execute("SELECT MIN(applied_at) AS at FROM schema_migrations").fetchone()
+        return datetime.fromisoformat(row["at"]) if row and row["at"] else None
 
     def contract_history(self, chain_id: int, contract: str) -> dict | None:
         """How far the payments of a contract were read from the blockchain, or None before the first time."""

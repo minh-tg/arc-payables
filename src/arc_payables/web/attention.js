@@ -94,7 +94,7 @@ async function renderAttention(root) {
       badge(item.severity, tone(item.severity)),
     );
     const destination = item.code === 'reserve_breached' || item.code.includes('screen') ? 'treasury'
-      : item.code === 'unknown_payments' ? 'payments' : item.code.includes('worker') ? 'worker' : item.code === 'audit_chain_broken' ? 'audit' : 'setup';
+      : item.code === 'unknown_payments' ? 'payments' : item.code.includes('worker') || item.code === 'backup_overdue' ? 'worker' : item.code === 'audit_chain_broken' ? 'audit' : 'setup';
     const actions = detail ? null : h('a', { class: 'btn', href: `#/${destination}` }, `Open ${destination === 'treasury' ? 'cash and suppliers' : destination === 'worker' ? 'automation' : destination === 'audit' ? 'history' : destination}`);
     root.append(
       h(

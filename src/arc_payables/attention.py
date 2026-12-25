@@ -160,6 +160,10 @@ def build_attention(workflow: Any) -> dict[str, Any]:
         items.append(_item("treasury_unreadable", WARNING, "The wallet balance could not be read.", 1))
     if snapshot["payments_stop"]:
         items.append(_item("payments_stopped", WARNING, "All payments are stopped.", 1))
+    if snapshot["backup"]["overdue"]:
+        newest = snapshot["backup"]["newest_at"]
+        text = "The newest backup is too old." if newest else "There is no backup."
+        items.append(_item("backup_overdue", CRITICAL, text, 1))
     if snapshot["unknown_payments"]:
         count = len(snapshot["unknown_payments"])
         new = any(entry["new"] for entry in snapshot["unknown_payments"])

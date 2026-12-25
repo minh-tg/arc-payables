@@ -104,7 +104,11 @@ def test_reconciliation_reports_a_mock_deployment_as_nothing_to_compare(tmp_path
 
 def test_a_backup_is_listed_complete_and_restores_without_exposing_paths(tmp_path):
     client, _ = _app(tmp_path)
-    assert client.get("/backups", headers=KEY).json() == {"backups": [], "count": 0}
+    assert client.get("/backups", headers=KEY).json() == {
+        "backups": [],
+        "count": 0,
+        "status": {"newest_at": None, "age_seconds": None, "overdue": False},
+    }
 
     created = client.post("/backups", headers=KEY)
     assert created.status_code == 201
