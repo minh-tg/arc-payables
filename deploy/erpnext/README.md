@@ -4,11 +4,14 @@ Run these commands in your **normal host terminal**, not the restricted agent sh
 `sudo`, Podman migration, container pruning, or reboot is needed. This project has its own
 Compose name, volumes, and network; it does not reuse your existing application's data.
 
-This uses upstream ERPNext images, not a fork. ERPNext is pinned to `v15.121.5` (tag verified
+This uses upstream ERPNext images, not a fork. ERPNext is pinned to `v15.129.2` (tag verified
 against Docker Hub). The configuration follows the upstream
 [frappe_docker example](https://github.com/frappe/frappe_docker/blob/main/pwd.yml), with a
 manual site-creation step and a localhost-only port. The operator created the site, dashboard
 and USD company, and the bootstrap has since been run against that live instance:
+
+**Checked with v15.129.2** in separate containers: setup, simulated payment, Payment Entry and fee entry, on a
+new site and on a site updated from v15.121.5.
 
 **Verified on the live sandbox** (ERPNext v15.121.5, site `tameion.localhost`, company
 `Arc Demo Inc`/`ADI`, time zone `America/Moncton`):
@@ -321,6 +324,23 @@ Three requirements surfaced only by running it, each of which fails a mocked tes
 Next step is **not** live Circle/Arc money. It is a narrowly scoped runtime user plus the same
 verification over a real Circle credential path. Only then does the Arc Testnet credential work
 make sense.
+
+## Update an existing sandbox
+
+After the pinned version in `docker-compose.yml` changed, the next `podman-compose up -d` starts the new version
+on your existing data. Back up the site first, then start the new version and update its database:
+
+```bash
+podman-compose start db redis-cache redis-queue backend
+podman-compose exec backend bench --site tameion.localhost backup
+podman-compose pull
+podman-compose up -d
+podman-compose exec backend bench --site tameion.localhost migrate
+```
+
+If the sandbox was set up before v15.129.2, run `bash script/erpnext-demo-reset.sh` from the repository root
+once. ERPNext now refuses every change to a supplier in "All Supplier Groups", and the script moves the demo
+supplier to "Services".
 
 ## Troubleshooting
 
