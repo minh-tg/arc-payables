@@ -43,7 +43,7 @@ def test_a_failed_delivery_is_reported_and_does_not_claim_success(monkeypatch, c
     assert main([]) == 1
     captured = capsys.readouterr()
     assert "was not delivered" in captured.err
-    assert "connection refused" in captured.err
+    assert "RuntimeError: not delivered" in captured.err
     # It must also say what is still working, so the operator does not chase the wrong fault.
     assert "still recorded" in captured.err
 

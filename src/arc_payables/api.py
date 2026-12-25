@@ -1415,8 +1415,7 @@ def create_app(
         )
         failures = WebhookSink(url, min_interval_seconds=0, timeout=10.0).send([alert])
         if failures:
-            reason = str(failures[0].get("error", "unknown error")).replace(url, host)
-            return {"delivered": False, "destination": host, "error": reason}
+            return {"delivered": False, "destination": host, "error": failures[0].get("error", "unknown error")}
         return {"delivered": True, "destination": host}
 
     return app

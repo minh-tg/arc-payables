@@ -12,16 +12,19 @@ from datetime import date
 from decimal import Decimal
 from pathlib import Path
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 
 from arc_payables import receivables_cli
+from arc_payables.alerting import WebhookSink
 from arc_payables.api import create_app
 from arc_payables.auth import MUTATIONS
 from arc_payables.ports import Receivable
 from arc_payables.seed import seed_demo
 from arc_payables.settings import Settings
 from arc_payables.store import SQLiteEvidenceStore
+from arc_payables.worker import run_pass
 
 WEB_DIR = Path(__file__).resolve().parents[1] / "src" / "arc_payables" / "web"
 KEY = {"X-API-Key": "ops-key"}
@@ -251,17 +254,32 @@ def test_a_delivered_test_alert_names_only_the_host_of_its_destination(tmp_path,
     assert "secret-token" not in response.text
 
 
-def test_a_failed_test_alert_reports_the_failure_without_the_credential(tmp_path, monkeypatch):
-    client, _ = _app(tmp_path, alert_webhook_url=WEBHOOK)
-    monkeypatch.setattr(
-        "arc_payables.alerting.WebhookSink.send",
-        lambda self, alerts: [{"error": f"HTTP 500 from {WEBHOOK}"}],
-    )
+def _webhook_answers_404(monkeypatch):
+    monkeypatch.setattr(httpx, "post", lambda url, **_: httpx.Response(404, request=httpx.Request("POST", url)))
+
+
+# httpx drops the default port from the address, so its error names one that is spelled differently.
+@pytest.mark.parametrize("webhook", [WEBHOOK, WEBHOOK.replace(".test/", ".test:443/")])
+def test_a_failed_test_alert_reports_the_failure_without_the_credential(tmp_path, monkeypatch, webhook):
+    client, _ = _app(tmp_path, alert_webhook_url=webhook)
+    _webhook_answers_404(monkeypatch)
     response = client.post("/alerts/test", headers=KEY)
-    body = response.json()
-    assert body["delivered"] is False
-    assert body["destination"] == "hooks.example.test"
-    assert "error" in body and "secret-token" not in response.text
+    assert response.json() == {
+        "delivered": False,
+        "destination": "hooks.example.test",
+        "error": "HTTPStatusError: HTTP 404",
+    }
+
+
+def test_a_failed_alert_of_the_worker_does_not_show_the_credential_to_readers(tmp_path, monkeypatch):
+    client, app = _app(tmp_path)
+    _webhook_answers_404(monkeypatch)
+    app.state.workflow.stop_payments({"reviewer": "Dana"})
+    run_pass(app.state.workflow, alerts_sink=WebhookSink(WEBHOOK))
+    response = client.get("/worker/status", headers=KEY)
+    assert {"code": "payments_stopped", "error": "HTTPStatusError: HTTP 404"} in response.json()["alert_delivery"]
+    assert "secret-token" not in response.text
+    assert b"secret-token" not in (tmp_path / "ops.sqlite3").read_bytes()
 
 
 # --------------------------------------------------------------------------------------
