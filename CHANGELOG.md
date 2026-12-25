@@ -123,6 +123,7 @@ a release renames that section to the new version.
   names the reason if the payment contract is the wrong one.
 - After a change to another payment contract, a payment still open on the old one was looked up on the new one and
   reported as not sent. It is now looked up on the contract it was signed for.
+- The service did not start with an unchanged copy of `.env.example`, because two empty lines in it could not be read.
 - The database file could be read by every user of the machine.
 - **Compare now** and `arc-payables-reconcile` looked at the newest 28 hours only, so an older payment without a
   record was never found. They now cover everything since the contract was created. The worker reads on with every
