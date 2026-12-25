@@ -296,7 +296,9 @@ wait_for_backend
 if site_exists; then
   update_site_if_needed
   # The bootstrap at the end refuses a demo bill that was paid since, so a finished setup stops here.
-  if [ "$(env_value FRAPPE_URL)" = "$SITE_URL" ] && [ -n "$(env_value FRAPPE_COMPANY)" ]; then
+  # The file alone does not prove that: it may be left over from a sandbox that was deleted.
+  if [ "$(env_value FRAPPE_URL)" = "$SITE_URL" ] && [ -n "$(env_value FRAPPE_COMPANY)" ] \
+    && company_exists && integration_user_exists; then
     echo "   This sandbox is already set up. $ENV_FILE is unchanged."
     exit 0
   fi

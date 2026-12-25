@@ -172,7 +172,11 @@ def test_the_dry_run_leaves_the_repository_untouched(stub_tools):
     assert before == after
 
 
-def _run_on_an_existing_site(tmp_path, in_site, running, backup_works=True, settings=None):
+COMPANY_RECORD = ("Company", "Arc Demo Inc")
+USER_RECORD = ("User", "ap-agent@arc-demo.test")
+
+
+def _run_on_an_existing_site(tmp_path, in_site, running, backup_works=True, settings=None, records=()):
     """Runs a copy of the script, because it writes its private files next to itself."""
     copy = tmp_path / "copy"
     (copy / "script").mkdir(parents=True)
@@ -187,7 +191,8 @@ def _run_on_an_existing_site(tmp_path, in_site, running, backup_works=True, sett
     calls = tmp_path / "calls"
     for name in ("podman", "python3", "rm", "uv"):
         (bindir / name).write_text(f"#!{BASH}\nexit 0\n")
-    # Stops at the first `bench execute`, which comes right after the site step.
+    # Without records in ERPNext, the script stops in the setup wizard, right after the site step.
+    known = "".join(f"""  *execute*'"doctype":"{doctype}"'*) echo '{name}' ;;\n""" for doctype, name in records)
     (bindir / "podman-compose").write_text(
         f"""#!{BASH}
 case "$*" in
@@ -195,7 +200,7 @@ case "$*" in
   *list-apps) [ -z "{in_site}" ] || echo "erpnext {in_site} UNVERSIONED" ;;
   *" backup --backup-path "*/private/before-{running}-*) echo backup >> "{calls}"; exit {0 if backup_works else 1} ;;
   *" migrate") echo migrate >> "{calls}" ;;
-  *execute*) exit 1 ;;
+{known}  *execute*) exit 1 ;;
 esac
 """
     )
@@ -235,7 +240,9 @@ def test_a_finished_sandbox_keeps_its_settings_and_is_not_set_up_again(tmp_path,
     settings = (
         "FRAPPE_URL=http://127.0.0.1:8080\nFRAPPE_API_KEY=k\nFRAPPE_API_SECRET=s\nFRAPPE_COMPANY='Arc Demo Inc'\n"
     )
-    result, done, env_file = _run_on_an_existing_site(tmp_path, in_site, "15.129.2", settings=settings)
+    result, done, env_file = _run_on_an_existing_site(
+        tmp_path, in_site, "15.129.2", settings=settings, records=[COMPANY_RECORD, USER_RECORD]
+    )
     assert result.returncode == 0, result.stderr
     assert done == steps
     assert "already set up" in result.stdout and "4. Setup wizard" not in result.stdout
@@ -246,3 +253,12 @@ def test_a_setup_that_stopped_before_the_account_settings_is_finished(tmp_path):
     settings = "FRAPPE_URL=http://127.0.0.1:8080\nFRAPPE_API_KEY=k\nFRAPPE_API_SECRET=s\n"
     result, _, _ = _run_on_an_existing_site(tmp_path, "15.129.2", "15.129.2", settings=settings)
     assert "4. Setup wizard" in result.stdout
+
+
+@pytest.mark.parametrize("records", [[], [COMPANY_RECORD], [USER_RECORD]])
+def test_settings_left_over_from_a_deleted_sandbox_do_not_count_as_set_up(tmp_path, records):
+    settings = (
+        "FRAPPE_URL=http://127.0.0.1:8080\nFRAPPE_API_KEY=k\nFRAPPE_API_SECRET=s\nFRAPPE_COMPANY='Arc Demo Inc'\n"
+    )
+    result, _, _ = _run_on_an_existing_site(tmp_path, "15.129.2", "15.129.2", settings=settings, records=records)
+    assert "already set up" not in result.stdout and "4. Setup wizard" in result.stdout
