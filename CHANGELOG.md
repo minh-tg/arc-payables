@@ -169,6 +169,9 @@ a release renames that section to the new version.
   the password many services put in it, to everyone who may read. They now show only the kind of error, such as
   `HTTPStatusError: HTTP 404`. If your alerts ever failed, get a new webhook address: older runs and backups still have
   the old one in them.
+- `POST /invoices/{id}/evaluate` also ran on a paid invoice and replaced the result it was paid on. If the accounting
+  system was down at that moment, a booked payment was shown as unclear and stayed that way. It now answers 409
+  `invoice_already_settled`. While a payment has failed or is unclear, the checks can still run.
 - The Overview ended in "Internal Server Error" when the balance could not be read. It opens now, and **Needs attention**
   names the reason if the payment contract is the wrong one.
 - After a change to another payment contract, a payment still open on the old one was looked up on the new one and

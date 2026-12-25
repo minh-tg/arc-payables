@@ -736,11 +736,58 @@ def test_re_evaluating_a_settled_invoice_cannot_regress_its_state(runtime):
     runtime["workflow"].evaluate(runtime["legitimate_id"])
     runtime["workflow"].submit_payment(runtime["legitimate_id"])
     assert runtime["store"].get_state(runtime["legitimate_id"]) == WorkflowState.ERP_RECORDED.value
-    # A later decision - of any kind - must not move the invoice back to a pre-payment state.
-    re_evaluated = runtime["workflow"].evaluate(runtime["legitimate_id"])
-    assert re_evaluated["state"] == WorkflowState.ERP_RECORDED.value
+    paid_on = runtime["store"].get_decision(runtime["legitimate_id"])
+    # A later decision - of any kind - must not move the invoice back to a pre-payment state, nor replace the
+    # one it was paid on. The mock says "duplicate" now, because the bill is no longer open.
+    with pytest.raises(WorkflowError) as refused:
+        runtime["workflow"].evaluate(runtime["legitimate_id"])
+    assert (refused.value.status_code, refused.value.code) == (409, "invoice_already_settled")
+    assert runtime["store"].get_decision(runtime["legitimate_id"]) == paid_on
+    # The worker comes across paid invoices too, and that is no error.
+    kept = runtime["workflow"].evaluate(runtime["legitimate_id"], keep_rejection=True)
+    assert (kept["state"], kept["decision"]) == (WorkflowState.ERP_RECORDED.value, paid_on)
     assert runtime["store"].get_state(runtime["legitimate_id"]) == WorkflowState.ERP_RECORDED.value
     assert runtime["payment"].submission_calls == 1
+
+
+def test_an_outage_does_not_make_a_booked_payment_look_unclear(runtime, monkeypatch):
+    workflow, invoice_id = runtime["workflow"], runtime["legitimate_id"]
+    workflow.evaluate(invoice_id)
+    workflow.submit_payment(invoice_id)
+
+    def down(*_):
+        raise RuntimeError("ERPNext is down")
+
+    monkeypatch.setattr(workflow, "_load_context", down)
+    assert runtime["client"].post(f"/invoices/{invoice_id}/evaluate").status_code == 409
+    assert runtime["store"].get_state(invoice_id) == WorkflowState.ERP_RECORDED.value
+
+
+def test_a_payment_that_goes_through_during_a_failing_check_keeps_its_state(runtime, monkeypatch):
+    workflow, invoice_id = runtime["workflow"], runtime["legitimate_id"]
+    workflow.evaluate(invoice_id)
+    load, paying = workflow._load_context, []
+
+    def paid_meanwhile_then_down(invoice):
+        if paying:
+            return load(invoice)
+        paying.append(True)
+        workflow.submit_payment(invoice_id)
+        raise RuntimeError("ERPNext is down")
+
+    monkeypatch.setattr(workflow, "_load_context", paid_meanwhile_then_down)
+    with pytest.raises(WorkflowError) as failed:
+        workflow.submit_payment(invoice_id)
+    assert failed.value.code == "prepayment_evidence_unavailable"
+    assert runtime["store"].get_state(invoice_id) == WorkflowState.ERP_RECORDED.value
+
+
+def test_the_checks_run_again_after_a_failed_payment(runtime):
+    workflow, invoice_id = runtime["workflow"], runtime["legitimate_id"]
+    workflow.evaluate(invoice_id)
+    runtime["payment"].failure_mode = "reverted"
+    assert workflow.submit_payment(invoice_id)["state"] == WorkflowState.FAILED.value
+    assert runtime["client"].post(f"/invoices/{invoice_id}/evaluate").json()["state"] == WorkflowState.ELIGIBLE.value
 
 
 def test_event_history_includes_decision_permit_settlement_and_erp(runtime):

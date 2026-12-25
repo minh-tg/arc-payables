@@ -175,6 +175,10 @@ class InvoiceMovedOn(ValueError):
     """The invoice was reviewed, evaluated or paid by someone else before this write."""
 
 
+class InvoiceIsPaid(ValueError):
+    """The money for this invoice has moved, so the result it was paid on must stay."""
+
+
 class DuplicateInvoiceNumber(ValueError):
     """Raised when a supplier invoice number is already used by another invoice."""
 
@@ -851,10 +855,28 @@ class SQLiteEvidenceStore:
                 connection.rollback()
                 raise
 
-    def set_state(self, invoice_id: str, state: str, event_type: str, payload: dict | None = None) -> None:
+    def set_state(
+        self,
+        invoice_id: str,
+        state: str,
+        event_type: str,
+        payload: dict | None = None,
+        *,
+        unless_paid: bool = False,
+    ) -> None:
+        """Move an invoice to a state. `unless_paid` refuses that with InvoiceIsPaid once its payment is confirmed."""
         with self._connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
             try:
+                if (
+                    unless_paid
+                    and connection.execute(
+                        "SELECT 1 FROM payments WHERE invoice_id=? AND state != ? "
+                        "AND json_extract(record_json,'$.confirmation_status') = 'CONFIRMED'",
+                        (invoice_id, WorkflowState.FAILED.value),
+                    ).fetchone()
+                ):
+                    raise InvoiceIsPaid("The invoice is paid")
                 connection.execute(
                     "UPDATE invoices SET state=?, updated_at=? WHERE id=?", (state, utcnow().isoformat(), invoice_id)
                 )

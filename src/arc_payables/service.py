@@ -50,6 +50,7 @@ from .screening import FixtureScreeningProvider, ScreeningResult
 from .settings import Settings
 from .store import (
     DuplicateInvoiceNumber,
+    InvoiceIsPaid,
     InvoiceMovedOn,
     PaymentAlreadySettled,
     PaymentAttemptChanged,
@@ -297,8 +298,10 @@ class APWorkflow:
     def evaluate(self, invoice_id: str, *, keep_rejection: bool = False) -> dict[str, Any]:
         """Evaluate an invoice on fresh evidence.
 
-        A rejected invoice is refused: only a reviewer takes a rejection back, with reopen(). The worker passes
-        `keep_rejection` to get such an invoice back as it is, because skipping it is no error there.
+        A rejected invoice is refused: only a reviewer takes a rejection back, with reopen(). A paid
+        invoice is refused too, because a new result can't change what was paid. One whose payment has not gone
+        through is not: a reviewer can still reject it, and that stops the payment. The worker passes
+        `keep_rejection` to get either back as it is, because skipping it is no error there.
         """
         invoice = self._invoice_or_404(invoice_id)
         # Read before the state is touched, so a rejection made from here on is seen as a new one.
@@ -307,7 +310,16 @@ class APWorkflow:
             if keep_rejection:
                 return self.get_invoice(invoice_id)
             raise self._rejected_error()
-        self.store.set_state(invoice_id, WorkflowState.EVIDENCE_CHECKING.value, "EVIDENCE_CHECKING_STARTED", {})
+        try:
+            self.store.set_state(
+                invoice_id, WorkflowState.EVIDENCE_CHECKING.value, "EVIDENCE_CHECKING_STARTED", {}, unless_paid=True
+            )
+        except InvoiceIsPaid as exc:
+            if keep_rejection:
+                return self.get_invoice(invoice_id)
+            raise WorkflowError(
+                409, "invoice_already_settled", "This invoice is already paid, so the checks don't run again."
+            ) from exc
         position = before._replace(state=WorkflowState.EVIDENCE_CHECKING.value)
         try:
             context = self._load_context(invoice)
@@ -443,9 +455,15 @@ class APWorkflow:
             self.store.restore_rejection(invoice_id)
             if self.store.get_state(invoice_id) != WorkflowState.EVIDENCE_CHECKING.value:
                 return
-        self.store.set_state(
-            invoice_id, WorkflowState.NEEDS_RECONCILIATION.value, event, {"error_type": type(error).__name__}
-        )
+        with contextlib.suppress(InvoiceIsPaid):
+            # The payment can have gone through since. Its own state says more than this failure.
+            self.store.set_state(
+                invoice_id,
+                WorkflowState.NEEDS_RECONCILIATION.value,
+                event,
+                {"error_type": type(error).__name__},
+                unless_paid=True,
+            )
 
     def _sync_case(self, invoice: InvoiceRecord, decision: dict[str, Any]) -> None:
         """Keep the invoice's case file in step with the decision that was just recorded.
