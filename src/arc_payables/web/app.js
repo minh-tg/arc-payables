@@ -227,9 +227,19 @@ export function formatAmount(value) {
   return AMOUNT_FORMAT.format(number);
 }
 
-export function money(value) {
+export function money(value, currency = 'USDC') {
   const text = formatAmount(value);
-  return text === '—' ? text : `${text} USDC`;
+  return text === '—' ? text : `${text} ${currency}`;
+}
+
+// An invoice's amount in USDC, or in its own currency when there is no exchange rate for it.
+export function owed(item) {
+  return item.amount_usdc == null ? money(item.amount, item.currency) : money(item.amount_usdc);
+}
+
+// Without a shortfall. An invoice that could not be counted may still be too much for the balance.
+export function enoughBadge(forecast) {
+  return forecast.not_counted_invoice_ids?.length ? badge('Enough for the invoices counted', 'warn') : badge('Enough for everything due', 'good');
 }
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -888,7 +898,7 @@ export function confirmPayment(invoice, supplier, deployment) {
       h('p', { class: 'muted' }, text.warning),
       h('dl', { class: 'facts' },
         h('dt', {}, 'Invoice'), h('dd', {}, invoice.invoice_number),
-        h('dt', {}, 'Amount'), h('dd', {}, money(invoice.amount)),
+        h('dt', {}, 'Amount'), h('dd', {}, money(invoice.amount, invoice.currency)),
         h('dt', {}, 'Supplier wallet'), h('dd', { class: 'mono' }, supplier.wallet),
         h('dt', {}, 'Accounting'), h('dd', {}, ledgerLabel(deployment)),
       ),

@@ -13,7 +13,8 @@ Two things are deliberately kept apart here:
   affordable. It shows the first date the balance can no longer cover what is due, not the
   first invoice that happens to be urgent.
 
-Settled invoices are excluded: once money has left, the obligation is gone.
+Settled invoices are excluded: once money has left, the obligation is gone. An invoice in a currency
+without an exchange rate is listed, but no total can count it, and the forecast says so.
 """
 
 from __future__ import annotations
@@ -22,7 +23,7 @@ from dataclasses import dataclass, field
 from datetime import date, timedelta
 from typing import Any
 
-from .domain import WorkflowState, units_to_usdc
+from .domain import InvoiceRecord, WorkflowState, shown_amounts, units_to_usdc
 from .prioritisation import PaymentPrioritiser
 
 #: Workflow states in which the money has already left, or is on its way out.
@@ -59,26 +60,36 @@ class ExpectedInflow:
 
 @dataclass(frozen=True)
 class Obligation:
-    invoice_id: str
-    invoice_number: str
-    supplier_id: str
-    amount_units: int
+    invoice: InvoiceRecord
+    amount_units: int | None
+    """In USDC. None when no exchange rate is set for the invoice's currency."""
+
     due_date: date
     days_until_due: int
     payable_by_agent: bool
-    coverable: bool
+    coverable: bool | None
+    """None when the amount in USDC is not known."""
+
     reasons: tuple[str, ...] = ()
     not_payable_reason: str | None = None
     discount_value_units: int = 0
     discount_deadline: date | None = None
     projected_balance_units: int | None = None
 
+    @property
+    def invoice_id(self) -> str:
+        return self.invoice.id
+
+    @property
+    def invoice_number(self) -> str:
+        return self.invoice.invoice_number
+
     def to_dict(self) -> dict[str, Any]:
         return {
             "invoice_id": self.invoice_id,
             "invoice_number": self.invoice_number,
-            "supplier_id": self.supplier_id,
-            "amount_usdc": units_to_usdc(self.amount_units),
+            "supplier_id": self.invoice.supplier_id,
+            **shown_amounts(self.invoice, self.amount_units),
             "due_date": self.due_date.isoformat(),
             "days_until_due": self.days_until_due,
             "payable_by_agent": self.payable_by_agent,
@@ -113,6 +124,8 @@ class Forecast:
     #: What customers owe after the horizon. Listed, never counted.
     later_inflows: tuple[ExpectedInflow, ...] = ()
     inflows_read: bool = True
+    #: Invoices in a currency without an exchange rate, in no total. Also those due after the horizon.
+    not_counted: tuple[str, ...] = ()
 
     @property
     def shortfall(self) -> bool:
@@ -131,6 +144,7 @@ class Forecast:
             "shortfall_date": self.shortfall_date.isoformat() if self.shortfall_date else None,
             "shortfall_usdc": units_to_usdc(self.shortfall_units) if self.shortfall else None,
             "uncovered_invoice_ids": list(self.uncovered),
+            "not_counted_invoice_ids": list(self.not_counted),
             "obligations": [item.to_dict() for item in self.obligations],
             "inflows": [item.to_dict() for item in self.inflows],
             "later_inflows": [item.to_dict() for item in self.later_inflows],
@@ -141,9 +155,9 @@ class Forecast:
         }
 
 
-def _discount_value(invoice, today: date) -> tuple[int, date | None]:
+def _discount_value(invoice: InvoiceRecord, amount_units: int | None, today: date) -> tuple[int, date | None]:
     """What paying before the discount deadline is worth, in USDC units."""
-    if not invoice.discount_percent or not invoice.discount_deadline:
+    if amount_units is None or not invoice.discount_percent or not invoice.discount_deadline:
         return 0, None
     try:
         percent = float(invoice.discount_percent)
@@ -151,7 +165,7 @@ def _discount_value(invoice, today: date) -> tuple[int, date | None]:
         return 0, None
     if percent <= 0 or invoice.discount_deadline < today:
         return 0, None
-    value = int(round(invoice.amount_units * percent / 100))
+    value = int(round(amount_units * percent / 100))
     return value, invoice.discount_deadline
 
 
@@ -170,15 +184,19 @@ def build_forecast(workflow, *, days: int = DEFAULT_HORIZON_DAYS, today: date | 
     obligations: list[Obligation] = []
     due_total = 0
     beyond_horizon = 0
+    not_counted: list[InvoiceRecord] = []
     for item in candidates:
         invoice = item["invoice"]
         if states.get(invoice.id) in SETTLED_STATES:
             continue
+        amount = workflow.owed_usdc(invoice)
+        if amount is None:
+            not_counted.append(invoice)
         if invoice.due_date > horizon_end:
-            beyond_horizon += invoice.amount_units
+            beyond_horizon += amount or 0
             continue
-        discount_value, discount_deadline = _discount_value(invoice, today)
-        due_total += invoice.amount_units
+        discount_value, discount_deadline = _discount_value(invoice, amount, today)
+        due_total += amount or 0
         reasons: list[str] = []
         if invoice.due_date < today:
             reasons.append("overdue")
@@ -190,14 +208,12 @@ def build_forecast(workflow, *, days: int = DEFAULT_HORIZON_DAYS, today: date | 
             reasons.append("early_payment_discount_expiring")
         obligations.append(
             Obligation(
-                invoice_id=invoice.id,
-                invoice_number=invoice.invoice_number,
-                supplier_id=invoice.supplier_id,
-                amount_units=invoice.amount_units,
+                invoice=invoice,
+                amount_units=amount,
                 due_date=invoice.due_date,
                 days_until_due=(invoice.due_date - today).days,
                 payable_by_agent=invoice.id in payable_now,
-                coverable=False,  # decided below by the same rule the plan uses
+                coverable=None,  # decided below by the same rule the plan uses
                 reasons=tuple(reasons),
                 not_payable_reason=None if invoice.id in payable_now else blocked_reason.get(invoice.id),
                 discount_value_units=discount_value,
@@ -251,6 +267,9 @@ def build_forecast(workflow, *, days: int = DEFAULT_HORIZON_DAYS, today: date | 
         while inflow_cursor < len(inflow_dates) and inflow_dates[inflow_cursor] <= obligation.due_date:
             running += inflow_by_date[inflow_dates[inflow_cursor]]
             inflow_cursor += 1
+        if obligation.amount_units is None:
+            resolved.append(obligation)
+            continue
         covered = running - obligation.amount_units >= reserve_units
         if covered:
             running -= obligation.amount_units
@@ -269,10 +288,14 @@ def build_forecast(workflow, *, days: int = DEFAULT_HORIZON_DAYS, today: date | 
             )
         )
 
-    shortfall_units = sum(item.amount_units for item in resolved if not item.coverable)
+    shortfall_units = sum(item.amount_units or 0 for item in resolved if item.coverable is False)
     notes: list[str] = []
-    if any(not item.payable_by_agent for item in resolved):
+    if any(not item.payable_by_agent and item.amount_units is not None for item in resolved):
         notes.append("Some invoices cannot be paid yet. They still count as money you owe.")
+    if not_counted:
+        currencies = " or ".join(sorted({invoice.currency.upper() for invoice in not_counted}))
+        numbers = ", ".join(invoice.invoice_number for invoice in not_counted)
+        notes.append(f"No exchange rate is set for {currencies}, so these invoices are not counted: {numbers}.")
     if beyond_horizon:
         notes.append(
             f"{units_to_usdc(beyond_horizon)} USDC is due later than {days} days from now and is not included."
@@ -294,6 +317,7 @@ def build_forecast(workflow, *, days: int = DEFAULT_HORIZON_DAYS, today: date | 
         inflow_total_units=inflow_total,
         later_inflows=tuple(later_inflows),
         inflows_read=inflows_read,
+        not_counted=tuple(invoice.id for invoice in not_counted),
         due_total_units=due_total,
         coverable_total_units=coverable_total,
         beyond_horizon_units=beyond_horizon,

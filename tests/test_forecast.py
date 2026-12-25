@@ -7,13 +7,18 @@ fixtures.
 
 from __future__ import annotations
 
+import sqlite3
+from contextlib import closing
 from datetime import date, timedelta
 from decimal import Decimal
 
 from test_prioritisation import _add_invoice, _workspace
 
+from arc_payables.currency import MultiCurrencyConverter
 from arc_payables.domain import USDC_SCALE
 from arc_payables.forecast import build_forecast
+from arc_payables.monitoring import supplier_risk_overview
+from arc_payables.prioritisation import PaymentPrioritiser
 from arc_payables.settings import Settings
 
 
@@ -61,6 +66,60 @@ def test_the_shortfall_date_is_the_first_obligation_the_balance_cannot_cover(tmp
     uncovered = next(item for item in forecast.obligations if item.invoice_number == "FC-SECOND")
     assert uncovered.projected_balance_units is None
     assert Decimal(forecast.to_dict()["shortfall_usdc"]) == Decimal("250")
+
+
+def _in_currency(store, invoice_id, currency):
+    with closing(sqlite3.connect(store.path)) as connection, connection:
+        connection.execute(
+            "UPDATE invoices SET data_json=json_set(data_json,'$.currency',?) WHERE id=?", (currency, invoice_id)
+        )
+
+
+def test_an_invoice_without_an_exchange_rate_is_listed_but_in_no_total(tmp_path):
+    _, store, workflow, _ = _workspace(tmp_path, balance_units=300 * USDC_SCALE, reserve=Decimal("0"))
+    _settle_seed(store)
+    _add_invoice(workflow, store, amount=100 * USDC_SCALE, due_in_days=1, number="FC-USDC")
+    euros = _add_invoice(workflow, store, amount=9_000 * USDC_SCALE, due_in_days=0, number="FC-EUR")
+    later = _add_invoice(workflow, store, amount=7 * USDC_SCALE, due_in_days=90, number="FC-EUR-LATER")
+    for invoice in (euros, later):
+        _in_currency(store, invoice.id, "EUR")
+
+    forecast = build_forecast(workflow, days=30).to_dict()
+
+    assert (forecast["due_within_horizon_usdc"], forecast["coverable_usdc"]) == ("100", "100")
+    assert forecast["shortfall"] is False and forecast["beyond_horizon_usdc"] == "0"
+    assert set(forecast["not_counted_invoice_ids"]) == {euros.id, later.id}
+    note = next(note for note in forecast["notes"] if "exchange rate" in note)
+    assert "EUR" in note and "FC-EUR" in note and "FC-EUR-LATER" in note
+    row = next(item for item in forecast["obligations"] if item["invoice_id"] == euros.id)
+    assert (row["amount"], row["currency"], row["amount_usdc"], row["coverable"]) == ("9000", "EUR", None, None)
+
+    plan = next(
+        item for item in PaymentPrioritiser(workflow).plan().to_dict()["excluded"] if item["invoice_id"] == euros.id
+    )
+    assert (plan["amount"], plan["currency"], plan["amount_usdc"]) == ("9000", "EUR", None)
+    supplier = supplier_risk_overview(workflow)
+    assert sum(item["open_not_counted"] for item in supplier) == 2
+    assert sum(Decimal(item["open_amount_usdc"]) for item in supplier) == 100
+
+
+def test_an_exchange_rate_decides_what_is_due_and_what_the_balance_covers(tmp_path):
+    _, store, workflow, _ = _workspace(tmp_path, balance_units=300 * USDC_SCALE, reserve=Decimal("0"))
+    _settle_seed(store)
+    euros = _add_invoice(workflow, store, amount=200 * USDC_SCALE, due_in_days=0, number="FC-EUR")
+    _add_invoice(workflow, store, amount=100 * USDC_SCALE, due_in_days=1, number="FC-USDC")
+    _in_currency(store, euros.id, "EUR")
+    workflow.policy.converter = MultiCurrencyConverter(rates={"EUR": Decimal("1.1")})
+
+    forecast = build_forecast(workflow, days=30)
+
+    assert forecast.due_total_units == 320 * USDC_SCALE
+    assert [(item.invoice_number, item.coverable) for item in forecast.obligations] == [
+        ("FC-EUR", True),
+        ("FC-USDC", False),
+    ]
+    assert forecast.shortfall_units == 100 * USDC_SCALE
+    assert not forecast.not_counted
 
 
 def test_the_reserve_floor_is_respected_exactly_as_the_plan_does(tmp_path):

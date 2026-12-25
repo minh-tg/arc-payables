@@ -360,6 +360,19 @@ assert.doesNotMatch(full, /Mark as received/, 'the books decide, not this page')
     )
 
 
+def test_an_amount_without_an_exchange_rate_is_not_called_usdc(tmp_path):
+    _run(
+        tmp_path,
+        """
+const { enoughBadge, owed } = await import('./app.js');
+assert.equal(owed({amount: '9000', currency: 'EUR', amount_usdc: null}), '9,000.00 EUR');
+assert.equal(owed({amount: '100', currency: 'EUR', amount_usdc: '110'}), '110.00 USDC');
+assert.equal(text(enoughBadge({not_counted_invoice_ids: []})).trim(), 'Enough for everything due');
+assert.equal(text(enoughBadge({not_counted_invoice_ids: ['a']})).trim(), 'Enough for the invoices counted');
+""",
+    )
+
+
 def test_the_overview_says_when_the_automation_went_quiet(tmp_path):
     _run(
         tmp_path,

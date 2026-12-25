@@ -1,5 +1,5 @@
 // Business questions first; operational detail remains available without dominating the landing page.
-import { api, apiPage, badge, concept, h, panel, registerView, sectionHeading, statGrid, table, workerHealth, formatDate, formatPeriod, money } from './app.js';
+import { api, apiPage, badge, concept, h, panel, registerView, sectionHeading, statGrid, table, workerHealth, enoughBadge, formatDate, formatPeriod, money } from './app.js';
 import { demoJourney } from './journey.js';
 
 const optional = (path) => api(path).catch(() => null);
@@ -119,11 +119,13 @@ export async function renderOverview(root) {
     rows.length ? table(['Priority', 'Problem', 'Invoice', ''], rows) : h('p', { class: 'muted' }, 'Nothing right now.'),
   );
   const coverage = panel('Cash',
-    h('p', {}, !forecast ? badge('Unknown', 'warn') : forecast.shortfall ? badge('Not enough for everything due', 'warn') : badge('Enough for everything due', 'good')),
+    h('p', {}, !forecast ? badge('Unknown', 'warn') : forecast.shortfall ? badge('Not enough for everything due', 'warn') : enoughBadge(forecast)),
     !forecast
       ? h('p', { class: 'muted' }, 'The balance could not be read, so there is no forecast.')
       : forecast.shortfall
       ? h('p', { class: 'guide-note' }, `From ${formatDate(forecast.shortfall_date)}, invoices worth ${money(forecast.shortfall_usdc)} cannot be paid without going below the reserve.`)
+      : forecast.not_counted_invoice_ids?.length
+      ? h('p', { class: 'muted' }, 'Some invoices are in a currency without an exchange rate and are not counted. The cash forecast lists them.')
       : h('p', { class: 'muted' }, 'Everything due in the next 30 days can be paid, and the reserve stays intact.'),
     h('a', { class: 'btn', href: '#/treasury' }, 'Open cash forecast'),
   );

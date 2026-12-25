@@ -293,7 +293,7 @@ def build_prompt(context: dict, fast: AgentRecommendation) -> str:
     facts = {
         "invoice": {
             "number": invoice.invoice_number,
-            "amount_usdc": units_to_usdc(invoice.amount_units),
+            "amount": units_to_usdc(invoice.amount_units),
             "currency": invoice.currency.upper(),
             "due_date": invoice.due_date.isoformat(),
             "line_count": len(invoice.lines),

@@ -503,6 +503,15 @@ class ERPWriteResult:
     already_existed: bool = False
 
 
+def shown_amounts(invoice: InvoiceRecord, usdc_units: int | None) -> dict[str, Any]:
+    """An invoice's own amount, and what it is in USDC. Null in USDC means that no exchange rate is set for it."""
+    return {
+        "amount": units_to_usdc(invoice.amount_units),
+        "currency": invoice.currency.upper(),
+        "amount_usdc": units_to_usdc(usdc_units) if usdc_units is not None else None,
+    }
+
+
 def parse_date(value: str) -> date:
     return date.fromisoformat(value)
 

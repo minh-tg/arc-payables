@@ -1,7 +1,7 @@
 // What needs a person. Read-only: the work waiting on a human and the alerts the last pass raised,
 // taken from the same snapshot the metrics are rendered from, so the two cannot disagree.
 
-import { api, badge, h, humanizeCode, nextStep, panel, plainWords, registerView, sectionHeading, statGrid, table, formatDate, money } from './app.js';
+import { api, badge, h, humanizeCode, nextStep, panel, plainWords, registerView, sectionHeading, statGrid, table, formatDate, owed } from './app.js';
 
 function tone(severity) {
   if (severity === 'critical') return 'bad';
@@ -39,7 +39,7 @@ function detailTable(item) {
           {},
           h('td', {}, h('a', { href: `#/invoice/${encodeURIComponent(row.invoice_id)}` }, row.invoice_number)),
           h('td', {}, row.supplier_id),
-          h('td', { class: 'num' }, money(row.amount_usdc)),
+          h('td', { class: 'num' }, owed(row)),
           h('td', { title: row.due_date || null }, formatDate(row.due_date)),
           h('td', {}, caseCell(row)),
           h('td', {}, h('a', { class: 'btn', href: `#/invoice/${encodeURIComponent(row.invoice_id)}` }, 'Open')),

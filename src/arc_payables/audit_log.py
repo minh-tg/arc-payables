@@ -99,16 +99,23 @@ def _outcome(payment: dict | None, state: str | None) -> dict[str, Any]:
     }
 
 
+def _paid_units(invoice: Any, payment: dict | None) -> int:
+    """What the payment is about, in USDC units. The invoice can name another amount or currency."""
+    signed = ((payment or {}).get("permit") or {}).get("amount_units")
+    return int(signed) if signed is not None else invoice.amount_units
+
+
 def _row(invoice: Any, state: str, payment: dict | None) -> dict[str, Any]:
     simulated = is_simulated(payment)
     permit = (payment or {}).get("permit") or {}
     transaction_hash = (payment or {}).get("transaction_hash")
+    paid_units = _paid_units(invoice, payment)
     return {
         "invoice_id": invoice.id,
         "invoice_number": invoice.invoice_number,
         "supplier_id": invoice.supplier_id,
-        "amount_units": invoice.amount_units,
-        "amount_usdc": units_to_usdc(invoice.amount_units),
+        "amount_units": paid_units,
+        "amount_usdc": units_to_usdc(paid_units),
         "currency": invoice.currency,
         "recipient": permit.get("recipient"),
         "payer": permit.get("payer"),
@@ -315,7 +322,7 @@ def payment_report(workflow: Any, reference: str) -> dict[str, Any]:
         "invoice": detail["invoice"],
         "state": state,
         "settlement": {
-            "amount_usdc": detail["invoice"]["amount"],
+            "amount_usdc": units_to_usdc(_paid_units(invoice, payment)),
             "currency": detail["invoice"]["currency"],
             "recipient": authorization.get("recipient"),
             "payer": authorization.get("payer"),

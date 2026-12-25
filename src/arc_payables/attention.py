@@ -14,7 +14,7 @@ from __future__ import annotations
 from typing import Any
 
 from .alerting import gas_is_low
-from .domain import WorkflowState, is_simulated, units_to_usdc
+from .domain import WorkflowState, is_simulated, shown_amounts, units_to_usdc
 from .service import BOOKING_MISMATCHES, UNDECIDED_BY_A_PERSON, fee_stays_unknown
 
 CRITICAL = "critical"
@@ -63,13 +63,14 @@ def build_attention(workflow: Any) -> dict[str, Any]:
             if not payment or payment.get("state") != WorkflowState.FAILED.value:
                 continue
             state = WorkflowState.FAILED.value
-        waiting_units[state] = waiting_units.get(state, 0) + invoice.amount_units
+        owed = workflow.owed_usdc(invoice)
+        waiting_units[state] = waiting_units.get(state, 0) + (owed or 0)
         by_state.setdefault(state, []).append(
             {
                 "invoice_id": invoice.id,
                 "invoice_number": invoice.invoice_number,
                 "supplier_id": invoice.supplier_id,
-                "amount_usdc": units_to_usdc(invoice.amount_units),
+                **shown_amounts(invoice, owed),
                 "due_date": invoice.due_date.isoformat(),
             }
         )
