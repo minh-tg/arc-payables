@@ -228,6 +228,7 @@ def test_the_overview_does_not_say_that_unchecked_invoices_passed(tmp_path):
 globalThis.document.getElementById = () => null;
 globalThis.document.createElementNS = (_, tag) => new El(tag);
 globalThis.document.body = new El('body');
+El.prototype.querySelectorAll = () => [];
 const answers = {
   '/attention': {items: [], critical: 0, warning: 0},
   '/plan': {planned_spend_usdc: '250', spendable_usdc: '3000'},
@@ -240,14 +241,23 @@ const { renderOverview } = await import('./overview.js');
 const root = new El('main');
 await renderOverview(root);
 const shown = text(root);
-assert.match(shown, /Can be paid now .*Would pass the checks/);
+assert.match(shown, /Can be paid .*Would pass the checks/);
 assert.doesNotMatch(shown, /Passed all checks|Ready to pay/);
 assert.match(shown, /Needs attention .*Nothing to do/);
 assert.doesNotMatch(shown, /0 critical/);
+const card = async () => {
+  const page = new El('main');
+  await renderOverview(page);
+  return text(page);
+};
+answers['/attention'].items = [{code: 'payments_stopped', severity: 'warning', summary: 'All payments are stopped.'}];
+assert.match(await card(), /Can be paid .*Payments are stopped .*Due in 30 days/);
+assert.doesNotMatch(await card(), /Would pass the checks/);
+answers['/attention'].items = [];
 answers['/plan'].planned_spend_usdc = '0';
-const empty = new El('main');
-await renderOverview(empty);
-assert.match(text(empty), /Can be paid now .*Nothing to pay right now/);
+assert.match(await card(), /No open invoices .*Due in 30 days/);
+answers['/plan'].excluded = [{invoice_id: 'held'}];
+assert.match(await card(), /No open invoice can be paid yet .*Due in 30 days/);
 """,
     )
 
@@ -290,6 +300,20 @@ assert.deepEqual(planResult('executed', 'replan_before_next_payment'), {label: '
 assert.equal(planResult('deferred', 'action_budget_exhausted').why, 'The rest waits for the next run');
 assert.equal(orderedBy('heuristics'), 'Fixed rules');
 """.replace("CODES", json.dumps(codes)),
+    )
+
+
+def test_payments_in_a_run_do_not_push_out_the_reason_for_a_new_plan(tmp_path):
+    _run(
+        tmp_path,
+        """
+const { stepNotes } = await import('./worker.js');
+const paid = {status: 'executed', reason: 'replan_before_next_payment'};
+const again = {status: 'invalidated', reason: 'prepayment_evidence_changed'};
+assert.deepEqual(stepNotes({detail: {plans: [paid, paid, paid, again]}}), ['Planned again: Something changed just before paying']);
+assert.deepEqual(stepNotes({detail: {plans: [paid, paid, paid, {status: 'empty', reason: 'no_payable_candidates'}]}}), []);
+assert.equal(stepNotes({detail: {plans: [again, again, again, again]}}).at(-1), 'See Invoices for more.');
+""",
     )
 
 

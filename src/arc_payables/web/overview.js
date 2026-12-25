@@ -15,6 +15,14 @@ export function hostedBanner(deployment) {
   );
 }
 
+// What the amount means. It comes from a trial run of the checks, which does not look at a stop.
+function payableNote(plan, attention) {
+  if (!plan) return 'Could not be read';
+  if ((attention.items || []).some((item) => ['payments_stopped', 'guard_paused'].includes(item.code))) return 'Payments are stopped';
+  if (Number(plan.planned_spend_usdc)) return 'Would pass the checks';
+  return plan.excluded?.length ? 'No open invoice can be paid yet' : 'No open invoices';
+}
+
 // Only what there is. A row of zeros says nothing.
 function attentionNote(critical, warnings, notes) {
   return [
@@ -88,7 +96,7 @@ export async function renderOverview(root) {
   if (banner) root.append(banner);
   root.append(sectionHeading({ title: 'What you owe', trailing: h('a', { class: 'btn btn-primary', href: '#/queue' }, 'Open invoices') }));
   root.append(statGrid([
-    { label: 'Can be paid now', value: String(plan?.planned_spend_usdc ?? '—'), unit: 'USDC', note: !plan ? 'Could not be read' : Number(plan.planned_spend_usdc) ? 'Would pass the checks' : 'Nothing to pay right now', icon: 'check' },
+    { label: 'Can be paid', value: String(plan?.planned_spend_usdc ?? '—'), unit: 'USDC', note: payableNote(plan, attention), icon: 'check' },
     { label: 'Due in 30 days', value: String(forecast?.due_within_horizon_usdc ?? '—'), unit: 'USDC', note: 'Includes invoices on hold', icon: 'fileText' },
     { label: 'Available', value: String(plan?.spendable_usdc ?? '—'), unit: 'USDC', note: forecast ? `After keeping ${money(forecast.reserve_floor_usdc)} in reserve` : 'The balance could not be read', concept: 'reserve_floor', icon: 'wallet' },
     { label: 'Needs attention', value: String(listed), tone: waiting ? 'warn' : listed ? undefined : 'good', note: attentionNote(attention.critical || 0, attention.warning || 0, notes), icon: 'alert' },

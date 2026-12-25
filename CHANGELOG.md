@@ -88,7 +88,7 @@ a release renames that section to the new version.
 ### Changed
 
 - Overview no longer says that invoices passed all checks when nobody has run them yet. The amount is now called
-  **Can be paid now**.
+  **Can be paid**, and the line below says why if nothing can be paid.
 - The demo guide stays open until all four steps are done. Before, it closed after the first payment and hid the second
   invoice.
 - Automation and the past pay plans say in words why a plan was made again, instead of showing codes such as
