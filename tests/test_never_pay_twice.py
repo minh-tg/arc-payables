@@ -16,6 +16,7 @@ import test_circle_executor
 import test_local_payment
 from test_circle_executor import SUPPLIER
 
+from arc_payables import service
 from arc_payables.domain import USDC_SCALE, PaymentPermit, WorkflowState
 from arc_payables.fake_circle import DEFAULT_POLICY_KEY, SINGLE_EPOCH_LENGTH, AnvilChain, FakeCircleApi
 from arc_payables.security import EIP712PermitSigner
@@ -207,6 +208,42 @@ def test_a_reverted_transaction_is_not_proof_that_the_bill_is_unpaid(local, monk
     assert local.pay() == PAID
     assert local.store.get_payment(local.invoice_id)["transaction_hash"] == stored["transaction_hash"]
     assert local.paid() == 1
+
+
+def test_a_second_click_does_not_send_what_is_being_sent(case):
+    clicked = []
+
+    def click(what, send):
+        if what == "send" and not clicked:
+            clicked.append(None)
+            clicked[0] = case.pay()
+        return send()
+
+    case.on_request = click
+    assert case.pay() == PAID
+    assert clicked == [WorkflowState.SUBMITTED.value]
+    assert (case.paid(), case.sent) == (1, 1)
+
+
+@pytest.mark.parametrize("ending", ["its own answer", "an error"])
+def test_a_slow_request_cannot_take_back_what_a_faster_one_finished(case, monkeypatch, ending):
+    monkeypatch.setattr(service, "SENDING_SECONDS", 0)  # So the second click does send.
+    clicked = []
+
+    def click(what, send):
+        if what == "send" and not clicked:
+            clicked.append(None)
+            clicked[0] = case.pay()
+            if ending == "an error":
+                raise httpx.ReadTimeout("lost")
+        return send()
+
+    case.on_request = click
+    assert case.pay() == PAID
+    assert clicked == [PAID]
+    record = case.store.get_payment(case.invoice_id)
+    assert (record["state"], record["confirmation_status"], record["erp_status"]) == (PAID, "CONFIRMED", "RECORDED")
+    assert record["transaction_hash"] and case.paid() == 1
 
 
 def test_a_stop_pressed_during_the_last_preparations_still_holds_the_payment(case):

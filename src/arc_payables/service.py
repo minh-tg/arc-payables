@@ -51,6 +51,7 @@ from .settings import Settings
 from .store import (
     DuplicateInvoiceNumber,
     InvoiceMovedOn,
+    PaymentAlreadySettled,
     PaymentAttemptChanged,
     PaymentsStopped,
     ReviewerRevoked,
@@ -139,14 +140,24 @@ def _merged_fee(payment: dict, result: PaymentSubmission) -> dict[str, Any]:
     return {"fee_units": sum(breakdown.values()), "fee_breakdown": breakdown}
 
 
+#: Seconds in which a payment marked as being sent is left to the request that sends it. Long enough for the few reads
+#: before the sending, and a process that died there does not hold the invoice up for long.
+SENDING_SECONDS = 60
+
+
 def _refuse_on_replaced_attempt(method):
-    """Turn a write about an attempt that was replaced meanwhile into a 409, not a crash."""
+    """Turn a write about an attempt that was replaced meanwhile into a 409, not a crash.
+
+    If another request confirmed the same payment first, there is nothing to report but the paid invoice.
+    """
     import functools
 
     @functools.wraps(method)
     def guarded(self, invoice_id, *args, **kwargs):
         try:
             return method(self, invoice_id, *args, **kwargs)
+        except PaymentAlreadySettled:
+            return self.get_invoice(invoice_id)
         except PaymentAttemptChanged as exc:
             raise WorkflowError(
                 409, "payment_attempt_changed", "Someone else changed this payment. Reload the page."
@@ -1120,6 +1131,7 @@ class APWorkflow:
             event_type,
             payload,
             expected_payment_id=payment["payment_id"],
+            keep_settled=True,
         )
 
     def _raced_payment(self, invoice: InvoiceRecord, replaces: str | None = None) -> dict[str, Any] | None:
@@ -1156,6 +1168,8 @@ class APWorkflow:
         if inspected.status == PaymentStatus.CONFIRMED and inspected.transaction_hash:
             try:
                 return self._confirm_and_writeback(invoice, failed, inspected)
+            except PaymentAlreadySettled:
+                raise
             except PaymentAttemptChanged as exc:
                 raise WorkflowError(
                     409, "payment_attempt_changed", "Someone else changed this payment. Reload the page."
@@ -1274,6 +1288,11 @@ class APWorkflow:
                 {"expiry": expiry},
             )
             return self.get_invoice(invoice.id)
+        if payment.get("confirmation_status") == "SUBMITTING":
+            age = self.store.payment_age_seconds(invoice.id)
+            if age is not None and age < SENDING_SECONDS:
+                # Another request is sending it right now, usually a second click. Two at once would only pay gas twice.
+                return self.get_invoice(invoice.id)
         withhold = self._reason_to_withhold(invoice, payment)
         reviewed_as = self.store.review_position(invoice.id)
         if self.rejected(invoice.id):
@@ -1311,6 +1330,7 @@ class APWorkflow:
             self.store.update_payment(
                 invoice.id,
                 {
+                    "confirmation_status": "SUBMITTING",
                     "failure_code": None,
                     "withheld_reason": None,
                     "needs_evaluation": False,
