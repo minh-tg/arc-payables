@@ -1,7 +1,7 @@
 # Policy after the model
 
 The model returns advice. The deterministic policy, the evidence-bound permit and the
-`PaymentGuard` contract enforce separate checks, and the model cannot reach any of them.
+`PaymentVault` contract enforce separate checks, and the model cannot reach any of them.
 
 This page cites the code that makes that true and the fake-model run that exercises it. The
 numbers below come from scripted answers, not from a model measurement. Live-model numbers
@@ -29,7 +29,7 @@ are in the last section.
 5. `SQLiteEvidenceStore.create_payment` (`src/arc_payables/store.py`) writes the authorization
    only when the stored decision action is `PAY_NOW` and its evidence hash equals the permit's.
    The recipient comes from the trusted supplier record, never from the invoice payee field.
-6. `PaymentGuard.pay` (`src/PaymentGuard.sol`) recovers the policy signer from the signed permit
+6. `PaymentVault.pay` (`src/PaymentVault.sol`) recovers the policy signer from the signed permit
    and reverts on a wrong payer, token, recipient, expiry, replay, per-payment cap or epoch cap
    before it transfers. The contract has no supplier list, so it bounds the amount and the
    destination of each signed permit rather than merchant identity.
@@ -104,8 +104,8 @@ would pay a short receipt. That case is reported as a finding, not tuned away.
   `PAY_NOW` for the hostile cases and the policy still refuses.
 - One run is not a model accuracy result. The harness scores agreement with labels, and the
   numbers above come from scripted answers.
-- `PaymentGuard` bounds the signed permit. It cannot stop a transfer the policy signer never
-  signs, and a token transfer outside this guard is not covered by it.
+- `PaymentVault` bounds what a signed permit can pay. It does not know which suppliers are real, and its
+  treasurer can take money out without a permit.
 - Nothing here is an independent audit. The harness is part of the code it evaluates.
 
 ## Live-model runs, 2026-10-15

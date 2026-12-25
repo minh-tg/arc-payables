@@ -1,7 +1,7 @@
 """MkDocs hooks for the documentation site.
 
 Pages under docs/ link to files elsewhere in the repository, such as ../deploy/arc-payables/README.md
-or ../src/PaymentGuard.sol. Those links work on GitHub but point outside the site, so the build
+or ../src/PaymentVault.sol. Those links work on GitHub but point outside the site, so the build
 rewrites each one to the file on GitHub. Links that stay inside docs/ are left to MkDocs.
 
 The rewrite works on the parsed page: a Markdown tree processor sees each <a> and <img> after

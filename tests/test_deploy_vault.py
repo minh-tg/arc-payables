@@ -79,6 +79,15 @@ def test_the_deployed_contract_has_the_named_roles_and_limits(chain):
     assert read("paused()") == 0
 
 
+def test_the_signer_can_be_given_as_a_key(chain):
+    key = "0x" + bytes(SIGNER.key).hex()
+    result = _deploy(chain, PERMIT_SIGNING_ADDRESS="", PERMIT_SIGNING_PRIVATE_KEY=key)
+    assert result.returncode == 0, result.stdout + result.stderr
+    found = re.search(r"vault: contract PaymentVault (0x[0-9a-fA-F]{40})", result.stdout)
+    data = "0x" + keccak(text="policySigner()")[:4].hex()
+    assert int(chain.rpc("eth_call", [{"to": found.group(1), "data": data}, "latest"]), 16) == int(SIGNER.address, 16)
+
+
 @pytest.mark.parametrize(
     ("changed", "reason"),
     [
