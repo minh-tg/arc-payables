@@ -74,6 +74,8 @@ WITHHELD_STOPPED = "WITHHELD_STOPPED"
 PAID_FOR_ANOTHER_BILL = "PAID_FOR_ANOTHER_BILL"
 PAID_ANOTHER_AMOUNT = "PAID_ANOTHER_AMOUNT"
 BOOKING_MISMATCHES = {PAID_FOR_ANOTHER_BILL, PAID_ANOTHER_AMOUNT}
+#: How many cancelled bills are read back to find the one an invoice came from.
+MAX_CORRECTIONS = 20
 #: Checks an unsent payment does not have to pass again. When to pay was settled when it was authorized,
 #: and so were the reserve and the limits on a supplier and a day, with this payment's amount counted.
 RECENT_LIMITS = {"supplier_week_limit", "day_limit"}
@@ -265,14 +267,39 @@ class APWorkflow:
             # A corrected copy keeps the number, so it belongs to the invoice of the cancelled bill. A rejection
             # or a payment there refuses the link, as it does for a person.
             known = self.store.find_invoice_by_number(invoice.supplier_id, invoice.invoice_number)
-            if known and known.purchase_invoice_id == evidence.corrects_invoice_id:
-                self.link_to_purchase_invoice(known.id, external_id, "automatic import")
-                return self._invoice_or_404(known.id), False
+            if known and known.purchase_invoice_id not in {None, external_id}:
+                try:
+                    corrected = self._is_corrected_copy(evidence, known.purchase_invoice_id)
+                    adopt_payee = corrected and self._payee_is_from_its_bill(known)
+                except Exception as exc:
+                    raise WorkflowError(
+                        502, "accounting_read_failed", "The cancelled bill could not be read. Nothing was imported."
+                    ) from exc
+                if corrected:
+                    self.link_to_purchase_invoice(known.id, external_id, "automatic import", adopt_payee=adopt_payee)
+                    return self._invoice_or_404(known.id), False
         # Only the simulated ledger has payables that came from an uploaded file.
         uploader = getattr(self.accounting, "uploaded_by", None)
         return self.create_invoice(
             invoice, idempotency_key, uploaded_by=uploader(external_id) if uploader is not None else None
         )
+
+    def _is_corrected_copy(self, evidence: AccountingEvidence, older_bill: str | None) -> bool:
+        """Whether a bill replaces `older_bill`, directly or through other cancelled bills in between."""
+        bill, seen = evidence.corrects_invoice_id, set[str]()
+        while bill and bill not in seen and len(seen) < MAX_CORRECTIONS:
+            if bill == older_bill:
+                return True
+            seen.add(bill)
+            bill = self.accounting.import_invoice(bill)[1].corrects_invoice_id
+        return False
+
+    def _payee_is_from_its_bill(self, invoice: InvoiceRecord) -> bool:
+        """Whether the wallet on this invoice was read from its bill, and not from a document someone uploaded."""
+        if invoice.source_document_hash or not invoice.purchase_invoice_id:
+            return False
+        bill, _evidence = self.accounting.import_invoice(invoice.purchase_invoice_id)
+        return bill.invoice_payee_address == invoice.invoice_payee_address
 
     def evaluate(self, invoice_id: str, *, keep_rejection: bool = False) -> dict[str, Any]:
         """Evaluate an invoice on fresh evidence.
@@ -802,13 +829,16 @@ class APWorkflow:
         found = (getattr(provider, "wallet_address", None), getattr(provider, "guard_address", None))
         return frozenset(address.lower() for address in (*found, self.settings.network.usdc) if address)
 
-    def link_to_purchase_invoice(self, invoice_id: str, purchase_invoice_id: str, reviewer: str) -> dict[str, Any]:
+    def link_to_purchase_invoice(
+        self, invoice_id: str, purchase_invoice_id: str, reviewer: str, *, adopt_payee: bool = False
+    ) -> dict[str, Any]:
         """Match a captured invoice to an ERPNext payable record.
 
         The accounting record is the source of truth, so the payable fields (amount, currency,
         lines, order/receipt links, dates, invoice reference) are adopted from it. The captured
         values are preserved in the audit event and any difference is recorded. The captured
-        payee field is deliberately kept as untrusted evidence for the payee comparison.
+        payee field is deliberately kept as untrusted evidence for the payee comparison. Only an invoice whose
+        payee was read from a bill that has been corrected since takes the new one, with `adopt_payee`.
 
         A reviewer can therefore never make a capture payable by approving it: authorization
         afterwards is bound to the adopted accounting record, the trusted supplier wallet, and
@@ -888,6 +918,9 @@ class APWorkflow:
         linked = replace(
             invoice,
             invoice_number=payable.invoice_number,
+        if adopt_payee and invoice.invoice_payee_address != payable.invoice_payee_address:
+            captured["invoice_payee_address"] = invoice.invoice_payee_address
+            differences.append("invoice_payee_address")
             invoice_date=payable.invoice_date,
             due_date=payable.due_date,
             amount_units=payable.amount_units,
@@ -903,6 +936,7 @@ class APWorkflow:
             # payable is the accounting record, but the capture stays comparable evidence.
             source_text_hash=invoice.source_text_hash,
             source_document_hash=invoice.source_document_hash,
+            invoice_payee_address=payable.invoice_payee_address if adopt_payee else invoice.invoice_payee_address,
             created_at=invoice.created_at,
         )
         try:
@@ -927,6 +961,7 @@ class APWorkflow:
                     "differences": sorted(differences),
                 },
                 unless_rejected=True,
+                        *(["invoice_payee_address"] if adopt_payee else []),
             )
         except InvoiceMovedOn as exc:
             raise self._rejected_error() from exc

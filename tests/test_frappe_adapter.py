@@ -1193,8 +1193,13 @@ class ErpBills:
         wallet = {"custom_usdc_wallet_address": "0x" + "1" * 40, "custom_usdc_wallet_verified": 1}
         return httpx.Response(200, json={"data": {"name": "SUP-1", "supplier_name": "Acme", **wallet}})
 
-    def connector(self) -> FrappeAccountingConnector:
-        return FrappeAccountingConnector(_settings(), httpx.Client(transport=httpx.MockTransport(self)))
+    def connector(self, **settings) -> FrappeAccountingConnector:
+        return FrappeAccountingConnector(_settings(**settings), httpx.Client(transport=httpx.MockTransport(self)))
+
+    def correct(self, name: str, new_name: str, **changed) -> None:
+        """What Cancel and Amend do in ERPNext."""
+        self.bills[name].update(docstatus=2, status="Cancelled")
+        self.bills[new_name] = {**_bill(new_name, amended_from=name), **changed}
 
 
 def _bill(name: str, amount: int = 250, **changed) -> dict:
@@ -1261,3 +1266,53 @@ def test_a_rejected_invoice_does_not_move_on_to_the_corrected_bill(runtime):
 
     assert refused.value.code == "rejected_by_reviewer"
     assert workflow.store.get_invoice(first.id).purchase_invoice_id == "PINV-1"
+
+
+def test_a_bill_corrected_twice_still_finds_its_invoice(runtime):
+    workflow = runtime["workflow"]
+    erp = ErpBills(_bill("PINV-1"))
+    workflow.accounting = erp.connector()
+    first, _ = workflow.import_invoice("PINV-1", "first")
+    erp.correct("PINV-1", "PINV-1-1")
+    erp.correct("PINV-1-1", "PINV-1-2")
+
+    second, created = workflow.import_invoice("PINV-1-2", "second")
+
+    assert (second.id, created, second.purchase_invoice_id) == (first.id, False, "PINV-1-2")
+
+
+def test_bills_that_name_each_other_do_not_loop(runtime):
+    from arc_payables.service import WorkflowError
+
+    workflow = runtime["workflow"]
+    erp = ErpBills(_bill("PINV-1"))
+    workflow.accounting = erp.connector()
+    workflow.import_invoice("PINV-1", "first")
+    erp.bills["PINV-8"] = _bill("PINV-8", amended_from="PINV-9")
+    erp.bills["PINV-9"] = _bill("PINV-9", amended_from="PINV-8")
+
+    with pytest.raises(WorkflowError) as refused:
+        workflow.import_invoice("PINV-9", "second")
+    assert refused.value.code == "duplicate_or_idempotency_conflict"
+
+
+@pytest.mark.parametrize(
+    ("changed", "expected"),
+    [({}, "new"), ({"invoice_payee_address": "0x" + "3" * 40}, "kept"), ({"source_document_hash": "ab" * 32}, "kept")],
+)
+def test_the_wallet_on_a_corrected_bill_replaces_only_one_read_from_the_old_bill(runtime, changed, expected):
+    from dataclasses import replace
+
+    workflow, store = runtime["workflow"], runtime["store"]
+    old, new = "0x" + "2" * 40, "0x" + "1" * 40
+    erp = ErpBills(_bill("PINV-1", pay_to=old))
+    workflow.accounting = erp.connector(frappe_invoice_payee_field="pay_to")
+    first, _ = workflow.import_invoice("PINV-1", "first")
+    assert first.invoice_payee_address == old
+    store.update_invoice_record(replace(first, **changed), "TEST_SETUP", {})
+    erp.correct("PINV-1", "PINV-1-1", pay_to=new)
+
+    second, _ = workflow.import_invoice("PINV-1-1", "second")
+
+    assert second.purchase_invoice_id == "PINV-1-1"
+    assert second.invoice_payee_address == (new if expected == "new" else changed.get("invoice_payee_address", old))
