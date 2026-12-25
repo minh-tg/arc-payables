@@ -244,6 +244,7 @@ const shown = text(root);
 assert.match(shown, /Can be paid .*Would pass the checks/);
 assert.doesNotMatch(shown, /Passed all checks|Ready to pay/);
 assert.match(shown, /Needs attention .*Nothing to do/);
+assert.doesNotMatch(shown, /Last run|Last automatic run/, 'the menu already shows it');
 assert.doesNotMatch(shown, /0 critical/);
 const card = async () => {
   const page = new El('main');

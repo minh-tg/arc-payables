@@ -280,10 +280,7 @@ def test_phone_layout_gives_inline_controls_tap_height():
     html = (WEB_DIR / "index.html").read_text()
     mobile = re.search(r"@media \(max-width: 1023px\) \{([\s\S]*?)\n      \}", html)
     assert mobile
-    assert (
-        "td a, .term, .card > a, .health-summary > a { display: inline-flex; align-items: center; min-height: 44px; }"
-        in mobile.group(1)
-    )
+    assert "td a, .term, .card > a { display: inline-flex; align-items: center; min-height: 44px; }" in mobile.group(1)
     assert "input:not([type='checkbox']) { min-height: 44px; }" in mobile.group(1)
 
 
@@ -349,7 +346,6 @@ def test_theme_colours_and_radii_are_tokens():
     rules = html.split("* { box-sizing", 1)[1]
     assert "oklch(100% 0 0)" not in rules
     assert "#0a0f1e" not in rules
-    assert not re.search(r"\.log-level-\w+ \{ color: oklch", rules)
     assert "border-radius: 12px" not in rules
     assert "rgba(10, 15, 30" not in rules
 

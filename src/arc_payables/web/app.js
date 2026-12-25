@@ -709,38 +709,6 @@ export function icon(name, size = 18) {
   return svg;
 }
 
-/**
- * A terminal-looking activity list: time, level, message.
- *
- * The level is a word as well as a colour, because a log that can only be read by hue is unreadable
- * to anyone who cannot separate the hues.
- */
-export function logPanel(entries) {
-  const lines = entries.length
-    ? entries.map(({ time, level, message }) =>
-        h(
-          'div',
-          { class: 'log-line' },
-          h('span', { class: 'log-time' }, time || ''),
-          h('span', { class: `log-level log-level-${level || 'info'}` }, `[${String(level || 'info').toUpperCase()}]`),
-          h('span', { class: 'log-msg' }, message),
-        ),
-      )
-    : h('div', { class: 'log-line' }, h('span', { class: 'log-time' }, ''), h('span', {}), h('span', { class: 'log-msg' }, 'Nothing recorded yet.'));
-  return h(
-    'div',
-    { class: 'log-container' },
-    ...lines,
-    h(
-      'div',
-      { class: 'log-line' },
-      h('span', { class: 'log-time log-prompt' }, '>'),
-      h('span', {}),
-      h('span', { class: 'log-cursor' }, '_'),
-    ),
-  );
-}
-
 export function stateTone(state) {
   if (!state) return '';
   if (['ELIGIBLE', 'CONFIRMED', 'ERP_RECORDED'].includes(state)) return 'good';
