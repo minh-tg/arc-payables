@@ -129,6 +129,7 @@ a release renames that section to the new version.
 
 ### Fixed
 
+- Errors in the console are shown as a sentence, without a code like `payment_not_eligible:` in front.
 - With `PAYMENT_PROVIDER=local`, a network fee the node leaves out of its answer is now unknown instead of 0. The app
   asks again later, and ERPNext books the payment once the fee is known.
 - A paid bill that isn't booked because its network fee stays unknown is now listed under **Needs attention** and

@@ -137,9 +137,8 @@ function uuid4() {
 
 export class ApiError extends Error {
   constructor(status, detail) {
-    const code = detail && detail.code ? detail.code : `HTTP ${status}`;
-    const message = detail && detail.message ? detail.message : JSON.stringify(detail);
-    super(`${code}: ${message}`);
+    // The code stays in `detail` for the program. A person reads the sentence.
+    super(detail && detail.message ? String(detail.message) : `HTTP ${status}: ${JSON.stringify(detail)}`);
     this.status = status;
     this.detail = detail;
   }

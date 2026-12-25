@@ -162,11 +162,13 @@ assert.equal(journeyProgress([{invoice: {id: 'demo-invoice-legitimate'}, state: 
 assert.match(app.deploymentLabel(null), /unknown/);
 // The client must surface both FastAPI and workflow error envelopes.
 globalThis.fetch = async () => ({ok: false, status: 409, text: async () => JSON.stringify({error: {code: 'evidence_changed_after_evaluation', message: 'Re-evaluate first.'}})});
-await assert.rejects(app.api('/test'), /evidence_changed_after_evaluation: Re-evaluate first/);
+await assert.rejects(app.api('/test'), (error) => error.message === 'Re-evaluate first.' && error.detail.code === 'evidence_changed_after_evaluation');
 globalThis.fetch = async () => ({ok: false, status: 401, text: async () => JSON.stringify({detail: {code: 'unauthorized', message: 'Key required.'}})});
-await assert.rejects(app.api('/test'), /unauthorized: Key required/);
+await assert.rejects(app.api('/test'), (error) => error.message === 'Key required.' && error.detail.code === 'unauthorized');
+globalThis.fetch = async () => ({ok: false, status: 502, text: async () => JSON.stringify({})});
+await assert.rejects(app.api('/test'), /^Error: HTTP 502: /);
 globalThis.fetch = async () => ({ok: true, text: async () => JSON.stringify({})});
-await assert.rejects(app.deploymentContext(), /environment_unknown/);
+await assert.rejects(app.deploymentContext(), (error) => error.detail.code === 'environment_unknown');
 """)
     result = subprocess.run([shutil.which("node"), str(runner)], capture_output=True, text=True, timeout=30)
     assert result.returncode == 0, result.stderr
