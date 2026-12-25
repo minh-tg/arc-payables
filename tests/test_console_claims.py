@@ -393,3 +393,22 @@ for (const problem of [{risk_tier: 'medium'}, {risk_tier: 'high'}, {risk_tier: n
 }
 """,
     )
+
+
+def test_a_payment_row_has_one_status_and_opens_its_own_attempt(tmp_path):
+    _run(
+        tmp_path,
+        """
+const { paymentRow } = await import('./payments.js');
+const row = {invoice_id: 'inv-1', payment_id: 'pay/2', invoice_number: 'A-1', supplier_id: 'S', amount_usdc: 5,
+  confirmation_status: 'CONFIRMED', erp_status: 'RECORDED', recipient: '0xwallet', transaction_hash: '0xhash', simulated: false,
+  outcome: {code: 'settled_and_recorded', success: true}};
+const links = (made) => made.children.flatMap((cell) => cell.children).map((node) => node.attributes?.href).filter(Boolean);
+const badges = (made) => made.children.flatMap((cell) => cell.children).filter((node) => String(node.className).startsWith('badge')).length;
+assert.equal(badges(paymentRow(row)), 1);
+assert.deepEqual(links(paymentRow(row)), ['#/invoice/inv-1', '#/payments/pay%2F2']);
+assert.deepEqual(links(paymentRow({...row, payment_id: null})), ['#/invoice/inv-1', '#/payments/inv-1']);
+assert.match(text(paymentRow({...row, simulated: true})), /Simulated/, 'a simulated payment must not look real');
+assert.doesNotMatch(text(paymentRow(row)), /Simulated/);
+""",
+    )

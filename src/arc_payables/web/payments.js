@@ -4,7 +4,7 @@
 // why. A row links to the invoice for the deep evidence, and the lookup accepts whatever an operator
 // is holding, which is usually a transaction hash from a block explorer.
 
-import { actionButton, api, apiKey, badge, can, concept, explain, h, humanizeCode, lede, nextStep, panel, plainWords, registerView, sectionHeading, statGrid, stateTone, table, formatTimestamp, money, shortHash } from './app.js';
+import { actionButton, api, apiKey, badge, can, concept, explain, h, humanizeCode, lede, nextStep, panel, plainWords, registerView, sectionHeading, statGrid, stateTone, table, formatTimestamp, money } from './app.js';
 
 // Every recorded payment compared with the guard's own settlement log. Reads the chain and signs or
 // sends nothing. Absence is only proof when the search began at block 0, so the coverage is shown.
@@ -236,7 +236,7 @@ function reportPanels(report) {
 
   panels.push(
     panel(
-      'Booking in accounting',
+      concept('ledger', 'Booking in accounting'),
       h('p', { class: 'muted' }, 'A payment is booked after it is sent. Trying the booking again never pays twice.'),
       h(
         'dl',
@@ -346,7 +346,33 @@ function reportPanels(report) {
   return panels;
 }
 
+// One status per row. The wallet, the transaction and the booking are on the payment's own page. The link
+// uses the payment's id, because an attempt that was replaced shares its invoice with the later one.
+export function paymentRow(row) {
+  return h(
+    'tr',
+    {},
+    h('td', { class: 'ref' }, h('a', { href: `#/invoice/${row.invoice_id}` }, row.invoice_number)),
+    h('td', {}, row.supplier_id),
+    h('td', { class: 'num' }, money(row.amount_usdc)),
+    h('td', { class: 'num' }, row.fee_usdc ? money(row.fee_usdc) : '—'),
+    h('td', {}, outcomeBadge(row.outcome), row.simulated ? badge('Simulated', 'warn') : null, outcomeWords(row.outcome.code)),
+    h('td', {}, h('a', { class: 'btn', href: `#/payments/${encodeURIComponent(row.payment_id || row.invoice_id)}`, 'aria-label': `Details of the payment for ${row.invoice_number}` }, 'Details')),
+  );
+}
+
+async function renderPayment(root, reference) {
+  const crumbs = (name) => h('p', { class: 'crumbs' }, h('a', { href: '#/payments' }, 'Payments'), ` / ${name}`);
+  try {
+    const report = await api(`/payments/${encodeURIComponent(reference)}`);
+    root.append(crumbs(report.invoice.invoice_number), ...reportPanels(report));
+  } catch (error) {
+    root.append(crumbs(reference), h('p', { class: 'error', role: 'alert' }, String(error.message)));
+  }
+}
+
 async function renderPayments(root, [reference] = []) {
+  if (reference) return renderPayment(root, decodeURIComponent(reference));
   const log = await api('/payments');
   const exportFeedback = h('div', { role: 'status', 'aria-live': 'polite' });
   const exportCSV = actionButton('Export CSV', async () => {
@@ -368,45 +394,8 @@ async function renderPayments(root, [reference] = []) {
   const tableHost = h('div', { class: 'table-host' });
 
   const paint = () => {
-    const rows = (log.payments || []).filter((row) => keep(row, filter)).map((row) =>
-      h(
-        'tr',
-        {},
-        h('td', {}, h('a', { href: `#/invoice/${row.invoice_id}` }, row.invoice_number)),
-        h('td', {}, row.supplier_id),
-        h('td', { class: 'num' }, money(row.amount_usdc)),
-        h('td', { class: 'mono', title: row.recipient || null }, row.recipient ? shortHash(row.recipient) : '—'),
-        h('td', {}, row.confirmation_status ? badge(row.confirmation_status, stateTone(row.confirmation_status)) : '—', row.simulated ? badge('Simulated', 'warn') : null, ),
-        h('td', {}, row.erp_status ? row.erp_status === 'RECORDED' ? badge('Booked', 'good') : badge(row.erp_status, stateTone(row.erp_status)) : '—'),
-        h('td', { class: 'num' }, row.fee_usdc ? money(row.fee_usdc) : '—'),
-        h(
-          'td',
-          {},
-          row.transaction_hash
-            ? row.simulated || !row.explorer_url
-              ? h('span', { class: 'mono', title: row.transaction_hash }, shortHash(row.transaction_hash))
-              : h('a', { href: row.explorer_url, target: '_blank', rel: 'noreferrer' }, `${row.transaction_hash.slice(0, 12)}…`)
-            : '—',
-        ),
-        h('td', {}, outcomeBadge(row.outcome), outcomeWords(row.outcome.code)),
-      ),
-    );
-    tableHost.replaceChildren(
-      table(
-        [
-          'Invoice',
-          'Supplier',
-          'Amount',
-          'Paid to',
-          'Confirmation',
-          concept('ledger', 'Booking'),
-          concept('network_fee', 'Fee'),
-          'Transaction',
-          'Result',
-        ],
-        rows,
-      ),
-    );
+    const rows = (log.payments || []).filter((row) => keep(row, filter)).map(paymentRow);
+    tableHost.replaceChildren(table(['Invoice', 'Supplier', 'Amount', concept('network_fee', 'Fee'), 'Status', ''], rows));
   };
 
   root.append(
@@ -478,15 +467,6 @@ async function renderPayments(root, [reference] = []) {
 
   paintFilters();
   paint();
-  if (reference) {
-    lookupInput.value = decodeURIComponent(reference);
-    try {
-      const report = await api(`/payments/${encodeURIComponent(lookupInput.value)}`);
-      reportHost.replaceChildren(...reportPanels(report));
-    } catch (error) {
-      reportHost.replaceChildren(h('p', { class: 'error', role: 'alert' }, String(error.message)));
-    }
-  }
 }
 
 registerView('payments', renderPayments);

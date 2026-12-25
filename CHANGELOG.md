@@ -94,6 +94,8 @@ a release renames that section to the new version.
   forecast and the page say so. Before, that looked the same as having none.
 - Overview no longer repeats the last automatic run. The menu shows it, and **Automation** has the steps. The notice on
   the hosted demo is one line.
+- The table on **Payments** shows one status per payment. **Details** opens a payment on its own page, with the wallet,
+  the transaction and the booking. A failed attempt that was paid again opens its own details.
 - The ERPNext sandbox uses ERPNext 15.129.2. On an existing sandbox, `script/erpnext-sandbox-setup.sh` backs up the site
   and updates its database. `deploy/erpnext/README.md` has the steps.
 - Overview no longer says that invoices passed all checks when nobody has run them yet. The amount is now called
