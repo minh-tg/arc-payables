@@ -502,15 +502,7 @@ def create_app(
         """
         from . import explain as plain_words
 
-        return JSONResponse(
-            {
-                name.lower(): {
-                    code: {"plain": row["plain"], "action": row.get("action")}
-                    for code, row in getattr(plain_words, name).items()
-                }
-                for name in plain_words.PUBLISHED
-            }
-        )
+        return JSONResponse(plain_words.published(simulated=settings.payment_provider == "mock"))
 
     @app.get("/ready", tags=["health"])
     def ready() -> dict[str, Any]:

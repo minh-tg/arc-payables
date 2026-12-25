@@ -129,6 +129,8 @@ a release renames that section to the new version.
 
 ### Fixed
 
+- After a real payment, the console no longer adds "With simulated payments, no money moved." to a paid invoice. The
+  note now shows only when payments are simulated.
 - With `PAYMENT_PROVIDER=circle`, the app now sees when the payment contract is paused and shows the contract's limits.
   Before, it only did so with a local key.
 - A bill the contract would refuse, because it is paused or the amount is above its limits, is no longer authorized and

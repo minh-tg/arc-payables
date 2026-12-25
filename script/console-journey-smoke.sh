@@ -78,7 +78,7 @@ browser press Enter
 browser wait 'dialog[open]'
 browser click 'button[data-action=confirm-payment]'
 browser wait --text 'Paid and booked'
-check "const summary=document.querySelector('.invoice-summary')?.textContent.toLowerCase(); if(!summary?.includes('with simulated payments, no money moved')||summary.includes('paid on chain')) throw Error('Mock result copy implies a real on-chain payment');"
+check "const summary=document.querySelector('.invoice-summary')?.textContent.toLowerCase(); if(!summary?.includes('the payment was simulated, so no money moved')||summary.includes('paid on chain')) throw Error('Mock result copy implies a real on-chain payment');"
 curl -fsS "http://127.0.0.1:$PORT/payments" | python3 -c 'import json,sys; assert json.load(sys.stdin)["count"] == 1'
 check "const detail=await(await fetch('/invoices/demo-invoice-legitimate')).json(); if(detail.state!=='ERP_RECORDED') throw Error('Ledger state not recorded');"
 check "if(document.querySelector('[data-action=review-payment]')) throw Error('Duplicate payment control'); if(!document.querySelector('main').textContent.includes('Booking entry')) throw Error('Ledger entries missing');"

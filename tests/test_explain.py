@@ -11,6 +11,8 @@ import glob
 import pathlib
 import re
 
+import pytest
+
 from arc_payables import explain as e
 
 
@@ -194,18 +196,31 @@ def test_a_failing_check_keeps_its_reason_beside_the_plain_words():
     assert explained["code"] == "cash_reserve"
 
 
-def test_recorded_settlement_words_do_not_invent_mock_chain_transfers():
-    rows = [
-        e.STATES["ERP_RECORDED"],
-        e.OUTCOMES["settled_and_recorded"],
-        e.STATES["CONFIRMED"],
-        e.CONFIRMATIONS["CONFIRMED"],
-    ]
-    for row in rows:
-        text = row["plain"].lower()
-        assert "paid on chain" not in text
-        assert "chain accepted" not in text
-        assert "with simulated payments, no money moved" in text
+PAID_WORDS = [
+    ("states", "CONFIRMED"),
+    ("states", "ERP_RECORDED"),
+    ("outcomes", "settled_and_recorded"),
+    ("confirmations", "CONFIRMED"),
+]
+
+
+@pytest.mark.parametrize("provider", ["mock", "local", "circle"])
+def test_only_a_simulated_payment_is_said_to_move_no_money(tmp_path, provider):
+    """After a real payment, "no money moved" would read as if the supplier was not paid."""
+    from fastapi.testclient import TestClient
+
+    from arc_payables.api import create_app
+    from arc_payables.settings import Settings
+
+    settings = Settings(_env_file=None, payment_provider=provider, database_path=str(tmp_path / "words.sqlite3"))
+    tables = TestClient(create_app(settings=settings)).get("/explanations.json").json()
+    for table, code in PAID_WORDS:
+        text = tables[table][code]["plain"].lower()
+        assert ("no money moved" in text) is (provider == "mock"), (table, code, text)
+        assert "simulated" not in text or provider == "mock"
+        assert "paid on chain" not in text and "chain accepted" not in text
+    said = [code for rows in tables.values() for code, row in rows.items() if "no money moved" in row["plain"]]
+    assert len(said) == (len(PAID_WORDS) if provider == "mock" else 0)
 
 
 def test_inflight_words_describe_provider_confirmation_not_assumed_chain_activity():
