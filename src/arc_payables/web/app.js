@@ -825,7 +825,8 @@ export function registerView(name, render) {
 }
 
 // A completed pass is evidence of past work, not evidence that a loop is running now.
-export function workerHealth(status, now = Date.now()) {
+// The hosted demo runs it once, on purpose, so an old run is no warning there.
+export function workerHealth(status, now = Date.now(), { runsOnce = false } = {}) {
   if (!status) return { label: 'Status unavailable', tone: 'warn' };
   if (!status.last) return { label: 'Has not run yet', tone: 'warn' };
   const last = status.last;
@@ -833,7 +834,7 @@ export function workerHealth(status, now = Date.now()) {
   if (!Number.isFinite(finished)) return { label: 'Last run unknown', tone: 'warn' };
   const age = Math.max(0, Math.floor((now - finished) / 60000));
   const failed = status.consecutive_failures > 0 || last.outcome !== 'ok';
-  return { label: `${failed ? 'Last run had a problem' : 'Last run'} · ${age < 1 ? 'just now' : `${age}m ago`}`, tone: failed ? 'bad' : age >= 5 ? 'warn' : 'ok' };
+  return { label: `${failed ? 'Last run had a problem' : 'Last run'} · ${age < 1 ? 'just now' : `${age}m ago`}`, tone: failed ? 'bad' : age >= 5 && !runsOnce ? 'warn' : 'ok' };
 }
 
 export function deploymentLabel(deployment) {
@@ -936,7 +937,7 @@ export async function refreshShell() {
   const dot = document.getElementById('agent-dot'), text = document.getElementById('agent-text');
   const pill = document.getElementById('balance-pill'), count = document.getElementById('attention-count');
   const environment = document.getElementById('environment-label');
-  const health = workerHealth(worker);
+  const health = workerHealth(worker, Date.now(), { runsOnce: Boolean(setup?.deployment?.hosted) });
   if (dot) dot.className = `agent-dot ${health.tone}`;
   if (text) text.textContent = health.label;
   if (pill) pill.textContent = forecast && forecast.balance_usdc != null ? money(forecast.balance_usdc) : 'Balance unavailable';

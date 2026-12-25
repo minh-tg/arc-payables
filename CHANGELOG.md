@@ -352,6 +352,12 @@ a release renames that section to the new version.
   money would go if the invoice is paid.
 - The overview's attention count now matches the list under it, including notes.
 - The console footer no longer says Arc Testnet is the only network for real payments.
+- Find a payment works with an invoice number that contains a slash. When several suppliers use the same number,
+  it lists their invoices. Before, it showed the first one. `GET /payments/{reference}` answers 409
+  `payment_reference_ambiguous` with the matches, and `arc-payables-dossier export` names the invoice ids to use.
+- The hosted demo no longer marks its automation yellow. It runs once there, on purpose.
+- `script/erpnext-sandbox-setup.sh` treats `localhost` and `127.0.0.1` as the same sandbox, and makes new access keys
+  when the ones in its settings file are not the ones in ERPNext, for example after the sandbox was deleted.
 
 ## [0.2.0] - 2026-12-21
 

@@ -282,6 +282,52 @@ def test_the_report_is_reachable_from_any_identifier_an_operator_holds(runtime):
         assert report["invoice"]["id"] == runtime["legitimate_id"], reference
 
 
+def _renumber(runtime, **numbers: str) -> None:
+    with closing(sqlite3.connect(runtime["settings"].database_path)) as connection, connection:
+        for name, number in numbers.items():
+            connection.execute(
+                "UPDATE invoices SET data_json=json_set(data_json,'$.invoice_number',?) WHERE id=?",
+                (number, runtime[f"{name}_id"]),
+            )
+
+
+def test_an_invoice_number_with_a_slash_opens_its_payment(runtime):
+    _settle(runtime, runtime["legitimate_id"])
+    _renumber(runtime, legitimate="RE/2026/7")
+    client = _client(runtime)
+    key = {"X-API-Key": "log-key"}
+
+    for path in ("/payments/RE%2F2026%2F7", "/payments/RE/2026/7"):
+        response = client.get(path, headers=key)
+        assert response.status_code == 200, path
+        assert response.json()["invoice"]["id"] == runtime["legitimate_id"]
+    checked = client.post("/payments/RE%2F2026%2F7/verify", headers=key)
+    assert checked.status_code == 200 and checked.json()["checked"] is True
+    assert client.get("/payments/export", headers=key).headers["content-type"].startswith("text/csv")
+    assert client.get("/payments/%20", headers=key).status_code == 404
+    assert client.get("/payments/?confirmation=FAILED", headers=key).json()["payments"] == []
+
+
+def test_a_number_two_suppliers_use_is_never_answered_with_the_first_one(runtime):
+    _settle(runtime, runtime["legitimate_id"])
+    _renumber(runtime, legitimate="2026-7", suspicious="2026-7")
+    client = _client(runtime)
+
+    for response in (
+        client.get("/payments/2026-7", headers={"X-API-Key": "log-key"}),
+        client.post("/payments/2026-7/verify", headers={"X-API-Key": "log-key"}),
+    ):
+        assert response.status_code == 409
+        detail = response.json()["detail"]
+        assert detail["code"] == "payment_reference_ambiguous"
+        found = {match["invoice_id"]: match for match in detail["matches"]}
+        assert set(found) == {runtime["legitimate_id"], runtime["suspicious_id"]}
+        assert found[runtime["legitimate_id"]]["outcome"]["success"] is True
+        assert found[runtime["suspicious_id"]]["outcome"]["success"] is not True
+    # The ids it names open one payment each.
+    assert payment_report(runtime["workflow"], runtime["legitimate_id"])["reference"]["matched_by"] == "invoice_id"
+
+
 def test_the_transaction_hash_is_not_the_payment_id(runtime):
     """The double used to derive one from the other, which made a lookup bug invisible."""
     _settle(runtime, runtime["legitimate_id"])

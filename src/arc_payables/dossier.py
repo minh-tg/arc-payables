@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 from dataclasses import asdict, dataclass, field
 from datetime import date, datetime
 from decimal import Decimal
@@ -752,13 +753,20 @@ def export(
     out: Path | None = None,
     full_hashes: bool = False,
 ) -> tuple[list[str], int]:
-    invoice = _find_invoice(store, reference)
+    found = _find_invoices(store, reference)
+    if len(found) > 1:
+        ids = ", ".join(invoice.id for invoice in found)
+        refusal = DossierRefusal(
+            "several invoices have this number", f"use one of these invoice ids instead: {ids}", reference=reference
+        )
+        return render_refusal(refusal, "export"), 2
+    invoice = found[0] if found else None
     if invoice is None:
         refusal = DossierRefusal("invoice was not found", f"no invoice matches {reference}", reference=reference)
         return render_refusal(refusal, "export"), 2
     try:
         document = build_document(store, invoice)
-        filename = out or Path(f"dossier-{invoice.invoice_number}.json")
+        filename = out or Path(f"dossier-{_file_label(store, invoice)}.json")
         payload = json.dumps(document, indent=2, sort_keys=True, default=_json_default) + "\n"
         filename.write_text(payload)
     except DossierRefusal as exc:
@@ -786,14 +794,24 @@ def verify(path: Path, *, full_hashes: bool = False) -> VerifyOutcome:
         return VerifyOutcome("REFUSED", 2, render_refusal(exc, "verify"))
 
 
-def _find_invoice(store: SQLiteEvidenceStore, reference: str) -> InvoiceRecord | None:
+def _file_label(store: SQLiteEvidenceStore, invoice: InvoiceRecord) -> str:
+    """The invoice number, with the id where the number alone could name the file of another invoice."""
+
+    def plain(text: str) -> str:
+        return re.sub(r"[^\w.-]+", "-", text)
+
+    number = invoice.invoice_number
+    if plain(number) == number and len(_find_invoices(store, number)) < 2:
+        return number
+    return plain(f"{number}-{invoice.id}")
+
+
+def _find_invoices(store: SQLiteEvidenceStore, reference: str) -> list[InvoiceRecord]:
+    """The invoice with this id, or every invoice with this number."""
     invoice = store.get_invoice(reference)
     if invoice is not None:
-        return invoice
-    for candidate, _state in store.list_invoices():
-        if candidate.invoice_number == reference:
-            return candidate
-    return None
+        return [invoice]
+    return [candidate for candidate, _state in store.list_invoices() if candidate.invoice_number == reference]
 
 
 def _size_kb(size: int) -> int:

@@ -24,7 +24,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_vali
 
 from . import __version__
 from .attention import build_attention
-from .audit_log import list_payments, payment_report, verify_payment
+from .audit_log import AmbiguousReference, list_payments, payment_report, verify_payment
 from .auth import MUTATIONS, OIDCAuth, mount_auth
 from .auth import fail as auth_fail
 from .circle_adapter import (
@@ -1077,26 +1077,38 @@ def create_app(
             headers={"Content-Disposition": 'attachment; filename="arc-payables-settlements.csv"'},
         )
 
-    @app.get("/payments/{reference}", tags=["audit"], dependencies=[Depends(require_api_key)])
+    @app.get("/payments/", include_in_schema=False)
+    def payments_with_a_slash(request: Request) -> RedirectResponse:
+        # The route below would take this as a payment without a name.
+        return RedirectResponse(request.url.replace(path="/payments"))
+
+    def payment_not_found(exc: LookupError) -> HTTPException:
+        if isinstance(exc, AmbiguousReference):
+            detail = {"code": "payment_reference_ambiguous", "message": str(exc), "matches": exc.matches}
+            return HTTPException(status_code=409, detail=detail)
+        return HTTPException(status_code=404, detail={"code": "payment_not_found", "message": str(exc)})
+
+    @app.get("/payments/{reference:path}", tags=["audit"], dependencies=[Depends(require_api_key)])
     def payment_report_endpoint(reference: str) -> dict[str, Any]:
         """One payment's whole story: decision, authorization, submission, settlement, ledger.
 
         Reachable by invoice id, invoice number, payment id or transaction hash, because the thing
-        an operator usually holds is a hash from a block explorer. The raw permit signature is not
+        an operator usually holds is a hash from a block explorer. A number several suppliers use is
+        refused with 409 and the invoices it could mean. The raw permit signature is not
         returned; whether it verifies against the configured signer is.
         """
         try:
             return payment_report(workflow, reference)
         except LookupError as exc:
-            raise HTTPException(status_code=404, detail={"code": "payment_not_found", "message": str(exc)}) from exc
+            raise payment_not_found(exc) from exc
 
-    @app.post("/payments/{reference}/verify", tags=["audit"], dependencies=[Depends(require_api_key)])
+    @app.post("/payments/{reference:path}/verify", tags=["audit"], dependencies=[Depends(require_api_key)])
     def verify_payment_endpoint(reference: str) -> dict[str, Any]:
         """Ask the provider and the chain again about one settlement. Reads only; sends nothing."""
         try:
             return verify_payment(workflow, reference)
         except LookupError as exc:
-            raise HTTPException(status_code=404, detail={"code": "payment_not_found", "message": str(exc)}) from exc
+            raise payment_not_found(exc) from exc
 
     @app.get("/audit/verify", tags=["audit"], dependencies=[Depends(require_api_key)])
     def verify_audit() -> dict[str, Any]:

@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -176,7 +178,9 @@ COMPANY_RECORD = ("Company", "Arc Demo Inc")
 USER_RECORD = ("User", "ap-agent@arc-demo.test")
 
 
-def _run_on_an_existing_site(tmp_path, in_site, running, backup_works=True, settings=None, records=()):
+def _run_on_an_existing_site(
+    tmp_path, in_site, running, backup_works=True, settings=None, records=(), key="k", url=None
+):
     """Runs a copy of the script, because it writes its private files next to itself."""
     copy = tmp_path / "copy"
     (copy / "script").mkdir(parents=True)
@@ -189,10 +193,15 @@ def _run_on_an_existing_site(tmp_path, in_site, running, backup_works=True, sett
     bindir = tmp_path / "bin"
     bindir.mkdir()
     calls = tmp_path / "calls"
-    for name in ("podman", "python3", "rm", "uv"):
+    for name in ("podman", "rm", "uv"):
         (bindir / name).write_text(f"#!{BASH}\nexit 0\n")
+    (bindir / "python3").write_text(f'#!{BASH}\nexec "{sys.executable}" "$@"\n')
     # Without records in ERPNext, the script stops in the setup wizard, right after the site step.
     known = "".join(f"""  *execute*'"doctype":"{doctype}"'*) echo '{name}' ;;\n""" for doctype, name in records)
+    # The user in ERPNext has this access key.
+    if key is not None:
+        known = f"""  *execute*'"api_key"'*) echo '{{"api_key": {json.dumps(key or None)}}}' ;;\n{known}"""
+    known += """  *generate_keys*) echo '{"api_key": "new-key", "api_secret": "new-secret"}' ;;\n"""
     (bindir / "podman-compose").write_text(
         f"""#!{BASH}
 case "$*" in
@@ -211,7 +220,8 @@ esac
         capture_output=True,
         text=True,
         timeout=30,
-        env={"PATH": f"{bindir}:{_system_path(tmp_path)}", "HOME": str(tmp_path), "TMPDIR": str(tmp_path)},
+        env={"PATH": f"{bindir}:{_system_path(tmp_path)}", "HOME": str(tmp_path), "TMPDIR": str(tmp_path)}
+        | ({"FRAPPE_URL": url} if url else {}),
     )
     return result, calls.read_text().split() if calls.exists() else [], env_file
 
@@ -247,6 +257,77 @@ def test_a_finished_sandbox_keeps_its_settings_and_is_not_set_up_again(tmp_path,
     assert done == steps
     assert "already set up" in result.stdout and "4. Setup wizard" not in result.stdout
     assert env_file.read_text() == settings
+
+
+FINISHED = "FRAPPE_URL={url}\nFRAPPE_API_KEY={key}\nFRAPPE_API_SECRET={secret}\nFRAPPE_COMPANY='Arc Demo Inc'\n"
+
+
+@pytest.mark.parametrize("url", ["http://localhost:8080", "http://127.0.0.1:8080"])
+def test_localhost_and_its_address_are_the_same_sandbox(tmp_path, url):
+    settings = FINISHED.format(url="http://localhost:8080", key="k", secret="s")
+    result, _, env_file = _run_on_an_existing_site(
+        tmp_path, "15.129.2", "15.129.2", settings=settings, records=[COMPANY_RECORD, USER_RECORD], url=url
+    )
+    assert result.returncode == 0, result.stderr
+    assert "already set up" in result.stdout and env_file.read_text() == settings
+
+
+def test_another_port_is_another_sandbox(tmp_path):
+    settings = FINISHED.format(url="http://localhost:8080", key="k", secret="s")
+    result, _, _ = _run_on_an_existing_site(
+        tmp_path,
+        "15.129.2",
+        "15.129.2",
+        settings=settings,
+        records=[COMPANY_RECORD, USER_RECORD],
+        url="http://localhost:9090",
+    )
+    assert "already set up" not in result.stdout
+
+
+def test_old_access_keys_are_replaced_and_the_account_settings_stay(tmp_path):
+    url = "http://127.0.0.1:8080"
+    result, _, env_file = _run_on_an_existing_site(
+        tmp_path,
+        "15.129.2",
+        "15.129.2",
+        settings=FINISHED.format(url=url, key="old", secret="old-secret"),
+        records=[COMPANY_RECORD, USER_RECORD],
+    )
+    assert result.returncode == 0, result.stderr
+    assert env_file.read_text() == FINISHED.format(url=url, key="new-key", secret="new-secret")
+    assert env_file.stat().st_mode & 0o777 == 0o600
+    assert "new-key" not in result.stdout + result.stderr and "new-secret" not in result.stdout + result.stderr
+
+
+def test_a_setup_that_stopped_before_the_keys_is_finished_despite_a_leftover_file(tmp_path):
+    settings = FINISHED.format(url="http://127.0.0.1:8080", key="old", secret="old-secret")
+    result, _, _ = _run_on_an_existing_site(
+        tmp_path, "15.129.2", "15.129.2", settings=settings, records=[COMPANY_RECORD, USER_RECORD], key=""
+    )
+    assert "already set up" not in result.stdout and "6. ERPNext bootstrap" in result.stdout
+
+
+def test_a_key_that_cannot_be_read_is_not_replaced(tmp_path):
+    settings = FINISHED.format(url="http://127.0.0.1:8080", key="k", secret="s")
+    result, _, env_file = _run_on_an_existing_site(
+        tmp_path, "15.129.2", "15.129.2", settings=settings, records=[COMPANY_RECORD, USER_RECORD], key=None
+    )
+    assert result.returncode == 1
+    assert "no key was changed" in result.stderr
+    assert env_file.read_text() == settings
+
+
+@pytest.mark.parametrize(("key", "kept"), [("k", True), ("", False), ("k2", False)])
+def test_a_leftover_file_does_not_lend_its_keys_to_a_new_sandbox(tmp_path, key, kept):
+    settings = "FRAPPE_URL=http://127.0.0.1:8080\nFRAPPE_API_KEY=k\nFRAPPE_API_SECRET=s\n"
+    result, _, env_file = _run_on_an_existing_site(
+        tmp_path, "15.129.2", "15.129.2", settings=settings, records=[COMPANY_RECORD, USER_RECORD], key=key
+    )
+    assert "5. Integration user" in result.stdout
+    assert ("Kept the existing API key pair" in result.stdout) is kept
+    assert ("FRAPPE_API_KEY=k\n" in env_file.read_text()) is kept
+    assert ("FRAPPE_API_KEY=new-key\n" in env_file.read_text()) is not kept
 
 
 def test_a_setup_that_stopped_before_the_account_settings_is_finished(tmp_path):

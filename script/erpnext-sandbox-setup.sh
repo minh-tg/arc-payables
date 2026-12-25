@@ -35,6 +35,7 @@ DRY_RUN=0
 TMPDIR_RUN=""
 COMPOSE=()
 TOOL_LABEL=""
+KEY_STATE=""
 
 usage() {
   local code="$1"
@@ -204,6 +205,26 @@ env_value() {
   printf '%s' "$value"
 }
 
+# Whether the access key in the file is the one the user has in ERPNext: KEY_STATE becomes current, other or none.
+# After a sandbox was deleted, a leftover file still has the old one. A failed read is no answer, and new keys
+# would end the ones in use, so the script stops then. No key is printed.
+read_key_state() {
+  local recorded answer
+  recorded="$(env_value FRAPPE_API_KEY)"
+  answer="$(bench_get_value "{\"doctype\":\"User\",\"filters\":\"$AGENT_EMAIL\",\"fieldname\":[\"api_key\"]}")"
+  if [[ ! "$answer" =~ \"api_key\":\ *(null|\"([^\"]*)\") ]]; then
+    echo "Could not read the access key of $AGENT_EMAIL from ERPNext, so no key was changed. Run the script again." >&2
+    exit 1
+  fi
+  if [ -z "${BASH_REMATCH[2]}" ]; then
+    KEY_STATE="none"
+  elif [ "${BASH_REMATCH[2]}" = "$recorded" ] && [ -n "$(env_value FRAPPE_API_SECRET)" ]; then
+    KEY_STATE="current"
+  else
+    KEY_STATE="other"
+  fi
+}
+
 # Step 3 helper: one generated Administrator password, kept across reruns so a site created by an
 # earlier run still has a known password. The value never leaves the file.
 ensure_admin_password() {
@@ -234,10 +255,11 @@ os.chmod(target, 0o600)
 PY
 }
 
-# Step 5 helper: pull api_key and api_secret out of the JSON bench execute printed.
+# Step 5 helper: pull api_key and api_secret out of the JSON bench execute printed. The account settings
+# after them stay when the second argument is "keep".
 keys_to_env_file() {
   local keys_file="$1"
-  SETUP_KEYS_FILE="$keys_file" SETUP_URL="$SITE_URL" python3 - "$ENV_FILE" <<'PY'
+  SETUP_KEYS_FILE="$keys_file" SETUP_URL="$SITE_URL" SETUP_KEEP="${2:-}" python3 - "$ENV_FILE" <<'PY'
 import json, os, pathlib, sys
 
 raw = pathlib.Path(os.environ["SETUP_KEYS_FILE"]).read_text(errors="replace")
@@ -251,13 +273,26 @@ if not data or not data.get("api_key") or not data.get("api_secret"):
     raise SystemExit("Frappe did not return an API key and secret for the integration user.")
 
 target = pathlib.Path(sys.argv[1])
+kept = []
+if os.environ["SETUP_KEEP"] == "keep":
+    replaced = ("FRAPPE_URL=", "FRAPPE_API_KEY=", "FRAPPE_API_SECRET=")
+    kept = [line for line in target.read_text().splitlines() if not line.startswith(replaced)]
 fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
 with os.fdopen(fd, "w") as handle:
     handle.write(f"FRAPPE_URL={os.environ['SETUP_URL']}\n")
     handle.write(f"FRAPPE_API_KEY={data['api_key']}\n")
     handle.write(f"FRAPPE_API_SECRET={data['api_secret']}\n")
+    handle.writelines(f"{line}\n" for line in kept)
 os.chmod(target, 0o600)
 PY
+}
+
+generate_keys() {
+  local keys_json="$TMPDIR_RUN/keys.json"
+  compose exec -T backend bench --site "$SITE" execute \
+    frappe.core.doctype.user.user.generate_keys --kwargs '{"user":"'"$AGENT_EMAIL"'"}' > "$keys_json"
+  keys_to_env_file "$keys_json" "$@"
+  rm -f "$keys_json"
 }
 
 print_plan() {
@@ -297,10 +332,20 @@ if site_exists; then
   update_site_if_needed
   # The bootstrap at the end refuses a demo bill that was paid since, so a finished setup stops here.
   # The file alone does not prove that: it may be left over from a sandbox that was deleted.
-  if [ "$(env_value FRAPPE_URL)" = "$SITE_URL" ] && [ -n "$(env_value FRAPPE_COMPANY)" ] \
-    && company_exists && integration_user_exists; then
-    echo "   This sandbox is already set up. $ENV_FILE is unchanged."
-    exit 0
+  # localhost and 127.0.0.1 are the same sandbox.
+  recorded_url="$(env_value FRAPPE_URL)"
+  if [ "${recorded_url/localhost/127.0.0.1}" = "${SITE_URL/localhost/127.0.0.1}" ] \
+    && [ -n "$(env_value FRAPPE_COMPANY)" ] && company_exists && integration_user_exists; then
+    read_key_state
+    if [ "$KEY_STATE" = "current" ]; then
+      echo "   This sandbox is already set up. $ENV_FILE is unchanged."
+      exit 0
+    elif [ "$KEY_STATE" = "other" ]; then
+      generate_keys keep
+      echo "   This sandbox is already set up. The access keys in $ENV_FILE were not the ones in ERPNext, so there are new ones."
+      exit 0
+    fi
+    # A user without a key means that the setup of a new sandbox stopped before step 6.
   fi
 else
   ensure_admin_password
@@ -331,19 +376,14 @@ else
   compose exec -T backend bench --site "$SITE" execute frappe.client.insert --kwargs "$USER_DOC" >/dev/null
   echo "   User $AGENT_EMAIL created."
 fi
-# Reuse the key pair already recorded in the private file, otherwise generate a new one. Either way
+# Reuse the key pair in the private file if the user still has it, otherwise generate a new one. Either way
 # the pair reaches the file and nothing else.
-reused_key="$(env_value FRAPPE_API_KEY)"
-reused_secret="$(env_value FRAPPE_API_SECRET)"
-if [ -n "$reused_key" ] && [ -n "$reused_secret" ]; then
-  write_env_header "$reused_key" "$reused_secret"
+read_key_state
+if [ "$KEY_STATE" = "current" ]; then
+  write_env_header "$(env_value FRAPPE_API_KEY)" "$(env_value FRAPPE_API_SECRET)"
   echo "   Kept the existing API key pair for $AGENT_EMAIL."
 else
-  KEYS_JSON="$TMPDIR_RUN/keys.json"
-  compose exec -T backend bench --site "$SITE" execute \
-    frappe.core.doctype.user.user.generate_keys --kwargs '{"user":"'"$AGENT_EMAIL"'"}' > "$KEYS_JSON"
-  keys_to_env_file "$KEYS_JSON"
-  rm -f "$KEYS_JSON"
+  generate_keys
   echo "   Generated an API key pair for $AGENT_EMAIL."
 fi
 echo "   Credentials: $ENV_FILE"

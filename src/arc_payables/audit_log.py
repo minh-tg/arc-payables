@@ -198,6 +198,14 @@ def list_payments(
     }
 
 
+class AmbiguousReference(LookupError):
+    """Several suppliers use this invoice number, so it does not name one payment."""
+
+    def __init__(self, reference: str, matches: list[dict[str, Any]]):
+        super().__init__(f"{len(matches)} invoices have the number {reference}. Choose the one you mean.")
+        self.matches = matches
+
+
 def _match(workflow: Any, reference: str) -> tuple[Any, str, dict | None, str]:
     """Find one payment by invoice id, transaction hash, payment id or invoice number.
 
@@ -206,18 +214,17 @@ def _match(workflow: Any, reference: str) -> tuple[Any, str, dict | None, str]:
     """
     wanted = reference.strip()
     lowered = wanted.lower()
+    if not wanted:
+        raise LookupError("no payment reference was given")
     invoices = workflow.store.list_invoices()
     with_payments = [(invoice, state, workflow.store.get_payment(invoice.id)) for invoice, state in invoices]
     for matcher, kind in (
         (lambda invoice, payment: invoice.id == wanted, "invoice_id"),
         (
-            lambda invoice, payment: (
-                str((payment or {}).get("transaction_hash") or "").lower() == lowered and bool(lowered)
-            ),
+            lambda invoice, payment: str((payment or {}).get("transaction_hash") or "").lower() == lowered,
             "transaction_hash",
         ),
         (lambda invoice, payment: str((payment or {}).get("payment_id") or "") == wanted, "payment_id"),
-        (lambda invoice, payment: invoice.invoice_number == wanted, "invoice_number"),
     ):
         for invoice, state, payment in with_payments:
             if matcher(invoice, payment):
@@ -227,8 +234,25 @@ def _match(workflow: Any, reference: str) -> tuple[Any, str, dict | None, str]:
         for attempt in workflow.store.payment_attempts(invoice.id):
             if str(attempt.get("payment_id") or "") == wanted:
                 return invoice, attempt.get("state") or "FAILED", attempt, "payment_id"
-            if lowered and str(attempt.get("transaction_hash") or "").lower() == lowered:
+            if str(attempt.get("transaction_hash") or "").lower() == lowered:
                 return invoice, attempt.get("state") or "FAILED", attempt, "transaction_hash"
+    numbered = [found for found in with_payments if found[0].invoice_number == wanted]
+    if len(numbered) > 1:
+        raise AmbiguousReference(
+            wanted,
+            [
+                {
+                    "invoice_id": invoice.id,
+                    "supplier_id": invoice.supplier_id,
+                    "amount": units_to_usdc(invoice.amount_units),
+                    "currency": invoice.currency,
+                    "outcome": _outcome(payment, state),
+                }
+                for invoice, state, payment in numbered
+            ],
+        )
+    if numbered:
+        return *numbered[0], "invoice_number"
     raise LookupError(f"no payment matches {reference!r} by invoice id, transaction hash, payment id or invoice number")
 
 
