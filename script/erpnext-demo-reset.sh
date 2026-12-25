@@ -36,8 +36,9 @@ fi
 curl --fail --silent --max-time 5 "$url/api/method/ping" >/dev/null || { echo "ERPNext does not answer at $url." >&2; exit 1; }
 
 encoded_supplier="${SUPPLIER// /%20}"
+# Earlier setups put this supplier in a parent group, and newer ERPNext versions then refuse every change to it.
 curl --fail --silent --max-time 15 -X PUT -H "Authorization: token $key:$secret" -H "Content-Type: application/json" \
-  -d '{"custom_usdc_wallet_verified":0}' "$url/api/resource/Supplier/$encoded_supplier" >/dev/null
+  -d '{"custom_usdc_wallet_verified":0,"supplier_group":"Services"}' "$url/api/resource/Supplier/$encoded_supplier" >/dev/null
 echo "Supplier wallet set to not verified."
 
 reference="ARC-PAYABLES-DEMO-$(date +%H%M%S)"

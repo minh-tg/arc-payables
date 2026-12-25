@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 import pytest
@@ -106,3 +109,41 @@ def test_the_reset_script_takes_only_a_small_decimal_amount():
             env={"PATH": os.environ["PATH"], "HOME": "/nonexistent"},
         )
         assert result.returncode == 2 and "--amount takes a USD figure" in result.stderr
+
+
+def test_the_reset_script_moves_the_supplier_out_of_the_parent_group(tmp_path):
+    """ERPNext 15.129.2 refuses every change to a supplier that stays in "All Supplier Groups"."""
+    changes = []
+
+    class ERPNext(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.end_headers()
+
+        def do_PUT(self):
+            changes.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
+            self.send_response(417)  # The script stops here, so nothing after this request runs.
+            self.end_headers()
+
+        def log_message(self, *args):
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), ERPNext)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    env_file = tmp_path / "local.env"
+    env_file.write_text(
+        f"FRAPPE_URL=http://127.0.0.1:{server.server_port}\nFRAPPE_API_KEY=k\nFRAPPE_API_SECRET={SECRET}\n"
+    )
+    try:
+        result = subprocess.run(
+            ["bash", str(RESET)],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            env={"PATH": os.environ["PATH"], "HOME": str(tmp_path), "ERP_ENV_FILE": str(env_file)},
+        )
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert result.returncode != 0
+    assert changes == [{"custom_usdc_wallet_verified": 0, "supplier_group": "Services"}]
