@@ -355,6 +355,7 @@ a release renames that section to the new version.
 - Find a payment works with an invoice number that contains a slash. When several suppliers use the same number,
   it lists their invoices. Before, it showed the first one. `GET /payments/{reference}` answers 409
   `payment_reference_ambiguous` with the matches, and `arc-payables-dossier export` names the invoice ids to use.
+- The hosted demo no longer marks its automation yellow. It runs once there, on purpose.
 
 ## [0.2.0] - 2026-12-21
 
