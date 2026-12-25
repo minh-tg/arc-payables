@@ -131,6 +131,8 @@ a release renames that section to the new version.
 
 ### Fixed
 
+- Running `script/erpnext-sandbox-setup.sh` again on a finished sandbox no longer clears the account settings in
+  `.secret/erpnext-sandbox.env`. That happened once the demo bill was paid.
 - The ERPNext sandbox setup works with ERPNext 15.129.2 again. That version refuses a supplier in "All Supplier Groups",
   so the demo supplier is now in "Services". A demo supplier from an earlier setup is moved there by
   `script/erpnext-demo-reset.sh`.

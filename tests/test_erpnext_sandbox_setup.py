@@ -22,6 +22,7 @@ CORE_UTILITIES = (
     "awk",
     "cat",
     "chmod",
+    "date",
     "dirname",
     "grep",
     "head",
@@ -192,7 +193,7 @@ def _run_on_an_existing_site(tmp_path, in_site, running, backup_works=True, sett
 case "$*" in
   *"bench version") echo "erpnext {running}" ;;
   *list-apps) [ -z "{in_site}" ] || echo "erpnext {in_site} UNVERSIONED" ;;
-  *" backup") echo backup >> "{calls}"; exit {0 if backup_works else 1} ;;
+  *" backup --backup-path "*/private/before-{running}-*) echo backup >> "{calls}"; exit {0 if backup_works else 1} ;;
   *" migrate") echo migrate >> "{calls}" ;;
   *execute*) exit 1 ;;
 esac
@@ -228,11 +229,20 @@ def test_an_existing_site_is_updated_only_after_a_backup(tmp_path, in_site, runn
     assert ("4. Setup wizard" in result.stdout) == ("left untouched" in says or "Updating" in says)
 
 
-def test_an_updated_sandbox_keeps_its_settings_and_is_not_set_up_again(tmp_path):
+@pytest.mark.parametrize(("in_site", "steps"), [("15.121.5", ["backup", "migrate"]), ("15.129.2", [])])
+def test_a_finished_sandbox_keeps_its_settings_and_is_not_set_up_again(tmp_path, in_site, steps):
     """The later steps refuse a demo bill that was paid, after they cleared the account settings."""
-    settings = "FRAPPE_API_KEY=k\nFRAPPE_API_SECRET=s\nFRAPPE_COMPANY='Arc Demo Inc'\n"
-    result, done, env_file = _run_on_an_existing_site(tmp_path, "15.121.5", "15.129.2", settings=settings)
+    settings = (
+        "FRAPPE_URL=http://127.0.0.1:8080\nFRAPPE_API_KEY=k\nFRAPPE_API_SECRET=s\nFRAPPE_COMPANY='Arc Demo Inc'\n"
+    )
+    result, done, env_file = _run_on_an_existing_site(tmp_path, in_site, "15.129.2", settings=settings)
     assert result.returncode == 0, result.stderr
-    assert done == ["backup", "migrate"]
-    assert "The sandbox is updated" in result.stdout and "4. Setup wizard" not in result.stdout
+    assert done == steps
+    assert "already set up" in result.stdout and "4. Setup wizard" not in result.stdout
     assert env_file.read_text() == settings
+
+
+def test_a_setup_that_stopped_before_the_account_settings_is_finished(tmp_path):
+    settings = "FRAPPE_URL=http://127.0.0.1:8080\nFRAPPE_API_KEY=k\nFRAPPE_API_SECRET=s\n"
+    result, _, _ = _run_on_an_existing_site(tmp_path, "15.129.2", "15.129.2", settings=settings)
+    assert "4. Setup wizard" in result.stdout

@@ -334,8 +334,9 @@ bash script/erpnext-sandbox-setup.sh
 ```
 
 It starts the new version, backs up the site and updates its database. If the backup fails, it stops before the
-update. The backup stays in the `sites` volume, under `tameion.localhost/private/backups`. Do not start the new
-version with `podman-compose up -d` alone: that skips the backup and the database update.
+update. Each backup gets its own folder in the `sites` volume, `tameion.localhost/private/before-<version>-<time>`,
+and stays there until you delete it. Do not start the new version with `podman-compose up -d` alone: that skips
+the backup and the database update.
 
 If the sandbox was set up before v15.129.2, also run `bash script/erpnext-demo-reset.sh` once. ERPNext now
 refuses every change to a supplier in "All Supplier Groups", and the script moves the demo supplier to

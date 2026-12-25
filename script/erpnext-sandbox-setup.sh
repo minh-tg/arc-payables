@@ -144,9 +144,8 @@ erpnext_version() {
 }
 
 # The containers may run a newer ERPNext than the one that last updated this site's database.
-SITE_UPDATED=0
 update_site_if_needed() {
-  local running in_site
+  local running in_site backup_folder
   running="$(erpnext_version version)"
   in_site="$(erpnext_version --site "$SITE" list-apps)"
   if [ -z "$running" ] || [ -z "$in_site" ]; then
@@ -162,15 +161,17 @@ update_site_if_needed() {
     exit 1
   fi
   echo "   Site $SITE already exists with ERPNext $in_site. Updating it to $running, after a backup."
-  if ! compose exec -T backend bench --site "$SITE" backup; then
+  # Not in private/backups: ERPNext deletes older files there with every new backup.
+  backup_folder="/home/frappe/frappe-bench/sites/$SITE/private/before-$running-$(date +%Y%m%d-%H%M%S)"
+  if ! compose exec -T backend bench --site "$SITE" backup --backup-path "$backup_folder"; then
     echo "The backup failed, so the site was not updated." >&2
     exit 1
   fi
   if ! compose exec -T backend bench --site "$SITE" migrate; then
-    echo "The update failed. The backup from just before it is in the site's private/backups folder." >&2
+    echo "The update failed. The backup from just before it is in $backup_folder in the backend container." >&2
     exit 1
   fi
-  SITE_UPDATED=1
+  echo "   Site $SITE is updated. The backup is in $backup_folder in the backend container."
 }
 
 # frappe.client.get_value with a filter, printed by bench execute. Read-only.
@@ -294,6 +295,11 @@ step 3 "Site $SITE"
 wait_for_backend
 if site_exists; then
   update_site_if_needed
+  # The bootstrap at the end refuses a demo bill that was paid since, so a finished setup stops here.
+  if [ "$(env_value FRAPPE_URL)" = "$SITE_URL" ] && [ -n "$(env_value FRAPPE_COMPANY)" ]; then
+    echo "   This sandbox is already set up. $ENV_FILE is unchanged."
+    exit 0
+  fi
 else
   ensure_admin_password
   compose exec -T backend bench new-site "$SITE" \
@@ -301,12 +307,6 @@ else
     --admin-password "$(cat "$ADMIN_PASSWORD_FILE")" \
     --mariadb-user-host-login-scope='%' --install-app erpnext --set-default
   echo "   Site $SITE created; the Administrator password is in $ADMIN_PASSWORD_FILE."
-fi
-
-# The steps below are for a new sandbox. The last one refuses a demo bill that was paid since.
-if [ "$SITE_UPDATED" -eq 1 ] && grep -q '^FRAPPE_COMPANY=' "$ENV_FILE" 2>/dev/null; then
-  echo "   The sandbox is updated. $ENV_FILE is unchanged."
-  exit 0
 fi
 
 step 4 "Setup wizard (USD, $COMPANY, $COMPANY_ABBR)"
