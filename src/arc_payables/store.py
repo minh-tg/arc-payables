@@ -1927,6 +1927,10 @@ class SQLiteEvidenceStore:
             "outcomes": outcomes,
             "observed": len(runs),
         }
+        for failed in (runs[0]["detail"].get("alert_delivery") or []) if runs else []:
+            # Runs from before the errors were shortened name the address of the webhook, which can hold a password.
+            if "://" in str(failed.get("error")):
+                failed["error"] = f"{str(failed['error']).split(':', 1)[0]}: not delivered"
 
     def record_screening(self, screening: dict) -> None:
         """Append one screening result. History is kept: a status change is a transition."""
