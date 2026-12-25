@@ -379,6 +379,8 @@ class APWorkflow:
             try:
                 self._record_decision(invoice, decision, context, unchanged_since=position)
                 return
+            except InvoiceIsPaid:
+                return  # It was paid while the checks ran, and keeps the result it was paid on.
             except InvoiceMovedOn:
                 reviews, position = position.reviews, self.store.review_position(invoice.id)
             if position.reviews == reviews:
@@ -843,6 +845,10 @@ class APWorkflow:
                 self.store.record_approval(invoice_id, record)
             else:
                 self.store.record_approval(invoice_id, record, rejected=decision, unchanged_since=position)
+        except InvoiceIsPaid as exc:
+            raise WorkflowError(
+                409, "invoice_already_settled", "This invoice is already paid, so nobody has to review it any more."
+            ) from exc
         except InvoiceMovedOn:
             # A newer decision can hold a sanctions match this one lacks. The rejection is about that one now.
             return self.approve(invoice_id, approval)
@@ -859,7 +865,8 @@ class APWorkflow:
                 # A person has decided. Evaluating it later would put it back in front of a reviewer.
                 self.store.mark_payment_evaluated(invoice_id, payment["payment_id"])
             return self.get_invoice(invoice_id)
-        return self.evaluate(invoice_id)
+        # It can be paid or rejected by now. The approval is stored, so that is no error.
+        return self.evaluate(invoice_id, keep_rejection=True)
 
     def own_addresses(self) -> frozenset[str]:
         """Addresses that can never be a supplier's: the paying wallet, the guard and the token, in lower case."""

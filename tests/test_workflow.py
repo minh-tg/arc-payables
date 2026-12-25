@@ -8,6 +8,7 @@ from decimal import Decimal
 
 import pytest
 
+from arc_payables import service
 from arc_payables.currency import USDCOnlyConverter
 from arc_payables.domain import USDC_SCALE, DecisionAction, InvoiceRecord, WorkflowState
 from arc_payables.mock_adapters import MockAccountingConnector, MockPaymentProvider
@@ -780,6 +781,47 @@ def test_a_payment_that_goes_through_during_a_failing_check_keeps_its_state(runt
         workflow.submit_payment(invoice_id)
     assert failed.value.code == "prepayment_evidence_unavailable"
     assert runtime["store"].get_state(invoice_id) == WorkflowState.ERP_RECORDED.value
+
+
+def test_a_payment_confirmed_during_the_checks_keeps_its_result(runtime, monkeypatch):
+    workflow, store, invoice_id = runtime["workflow"], runtime["store"], runtime["legitimate_id"]
+    workflow.evaluate(invoice_id)
+    workflow.submit_payment(invoice_id)
+    paid_on = store.get_decision(invoice_id)
+    paid = store.get_payment(invoice_id)
+    store.update_payment(
+        invoice_id, {"confirmation_status": "UNCERTAIN"}, WorkflowState.NEEDS_RECONCILIATION.value, "TEST_SETUP"
+    )
+    load = workflow._load_context
+
+    def confirmed_meanwhile(invoice):
+        store.update_payment(invoice_id, {"confirmation_status": "CONFIRMED"}, paid["state"], "TEST_SETUP")
+        return load(invoice)
+
+    monkeypatch.setattr(workflow, "_load_context", confirmed_meanwhile)
+    assert workflow.evaluate(invoice_id)["state"] == WorkflowState.ERP_RECORDED.value
+    assert store.get_decision(invoice_id) == paid_on
+    assert [event["type"] for event in store.events(invoice_id)].count("DECISION_RECORDED") == 1
+
+
+@pytest.mark.parametrize("approved", [True, False])
+def test_a_paid_invoice_takes_no_review(runtime, monkeypatch, approved):
+    """The payment was unclear, the checks escalated the invoice, and then the payment was confirmed."""
+    workflow, store, invoice_id = runtime["workflow"], runtime["store"], runtime["legitimate_id"]
+    workflow.evaluate(invoice_id)
+    workflow.submit_payment(invoice_id)
+    checks = [{"code": "supplier_history", "passed": False, "requires_human": True, "overridable": True}]
+    stored = {**store.get_decision(invoice_id), "action": "ESCALATE", "policy_checks": checks}
+    monkeypatch.setattr(store, "get_decision", lambda _id: stored)
+    monkeypatch.setattr(service, "OVERRIDABLE_CHECKS", {"supplier_history"})
+    monkeypatch.setattr(service, "_current_checks", lambda *_: checks)
+    before = store.events(invoice_id)
+    accepted = ["supplier_history"] if approved else []
+    review = {"reviewer": "R", "approved": approved, "note": "Looks fine", "acknowledged_checks": accepted}
+    with pytest.raises(WorkflowError) as refused:
+        workflow.approve(invoice_id, review)
+    assert refused.value.code == "invoice_already_settled"
+    assert store.events(invoice_id) == before
 
 
 def test_the_checks_run_again_after_a_failed_payment(runtime):

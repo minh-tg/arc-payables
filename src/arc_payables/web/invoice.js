@@ -232,7 +232,7 @@ export function shownResult(decision, accepted = []) {
 // Answers that mean this page is out of date. It loads again and says why on top of the new result.
 const OUT_OF_DATE = new Set([
   'result_changed', 'not_escalated', 'blocked_by_evidence', 'incomplete_review', 'invalid_review_scope',
-  'evidence_changed_after_evaluation', 'invoice_changed_after_evaluation', 'payment_not_eligible',
+  'invoice_already_settled', 'evidence_changed_after_evaluation', 'invoice_changed_after_evaluation', 'payment_not_eligible',
 ]);
 let notice = null;
 

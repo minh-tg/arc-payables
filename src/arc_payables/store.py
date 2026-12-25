@@ -175,7 +175,7 @@ class InvoiceMovedOn(ValueError):
     """The invoice was reviewed, evaluated or paid by someone else before this write."""
 
 
-class InvoiceIsPaid(ValueError):
+class InvoiceIsPaid(InvoiceMovedOn):
     """The money for this invoice has moved, so the result it was paid on must stay."""
 
 
@@ -823,10 +823,12 @@ class SQLiteEvidenceStore:
     ) -> None:
         """Store a decision. With `unchanged_since`, a review_position() read earlier, the write is refused
         if a person or another request has moved the invoice since. `reopening` is the review that takes a
-        rejection back: it is stored with the decision or not at all."""
+        rejection back: it is stored with the decision or not at all. A paid invoice keeps the result it was
+        paid on."""
         with self._connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
             try:
+                self._assert_not_paid(connection, invoice_id)
                 if unchanged_since is not None and self._review_position(connection, invoice_id) != unchanged_since:
                     raise InvoiceMovedOn("The invoice changed while it was being evaluated")
                 if reopening is not None:
@@ -893,15 +895,8 @@ class SQLiteEvidenceStore:
         with self._connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
             try:
-                if (
-                    unless_paid
-                    and connection.execute(
-                        "SELECT 1 FROM payments WHERE invoice_id=? AND state != ? "
-                        "AND json_extract(record_json,'$.confirmation_status') = 'CONFIRMED'",
-                        (invoice_id, WorkflowState.FAILED.value),
-                    ).fetchone()
-                ):
-                    raise InvoiceIsPaid("The invoice is paid")
+                if unless_paid:
+                    self._assert_not_paid(connection, invoice_id)
                 connection.execute(
                     "UPDATE invoices SET state=?, updated_at=? WHERE id=?", (state, utcnow().isoformat(), invoice_id)
                 )
@@ -919,6 +914,15 @@ class SQLiteEvidenceStore:
         ).fetchone():
             raise ReviewerRevoked("Reviewer identity was revoked")
 
+    @staticmethod
+    def _assert_not_paid(connection: sqlite3.Connection, invoice_id: str) -> None:
+        if connection.execute(
+            "SELECT 1 FROM payments WHERE invoice_id=? AND state != ? "
+            "AND json_extract(record_json,'$.confirmation_status') = 'CONFIRMED'",
+            (invoice_id, WorkflowState.FAILED.value),
+        ).fetchone():
+            raise InvoiceIsPaid("The invoice is paid")
+
     def record_approval(
         self,
         invoice_id: str,
@@ -929,10 +933,12 @@ class SQLiteEvidenceStore:
     ) -> None:
         """Append a review. `rejected` is the decision a rejection is about: it becomes the stored one, and
         the invoice is held, in the same transaction, so no stop in between leaves it payable. With
-        `unchanged_since`, the position that decision was read at, a newer decision is never overwritten."""
+        `unchanged_since`, the position that decision was read at, a newer decision is never overwritten.
+        A paid invoice takes no review any more."""
         with self._connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
             try:
+                self._assert_not_paid(connection, invoice_id)
                 if unchanged_since is not None and self._review_position(connection, invoice_id) != unchanged_since:
                     raise InvoiceMovedOn("The invoice changed while the review was being recorded")
                 row = connection.execute("SELECT approval_json FROM invoices WHERE id=?", (invoice_id,)).fetchone()
@@ -1921,16 +1927,16 @@ class SQLiteEvidenceStore:
         outcomes: dict[str, int] = {}
         for run in runs:
             outcomes[run["outcome"]] = outcomes.get(run["outcome"], 0) + 1
+        for failed in (runs[0]["detail"].get("alert_delivery") or []) if runs else []:
+            # Runs from before the errors were shortened name the address of the webhook, which can hold a password.
+            if "://" in str(failed.get("error")):
+                failed["error"] = f"{str(failed['error']).split(':', 1)[0]}: not delivered"
         return {
             "last": runs[0] if runs else None,
             "consecutive_failures": consecutive_failures,
             "outcomes": outcomes,
             "observed": len(runs),
         }
-        for failed in (runs[0]["detail"].get("alert_delivery") or []) if runs else []:
-            # Runs from before the errors were shortened name the address of the webhook, which can hold a password.
-            if "://" in str(failed.get("error")):
-                failed["error"] = f"{str(failed['error']).split(':', 1)[0]}: not delivered"
 
     def record_screening(self, screening: dict) -> None:
         """Append one screening result. History is kept: a status change is a transition."""
