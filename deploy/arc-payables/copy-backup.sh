@@ -22,10 +22,13 @@ file="$name.tar.age"
 encrypted() { in_job tar -C /app/backups -cf - "$name.sqlite3" "$name.manifest.json" | age -r "$BACKUP_RECIPIENT"; }
 
 # Written under another name first, so a copy that broke off never looks like a finished one.
-# shellcheck disable=SC2029  # The folder is quoted for the other side on purpose.
+# shellcheck disable=SC2029,SC2088  # The folder is for the other side, and so is its ~.
 if [[ "$BACKUP_TARGET" == *:* ]]; then
   host="${BACKUP_TARGET%%:*}"
-  folder="$(printf '%q' "${BACKUP_TARGET#*:}")"
+  folder="${BACKUP_TARGET#*:}"
+  # ssh starts in the home directory, and a quoted ~ would be a directory with that name.
+  if [[ "$folder" == "~" || "$folder" == "~/" ]]; then folder=.; fi
+  folder="$(printf '%q' "${folder#"~/"}")"
   if ssh "$host" "test -e $folder/$file" </dev/null; then echo "$file is already there."; exit 0; fi
   if ! encrypted | ssh "$host" "umask 077 && cat > $folder/.$file.partial"; then
     ssh "$host" "rm -f $folder/.$file.partial" </dev/null || true

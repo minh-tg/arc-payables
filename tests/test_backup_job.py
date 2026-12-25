@@ -289,10 +289,10 @@ def server(tmp_path):
     return copy
 
 
-@pytest.mark.parametrize("over_ssh", [False, True])
-def test_a_copy_from_the_other_place_can_be_restored(server, tmp_path, over_ssh):
+@pytest.mark.parametrize("target", [None, "backup@other-host:arc payables", "backup@other-host:~/arc payables"])
+def test_a_copy_from_the_other_place_can_be_restored(server, tmp_path, target):
     folder = tmp_path / "other" / "arc payables"
-    target = "backup@other-host:arc payables" if over_ssh else folder
+    target = target or folder
     done = server(target)
     assert done.returncode == 0, done.stderr
     (copy,) = folder.iterdir()

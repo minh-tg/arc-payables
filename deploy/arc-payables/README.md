@@ -80,7 +80,9 @@ Configure [individual OIDC identity](../../docs/identity.md) before exposing ext
 ## Backups
 
 The `backup` service makes a verified copy of the database every 15 minutes in the volume `arc-payables-backups`. It
-keeps the newest 48 and the last one of each of the newest 14 days. When the newest good one is older than an hour,
+keeps the newest 48 and the last one of each of the newest 14 days. To change that, edit `--keep` and `--keep-days`
+in `docker-compose.yml`, and set `BACKUP_KEEP` and `BACKUP_KEEP_DAYS` in `.secret` to the same values for the **Back up
+now** button. The job itself does not see `.secret`. When the newest good one is older than an hour,
 the worker raises the alert `backup_overdue` and the Automation page shows a warning.
 
 That volume is on the same machine. `copy-backup.sh` puts an encrypted copy somewhere else. See
