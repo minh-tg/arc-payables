@@ -356,6 +356,8 @@ a release renames that section to the new version.
   it lists their invoices. Before, it showed the first one. `GET /payments/{reference}` answers 409
   `payment_reference_ambiguous` with the matches, and `arc-payables-dossier export` names the invoice ids to use.
 - The hosted demo no longer marks its automation yellow. It runs once there, on purpose.
+- `script/erpnext-sandbox-setup.sh` treats `localhost` and `127.0.0.1` as the same sandbox, and makes new access keys
+  when the ones in its settings file are not the ones in ERPNext, for example after the sandbox was deleted.
 
 ## [0.2.0] - 2026-12-21
 
