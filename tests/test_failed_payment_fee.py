@@ -174,6 +174,25 @@ def test_the_fee_is_booked_even_if_another_transaction_paid_in_the_end(runtime):
     assert runtime["workflow"].get_invoice(invoice_id)["payment"]["fee_units"] == 100
 
 
+def test_the_fee_of_a_failed_transaction_is_not_taken_for_the_one_that_paid(runtime):
+    """The transaction that paid was found, but its own fee could not be read yet."""
+    from test_payment_retry import _expire_permit
+
+    invoice_id = _fail(runtime, transaction_hash=TX, fee_units=4_200)
+    _expire_permit(runtime, invoice_id)
+    payment_id = runtime["store"].get_payment(invoice_id)["payment_id"]
+    other = "0x" + "cd" * 32
+    runtime["payment"].deferred_fee = True
+    runtime["payment"]._payments_by_id[payment_id] = PaymentSubmission(PaymentStatus.CONFIRMED, other)
+    runtime["workflow"].evaluate(invoice_id)
+    runtime["workflow"].submit_payment(invoice_id)
+
+    payment = runtime["store"].get_payment(invoice_id)
+    assert (payment["transaction_hash"], payment["confirmation_status"]) == (other, "CONFIRMED")
+    assert payment["fee_units"] is None
+    assert list(runtime["accounting"].fee_entries) == [TX]
+
+
 def test_an_old_fee_is_not_dated_today_when_its_block_cannot_be_read(runtime):
     booked = []
     record = runtime["accounting"].record_fee

@@ -167,6 +167,10 @@ def _merged_fee(payment: dict, result: PaymentSubmission) -> dict[str, Any]:
         # report would either replace a fee that was really measured, or - when the provider can
         # report nothing at all - erase it and silently record no cost.
         breakdown["guard"] = int(payment["fee_units"])
+    failed_hash = payment.get("transaction_hash") if payment.get("state") == WorkflowState.FAILED.value else None
+    if failed_hash and result.transaction_hash and result.transaction_hash != failed_hash:
+        # Another transaction with the same permit paid. The failed one's fee is booked on its own.
+        breakdown.pop("guard", None)
     if result.fee_breakdown:
         breakdown.update(result.fee_breakdown)
     elif result.fee_units is not None:
