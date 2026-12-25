@@ -11,6 +11,7 @@ from decimal import Decimal
 from typing import Any
 
 from .cases import CLEARED, HUMAN_REVIEW, OPEN, case_items, draft_item, template_draft, validate_draft
+from .contract_reads import ABOVE_PAYMENT_LIMIT, ABOVE_PERIOD_LIMIT, PAUSED
 from .deliberation import build_case_draft_planner, build_decision_agent
 from .domain import (
     PAYMENTS_STOPPED,
@@ -90,6 +91,22 @@ def fee_stays_unknown(payment: dict) -> bool:
         and int(payment.get("erp_attempts") or 0) >= 2
     )
 
+
+#: What the payment contract does not allow now, as an error code and its text. By the provider's code.
+CONTRACT_REFUSALS = {
+    PAUSED: (
+        "guard_paused",
+        "The payment contract is paused. Whoever holds its treasurer key can start it again.",
+    ),
+    ABOVE_PAYMENT_LIMIT: (
+        "above_contract_limit",
+        "The amount is above the payment contract's limits, so it can't be paid from there.",
+    ),
+    ABOVE_PERIOD_LIMIT: (
+        "contract_budget_used",
+        "The amount is more than the payment contract still allows in this period. It has to wait for the next one.",
+    ),
+}
 
 #: Checks an unsent payment does not have to pass again. When to pay was settled when it was authorized,
 #: and so were the reserve and the limits on a supplier and a day, with this payment's amount counted.
@@ -1157,6 +1174,15 @@ class APWorkflow:
                 "The supplier's wallet is this deployment's own paying wallet, payment guard or token address. "
                 "Correct it in the accounting system, then evaluate the invoice again.",
             )
+        # Said before a payment is authorized. After that it could only fail, and a person would have to retry it.
+        refusal = self.contract_refusal(supplier.approved_wallet, amount)
+        if refusal:
+            # Another request may be paying this bill, and may be what used up the limit.
+            concurrent = self._raced_payment(invoice, replaces)
+            if concurrent is not None:
+                return concurrent
+            code, reason = CONTRACT_REFUSALS[refusal]
+            raise WorkflowError(409, code, f"Nothing was paid. {reason}")
         # 32 bytes: the permit field and the guard's replay mapping are bytes32. A shorter id
         # would be implicitly padded by the ABI encoder, which hides a layout mistake.
         payment_id = "0x" + secrets.token_hex(32)
@@ -1557,6 +1583,11 @@ class APWorkflow:
         return WorkflowError(
             409, "payments_stopped", "All payments are stopped. An approver can allow them again under Setup."
         )
+
+    def contract_refusal(self, recipient: str, units: int, seen: dict[str, Any] | None = None) -> str | None:
+        """Why the payment contract would not pay this amount now, as a key of CONTRACT_REFUSALS, or None."""
+        ask = getattr(self.payment_provider, "contract_refusal", None)
+        return ask(recipient, units, seen) if ask else None
 
     def _may_send(self) -> bool:
         return self.store.payments_stop() is None

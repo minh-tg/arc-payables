@@ -29,9 +29,10 @@ from datetime import date, timedelta
 from typing import Any
 
 from .agent import EvidenceDecisionAgent
+from .contract_reads import PAUSED
 from .domain import USDC_SCALE, DecisionAction, InvoiceRecord, WorkflowState, units_to_usdc
 from .policy import read_recorded_invoices
-from .service import WorkflowError, invoice_fingerprint
+from .service import CONTRACT_REFUSALS, WorkflowError, invoice_fingerprint
 
 #: Codes recorded for invoices that are visible in a plan but not payable.
 EXCLUDED_NOT_ELIGIBLE = "not_payable_now"
@@ -210,6 +211,7 @@ class PaymentPrioritiser:
         # grow with the square of the ledger. The plan is advice: paying evaluates again, from a
         # fresh read.
         recorded = read_recorded_invoices(self.workflow.store, self.workflow.policy.converter)
+        contract_seen: dict[str, Any] = {}
         for invoice, state in self.workflow.store.list_invoices():
             # Advice cannot rank an already-authorized payment as a new obligation. The worker
             # also cannot promote a received, held or human-escalated invoice by planning it.
@@ -272,6 +274,18 @@ class PaymentPrioritiser:
                     }
                 )
                 continue
+            refusal = self._contract_refusal(invoice, context, contract_seen)
+            if refusal:
+                # Still an approved payment, so it is not evaluated again. It must not take a place in the pay order,
+                # because the bills behind it can be paid.
+                code, reason = CONTRACT_REFUSALS[refusal]
+                blocked.append(
+                    {
+                        **_blocked(invoice, code, reason, decision.action.value),
+                        "evidence_hash": decision.evidence_hash,
+                    }
+                )
+                continue
             eligible.append(
                 {
                     "invoice": invoice,
@@ -293,6 +307,15 @@ class PaymentPrioritiser:
             )
         eligible.sort(key=lambda item: item["sort_key"], reverse=True)
         return eligible + blocked
+
+    def _contract_refusal(self, invoice: InvoiceRecord, context: dict, seen: dict[str, Any]) -> str | None:
+        """The contract's limit that keeps this bill from being paid now. A pause stops all of them and is shown once."""
+        supplier = context["accounting"].supplier
+        amount = self.workflow.policy.converter.settlement_amount_usdc(invoice.amount_units, invoice.currency)
+        if not supplier or not supplier.approved_wallet or amount is None:
+            return None
+        refusal = self.workflow.contract_refusal(supplier.approved_wallet, amount, seen)
+        return None if refusal == PAUSED else refusal
 
     def plan(self, approvals: dict[str, dict] | None = None) -> PaymentPlan:
         balance = self.workflow.payment_provider.get_balance()

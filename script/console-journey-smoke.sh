@@ -52,7 +52,7 @@ browser wait 'button[data-action=review-payment]'
 # Metadata failure must not create a dialog or a payment.
 check "window.originalFetch=window.fetch; window.fetch=async(path,options)=>path==='/setup'?new Response('{}',{status:200}):window.originalFetch(path,options);"
 browser click 'button[data-action=review-payment]'
-browser wait --text 'environment_unknown'
+browser wait --text 'Could not tell whether payments are real or simulated'
 check "if(document.querySelector('dialog')) throw Error('Unknown mode offered confirmation'); window.fetch=window.originalFetch;"
 assert_no_payment
 # M06/M07/M13: keyboard review, focus visibility, Escape and the visible Cancel control.

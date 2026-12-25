@@ -137,9 +137,8 @@ function uuid4() {
 
 export class ApiError extends Error {
   constructor(status, detail) {
-    const code = detail && detail.code ? detail.code : `HTTP ${status}`;
-    const message = detail && detail.message ? detail.message : JSON.stringify(detail);
-    super(`${code}: ${message}`);
+    // The code stays in `detail` for the program. A person reads the sentence.
+    super(detail && detail.message ? String(detail.message) : `HTTP ${status}: ${JSON.stringify(detail)}`);
     this.status = status;
     this.detail = detail;
   }
@@ -544,6 +543,8 @@ const HUMAN_TERMS = {
   wallet_gas_low: 'Little money left for gas',
   wrong_contract: 'Wrong payment contract',
   guard_paused: 'Payment contract is paused',
+  above_contract_limit: 'Above the payment contract\'s limits',
+  contract_budget_used: 'More than the payment contract still allows in this period',
   pending_settlement: 'An earlier payment is still open',
   replan_limit_reached: 'Too much changed during this run',
   // Why the automation made a new pay plan. The codes are in worker.py.

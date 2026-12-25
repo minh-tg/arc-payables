@@ -215,6 +215,8 @@ cast send <contract> "withdraw(uint256)" <units> --rpc-url <RPC URL> --interacti
 cast send <contract> "unpause()" --rpc-url <RPC URL> --interactive            # treasurer key
 ```
 
+While the contract is paused, the app authorizes no new payment, **Needs attention** says so, and the automation waits.
+
 A withdrawal has no limit and works during a pause. If you suspect that someone has the server, pause first and then
 withdraw. Practise both on Arc Testnet before you need them.
 

@@ -11,8 +11,8 @@ where payments move real USDC. Read this whole page before you set `ARC_NETWORK=
   need plus `MIN_RESERVE_USDC` (2,000 USDC by default) in it.
 - **Someone who takes over the server can pay out up to the caps.** It has the signing key, or can use it, and the
   paying wallet. See [what a stolen server can still do](how-it-works.md#what-a-stolen-server-can-still-do).
-- **It has made one payment with Arc's own USDC contract**, 0.01 test USDC on Arc Testnet. Pausing and taking money out
-  were only tested with a local stand-in. Try a payment, a pause and a withdrawal on Arc Testnet before you use mainnet.
+- **It has made one payment with Arc's own USDC contract**, 0.01 test USDC on Arc Testnet, and was paused,
+  started again and emptied there, once each. Try all of that with your own keys on Arc Testnet before you use mainnet.
 - **No mainnet payment has been made by this project.** The mainnet path is tested end to end
   against a local chain that carries mainnet's chain ID, through both the Circle and the local-key
   executors. That proves the code paths, not Arc mainnet or Circle's production API.

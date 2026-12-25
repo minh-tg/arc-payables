@@ -8,8 +8,10 @@ state/approval audit and production assurance remain unverified by that packet.
 **The payment contract is new.** `PaymentVault` holds the money itself. It has paid one real bill so far: 0.01 test USDC
 on Arc Testnet, sent through Circle on 25 December 2026 and booked in the ERPNext sandbox (contract
 `0x6200109Fc1cf41Ff68Fbd7B01A71cfc68FC5b951`, tx `0x52aeb229270fda49faa6fb057d13b59cc0421b45f10a212c7b5fed3739849c19`).
-Pausing it and taking money out have only run on a local chain with a stand-in for USDC. Everything below was paid with
-the first contract, `PaymentGuard`, which took the money from the wallet and is no longer in the repository.
+On the same day it was paused, started again and emptied there. During the pause the contract said it would refuse a
+signed payment (asked, not sent). The withdrawal moved 0.04 test USDC to the treasurer's address (tx
+`0xe501e1c6db54de0b5edd4b20f6cee9e3a1edad3e32a4f1a175f693a9ae9bccb5`). Everything below was paid with the first
+contract, `PaymentGuard`, which took the money from the wallet and is no longer in the repository.
 
 *Arc Testnet, test USDC.* `PaymentGuard` at
 `0xbe0477081f90e68b6699a585d5d31ad93d96f318` (deploy tx `0xb0e3b5fbc6a41db4dd6243b7454fe9dde31d305674f9e641f8f43d0d005139fe`, block 64882475) carries immutable budgets of 0.05 USDC per payment, 0.20 USDC per epoch and 0.05 USDC per recipient per epoch. An earlier guard at `0x79f4735b5cfb604bb7e3039b48e0e3f41892866b` held 2/5/2 USDC caps and settled three payments (2 USDC, 1 USDC, 0.01 USDC). Each recipient's ERC-20 balance rose by exactly the authorized amount, `arc-payables-verify-arc` read the deployed caps back off the chain and confirmed the chain id, the USDC bytecode, `decimals() == 6`, `symbol() == USDC`, the guard's policy signer and its payment token, and a 250 USDC invoice was refused by the preflight before anything was signed because the old contract's per-payment cap was 2 USDC.

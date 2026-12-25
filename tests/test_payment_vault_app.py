@@ -115,6 +115,7 @@ def _another_contract(chain, treasurer: str | None = None) -> str:
 
 
 KINDS = pytest.mark.parametrize("kind", ["local", "circle"])
+KIND_NUMBER = {"local": 0, "circle": 1}
 
 
 @KINDS
@@ -206,6 +207,68 @@ def test_a_node_that_fails_is_not_taken_for_an_old_contract(chain, circle, kind,
     assert "old kind" not in str(failed.value)
     monkeypatch.setattr(client, "post", post)
     assert provider.get_balance().balance_units > 0, "one failure must not be remembered"
+
+
+@KINDS
+def test_the_limits_and_the_pause_are_read_from_the_contract(chain, circle, kind):
+    provider = _provider(kind, chain, circle)
+    limits = {
+        "per_payment_cap": 1_000 * USDC_SCALE,
+        "epoch_cap": 10_000 * USDC_SCALE,
+        "recipient_epoch_cap": 5_000 * USDC_SCALE,
+    }
+    read = provider.guard_limits()
+    assert {key: read[key] for key in limits} == limits
+    assert (read["epoch_length"] > 0, read["paused"], provider.contract_paused()) == (True, 0, False)
+    before = provider.guard_epoch_spent()
+    assert provider.submit_authorized(_payment(chain, 60 + KIND_NUMBER[kind])).status == PaymentStatus.CONFIRMED
+    assert provider.guard_epoch_spent() - before == USDC_SCALE
+
+    chain.set_guard_paused(True)
+    try:
+        assert (provider.guard_limits()["paused"], provider.contract_paused()) == (1, True)
+        assert provider.contract_refusal(SUPPLIER, 1) == "GUARD_PAUSED"
+        operations = len(circle.state.transactions)
+        payment = _payment(chain, 62 + KIND_NUMBER[kind])
+        refused = provider.submit_authorized(payment)
+        assert (refused.status, refused.failure_code) == (PaymentStatus.FAILED, "GUARD_PAUSED")
+        assert len(circle.state.transactions) == operations, "nothing may be sent to Circle"
+        assert not chain.guard_used(payment["payment_id"])
+    finally:
+        chain.set_guard_paused(False)
+    assert provider.contract_refusal(SUPPLIER, 1) is None
+
+
+@KINDS
+def test_an_amount_is_refused_for_the_limit_it_breaks(chain, circle, kind):
+    from arc_payables.fake_circle import load_artifact
+
+    # The contract allows a limit per supplier below the one per payment.
+    limits = (100 * USDC_SCALE, 100 * USDC_SCALE, 60 * USDC_SCALE, 10**10)
+    roles = (chain.token_address, SIGNER.address, chain.pauser.address, chain.treasurer.address)
+    guard = chain.deploy(load_artifact("PaymentVault"), *roles, *limits)
+    provider = _provider(kind, chain, circle, guard=guard)
+    assert provider.contract_refusal(SUPPLIER, 60 * USDC_SCALE) is None
+    assert provider.contract_refusal(SUPPLIER, 60 * USDC_SCALE + 1) == "GUARD_PER_PAYMENT_CAP_EXCEEDED"
+    asked = []
+    provider.remaining_budget = lambda recipient: asked.append(recipient) or 50 * USDC_SCALE
+    assert provider.contract_refusal(SUPPLIER, 50 * USDC_SCALE) is None
+    assert provider.contract_refusal(SUPPLIER, 50 * USDC_SCALE + 1) == "GUARD_EPOCH_BUDGET_EXCEEDED"
+    asked.clear()
+    seen: dict = {}
+    answers = [provider.contract_refusal(SUPPLIER, units * USDC_SCALE, seen) for units in (50, 51, 40)]
+    assert (answers, len(asked)) == ([None, "GUARD_EPOCH_BUDGET_EXCEEDED", None], 1), "a plan asks once per supplier"
+
+
+@KINDS
+def test_an_address_without_a_contract_reads_as_unknown(chain, circle, kind):
+    """The node answers such a question with nothing. That is no limit of zero, and no reason for a server error."""
+    provider = _provider(kind, chain, circle, guard="0x" + "0e" * 20)
+    assert provider.guard_limits() is None
+    assert provider.guard_epoch_spent() is None
+    assert provider.remaining_budget(SUPPLIER) is None
+    assert provider.contract_refusal(SUPPLIER, USDC_SCALE) is None
+    assert provider.contract_paused() is False
 
 
 def test_the_wallet_key_alone_moves_nothing(chain):

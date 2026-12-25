@@ -30,7 +30,7 @@ from datetime import datetime
 from typing import Any
 
 from .domain import DecisionAction, utcnow
-from .service import APWorkflow, WorkflowError, intake_key
+from .service import CONTRACT_REFUSALS, APWorkflow, WorkflowError, intake_key
 
 MAX_ERROR_CHARS = 200
 """Errors go into a database column and a metric label, so they are truncated rather than trusted."""
@@ -647,6 +647,10 @@ def _autopay(workflow: APWorkflow, invoices, remaining: int) -> StepReport:
             if workflow.store.payments_stop() is not None:
                 step.detail["stopped_reason"] = "payments_stopped"
                 break
+            paused = getattr(workflow.payment_provider, "contract_paused", None)
+            if paused and paused():
+                step.detail["stopped_reason"] = "guard_paused"
+                break
             unresolved = [
                 invoice.id
                 for invoice, _state in workflow.store.list_invoices()
@@ -720,7 +724,9 @@ def _autopay(workflow: APWorkflow, invoices, remaining: int) -> StepReport:
                 reason="replan_before_next_payment",
             )
         except WorkflowError as exc:
-            step.failed += exc.code != "payments_stopped"  # The next round sees the stop and ends the step.
+            # The next round sees a stop and ends the step. A limit of the contract is no fault of this run.
+            waits = {"payments_stopped", *(code for code, _reason in CONTRACT_REFUSALS.values())}
+            step.failed += exc.code not in waits
             step.detail.setdefault("refusals", {})[exc.code] = step.detail.get("refusals", {}).get(exc.code, 0) + 1
             if plan_id:
                 # Recording failure is itself fail-closed; do not execute another plan without
@@ -795,7 +801,9 @@ def _observe(workflow: APWorkflow) -> StepReport:
     if hasattr(workflow.payment_provider, "guard_limits"):
         limits = workflow.payment_provider.guard_limits()
         if limits:
-            step.detail["guard"] = {key: round(value / 1_000_000, 6) for key, value in limits.items()}
+            step.detail["guard"] = {
+                key: round(value / 1_000_000, 6) if key.endswith("_cap") else value for key, value in limits.items()
+            }
     return step
 
 

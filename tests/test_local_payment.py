@@ -20,7 +20,7 @@ from arc_payables.mock_adapters import MockAccountingConnector
 from arc_payables.policy import DeterministicPolicy
 from arc_payables.security import EIP712PermitSigner
 from arc_payables.seed import APPROVED_WALLET, seed_demo
-from arc_payables.service import APWorkflow
+from arc_payables.service import APWorkflow, WorkflowError
 from arc_payables.settings import Settings
 from arc_payables.store import SQLiteEvidenceStore
 
@@ -315,6 +315,9 @@ def test_a_paused_guard_is_refused_before_anything_is_sent(tmp_path, chain):
             assert chain.erc20_balance(SUPPLIER) == before
             assert chain.guard_used(permit["payment_id"]) is False
             assert chain.epoch_spent() == spent_before
+            # The contract's own answer is named too, if the pause comes right after the app looked.
+            provider.guard_precondition_failure = lambda _permit: None
+            assert provider.submit_authorized(permit).failure_code == "GUARD_PAUSED"
         finally:
             chain.set_guard_paused(False)
         assert provider._guard_paused() is False
@@ -345,7 +348,7 @@ def _fresh_permit(chain) -> dict:
     }
 
 
-def test_on_chain_budget_refuses_a_payment_the_policy_approves(tmp_path):
+def test_on_chain_budget_refuses_a_payment_the_policy_approves(tmp_path, monkeypatch):
     """The policy allows 250 USDC; a 100 USDC contract cap refuses it, naming the cap."""
     with AnvilChain() as bounded:
         bounded.deploy_suite(
@@ -364,6 +367,14 @@ def test_on_chain_budget_refuses_a_payment_the_policy_approves(tmp_path):
             assert settings.max_invoice_usdc == Decimal("1000")
             before = bounded.erc20_balance(SUPPLIER)
 
+            with pytest.raises(WorkflowError) as refused:
+                workflow.submit_payment(invoice_id)
+            assert refused.value.code == "above_contract_limit"
+            assert store.get_payment(invoice_id) is None, "nothing is authorized, so nothing has to be retried"
+
+            # Without the app's questions, the contract itself still refuses it.
+            monkeypatch.setattr(provider, "contract_refusal", lambda _recipient, _units, _seen: None)
+            monkeypatch.setattr(provider, "guard_precondition_failure", lambda _permit: None)
             result = workflow.submit_payment(invoice_id)
 
             assert result["state"] == WorkflowState.FAILED.value

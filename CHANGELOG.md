@@ -129,6 +129,12 @@ a release renames that section to the new version.
 
 ### Fixed
 
+- With `PAYMENT_PROVIDER=circle`, the app now sees when the payment contract is paused and shows the contract's limits.
+  Before, it only did so with a local key.
+- A bill the contract would refuse, because it is paused or the amount is above its limits, is no longer authorized and
+  marked as failed. **Pay** says why. The pay order lists a bill above the limits under **Not payable now**, and
+  the automation pays the ones behind it. While the contract is paused, it waits.
+- Errors in the console are shown as a sentence, without a code like `payment_not_eligible:` in front.
 - With `PAYMENT_PROVIDER=local`, a network fee the node leaves out of its answer is now unknown instead of 0. The app
   asks again later, and ERPNext books the payment once the fee is known.
 - A paid bill that isn't booked because its network fee stays unknown is now listed under **Needs attention** and

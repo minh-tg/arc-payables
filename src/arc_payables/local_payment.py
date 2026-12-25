@@ -29,10 +29,10 @@ from dataclasses import replace
 from typing import Any
 
 import httpx
-from eth_abi import encode as abi_encode
 from eth_account import Account
 from eth_utils import keccak, to_checksum_address
 
+from .contract_reads import PaymentContractReads
 from .domain import (
     PAYMENTS_STOPPED,
     PaymentPermit,
@@ -47,11 +47,9 @@ from .evm import (
     OLD_CONTRACT,
     SIGNER_IS_THE_WALLET,
     TREASURER_IS_THE_WALLET,
-    decode_bool,
     decode_uint256,
     encode_balance_of,
     encode_permit_call,
-    encode_used,
     selector,
 )
 
@@ -64,6 +62,7 @@ GUARD_ERROR_CODES = {
     "InvalidRecipient()": "GUARD_INVALID_RECIPIENT",
     "InvalidPermit()": "GUARD_INVALID_PERMIT",
     "ExpiredPermit()": "PERMIT_EXPIRED",
+    "Paused()": "GUARD_PAUSED",
     "PaymentAlreadyUsed()": "ONCHAIN_PAYMENT_ALREADY_USED",
     "InvalidSignature()": "PERMIT_SIGNATURE_REJECTED",
     "PerPaymentCapExceeded()": "GUARD_PER_PAYMENT_CAP_EXCEEDED",
@@ -85,7 +84,7 @@ class LocalPaymentError(RuntimeError):
         super().__init__(message)
 
 
-class LocalKeyPaymentProvider:
+class LocalKeyPaymentProvider(PaymentContractReads):
     """`PaymentProvider` backed by a locally held payer key on the configured Arc network."""
 
     def __init__(self, settings, signer=None):
@@ -197,23 +196,6 @@ class LocalKeyPaymentProvider:
         # No independent screening integration is configured here either; fail closed to review.
         return ScreeningStatus.UNAVAILABLE
 
-    def remaining_budget(self, recipient: str) -> int | None:
-        """Budget the guard still allows this epoch, read from the chain.
-
-        Informational: the contract is the authority. Returns None when the guard predates
-        the budget feature rather than guessing a number.
-        """
-        try:
-            data = (
-                "0x"
-                + selector("remainingEpochBudget(address)").hex()
-                + abi_encode(["address"], [to_checksum_address(recipient)]).hex()
-            )
-            return decode_uint256(self._eth_call(self.guard_address, data))
-        except (LocalPaymentError, ValueError):
-            # No budget view on this guard: report nothing rather than guessing a number.
-            return None
-
     def inspect_payment(self, payment: dict) -> PaymentSubmission:
         """Resolve a payment that may or may not have landed, without sending anything."""
         self.assert_arc_network()
@@ -303,69 +285,18 @@ class LocalKeyPaymentProvider:
         return replace(settled, fee_units=sum(fees.values()), fee_breakdown=fees)
 
     def guard_precondition_failure(self, permit: PaymentPermit) -> str | None:
-        """Why the guard would refuse this permit, read from the chain; or None.
-
-        Each check mirrors something the contract enforces. None of them replace it: the
-        on-chain call is still the decision, and this only avoids paying gas to learn it.
-        """
-        if self._guard_paused():
-            return "GUARD_PAUSED"
+        """Why the contract would refuse this permit, read from the chain; or None."""
         if self._guard_used(permit.payment_id):
             return "ONCHAIN_PAYMENT_ALREADY_USED"
         if self._read_address("policySigner()").lower() != str(getattr(self.signer, "address", "")).lower():
             return "GUARD_POLICY_SIGNER_MISMATCH"
         if self._read_address("paymentToken()").lower() != self.token_address.lower():
             return "GUARD_TOKEN_MISMATCH"
-        latest = self._rpc("eth_getBlockByNumber", ["latest", False]) or {}
-        if int(latest.get("timestamp", "0x0"), 16) >= permit.expiry:
-            return "PERMIT_EXPIRED"
-        cap = self._read_uint("perPaymentCap()")
-        if cap and permit.amount_units > cap:
-            return "GUARD_PER_PAYMENT_CAP_EXCEEDED"
-        remaining = self.remaining_budget(permit.recipient)
-        if remaining is not None and permit.amount_units > remaining:
-            return "GUARD_EPOCH_BUDGET_EXCEEDED"
-        return None
-
-    def _guard_paused(self) -> bool:
-        return decode_bool(self._eth_call(self.guard_address, "0x" + selector("paused()").hex()))
-
-    def guard_epoch_spent(self) -> int | None:
-        """USDC units the guard has counted in the current epoch, read from the chain."""
-        try:
-            from eth_abi import encode as abi_encode
-
-            now = int(time.time())
-            epoch_data = "0x" + selector("epochAt(uint256)").hex() + abi_encode(["uint256"], [now]).hex()
-            epoch = decode_uint256(self._eth_call(self.guard_address, epoch_data))
-            spent_data = "0x" + selector("epochSpent(uint64)").hex() + abi_encode(["uint64"], [epoch]).hex()
-            return decode_uint256(self._eth_call(self.guard_address, spent_data))
-        except (LocalPaymentError, ValueError, TypeError):
-            return None
-
-    def guard_limits(self) -> dict[str, int] | None:
-        """The deployed guard's budgets, read from the chain; None if it cannot be read.
-
-        Exposed publicly so a preflight can refuse a payment the contract would reject, rather
-        than spending gas to discover it.
-        """
-        try:
-            return {
-                "per_payment_cap": self._read_uint("perPaymentCap()"),
-                "epoch_cap": self._read_uint("epochCap()"),
-                "recipient_epoch_cap": self._read_uint("recipientEpochCap()"),
-                "epoch_length": self._read_uint("epochLength()"),
-                "paused": 1 if self._guard_paused() else 0,
-            }
-        except LocalPaymentError:
-            return None
+        return super().guard_precondition_failure(permit)
 
     def _read_address(self, signature: str) -> str:
         result = self._eth_call(self.guard_address, "0x" + selector(signature).hex())
         return to_checksum_address("0x" + result[-40:])
-
-    def _read_uint(self, signature: str) -> int:
-        return decode_uint256(self._eth_call(self.guard_address, "0x" + selector(signature).hex()))
 
     # -- internals -----------------------------------------------------------------------
 
@@ -399,9 +330,6 @@ class LocalKeyPaymentProvider:
         if "revert" in message.lower() or data:
             return "GUARD_CALL_REVERTED"
         return None
-
-    def _guard_used(self, payment_id: str, guard: str | None = None) -> bool:
-        return decode_bool(self._eth_call(guard or self.guard_address, encode_used(payment_id)))
 
     def _fee_fields(self) -> dict:
         latest = self._rpc("eth_getBlockByNumber", ["latest", False]) or {}

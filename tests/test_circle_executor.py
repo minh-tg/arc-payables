@@ -37,7 +37,7 @@ from arc_payables.mock_adapters import MockAccountingConnector
 from arc_payables.policy import DeterministicPolicy
 from arc_payables.security import EIP712PermitSigner
 from arc_payables.seed import seed_demo
-from arc_payables.service import APWorkflow
+from arc_payables.service import APWorkflow, WorkflowError
 from arc_payables.settings import Settings
 from arc_payables.store import SQLiteEvidenceStore
 
@@ -311,7 +311,7 @@ def test_insufficient_balance_fails_without_submitting(tmp_path, chain, circle):
         chain.fund_payments(5_000 * USDC_SCALE)
 
 
-def test_on_chain_budget_cannot_be_exceeded_by_the_backend(tmp_path):
+def test_on_chain_budget_cannot_be_exceeded_by_the_backend(tmp_path, monkeypatch):
     """The backend's own policy allows this payment; the contract's budget refuses it.
 
     The invoice is 250 USDC and the policy's automatic limit is 1,000 USDC, so nothing in
@@ -336,9 +336,15 @@ def test_on_chain_budget_cannot_be_exceeded_by_the_backend(tmp_path):
             assert evaluated["state"] == WorkflowState.ELIGIBLE.value
             assert settings.max_invoice_usdc == Decimal("1000")
 
-            result = workflow.submit_payment(invoice_id)
+            with pytest.raises(WorkflowError) as refused:
+                workflow.submit_payment(invoice_id)
+            assert refused.value.code == "above_contract_limit"
+            assert store.get_payment(invoice_id) is None, "nothing is authorized, so nothing has to be retried"
 
-            # The on-chain cap wins: refused, unpaid, and the budget is untouched.
+            # A backend that doesn't ask first: the on-chain cap wins, unpaid, and the budget is untouched.
+            monkeypatch.setattr(provider, "contract_refusal", lambda _recipient, _units, _seen: None)
+            monkeypatch.setattr(provider, "guard_precondition_failure", lambda _permit: None)
+            result = workflow.submit_payment(invoice_id)
             assert result["state"] == WorkflowState.FAILED.value
             assert result["payment"]["confirmation_status"] == "FAILED"
             assert result["payment"]["failure_code"].startswith("CIRCLE_")
@@ -348,6 +354,44 @@ def test_on_chain_budget_cannot_be_exceeded_by_the_backend(tmp_path):
             assert store.get_payment(invoice_id)["confirmation_status"] == "FAILED"
         finally:
             api.stop()
+
+
+def test_a_paused_contract_is_shown_and_nothing_is_tried(tmp_path, chain, circle):
+    from fastapi.testclient import TestClient
+
+    from arc_payables import worker
+
+    settings, store, provider, workflow, invoice_id, _ = _workflow(
+        tmp_path, chain, circle, api_key="test-api-key", auth_mode="testnet_tokens"
+    )
+    app = create_app(settings=settings, store=store, accounting=workflow.accounting, payment_provider=provider)
+    headers = {"X-API-Key": "test-api-key"}
+    with TestClient(app) as client:
+        codes = lambda: {item["code"] for item in client.get("/attention", headers=headers).json()["items"]}  # noqa: E731
+        paused = lambda: client.get("/setup", headers=headers).json()["guard"]["contract_paused"]  # noqa: E731
+        caps = client.get("/forecast", headers=headers).json()["guard_caps_usdc"]
+        assert (caps["per_payment"], caps["epoch"], caps["recipient_epoch"]) == (1_000, 10_000, 5_000)
+        assert ("guard_paused" in codes(), paused()) == (False, False)
+        workflow.evaluate(invoice_id)
+
+        chain.set_guard_paused(True)
+        try:
+            assert ("guard_paused" in codes(), paused()) == (True, True)
+            answer = client.post(f"/invoices/{invoice_id}/payment", headers=headers)
+            assert (answer.status_code, answer.json()["error"]["code"]) == (409, "guard_paused")
+
+            report = worker.run_pass(workflow, autopay=True)
+            step = next(step for step in report.steps if step.name == "autopay")
+            assert (step.ok, step.acted, step.detail["stopped_reason"]) == (True, 0, "guard_paused")
+            observed = next(step for step in report.steps if step.name == "observe").detail["guard"]
+            assert (observed["paused"], observed["per_payment_cap"]) == (1, 1_000)
+            assert store.get_payment(invoice_id) is None
+            assert not circle.state.transactions
+        finally:
+            chain.set_guard_paused(False)
+
+        # Nobody has to clear a failed payment first.
+        assert workflow.submit_payment(invoice_id)["payment"]["confirmation_status"] == "CONFIRMED"
 
 
 def test_an_abandoned_chain_does_not_leave_an_evm_behind():
