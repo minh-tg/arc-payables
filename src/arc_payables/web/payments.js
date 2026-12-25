@@ -423,7 +423,7 @@ async function renderPayments(root, [reference] = []) {
     panel(
       'All payments',
       ...((log.payments || []).length
-        ? [h('p', { class: 'muted' }, 'Includes failed payments.'), filterHost, tableHost]
+        ? [h('p', { class: 'muted' }, log.count > log.payments.length ? `Shows ${log.payments.length} of ${log.count} payments, open and failed ones first.` : 'Includes failed payments.'), filterHost, tableHost]
         : [h('p', { class: 'muted' }, 'No payments yet.')]),
     ),
   );

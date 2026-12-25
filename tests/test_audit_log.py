@@ -348,6 +348,34 @@ def test_the_paid_total_leaves_out_money_that_did_not_go_out_for_sure(runtime, s
     assert Decimal(list_payments(runtime["workflow"])["totals"]["value_usdc"]) > Decimal(paid)
 
 
+def test_an_open_payment_is_never_the_one_that_is_cut_off(runtime):
+    _settle(runtime, runtime["legitimate_id"])
+    others = [_extra_eligible_invoice(runtime, f"PINV-MANY-{number}") for number in range(3)]
+    for invoice_id in others:
+        _settle(runtime, invoice_id)
+    unclear, failed = others[0], others[1]
+    no_date = {"settled_at": None, "erp_status": "PENDING"}
+    _set_payment(
+        runtime, unclear, {**no_date, "confirmation_status": "UNCERTAIN"}, WorkflowState.NEEDS_RECONCILIATION.value
+    )
+    _set_payment(runtime, failed, {**no_date, "confirmation_status": "FAILED"}, WorkflowState.FAILED.value)
+
+    log = list_payments(runtime["workflow"], limit=2, open_first=True)
+    assert [row["invoice_id"] for row in log["payments"]] == [unclear, failed]
+    assert (log["count"], log["shown"], log["totals"]["unconfirmed"]) == (4, 2, 1)
+    # The console reads this route.
+    served = _client(runtime).get("/payments", headers={"X-API-Key": "log-key"}).json()
+    assert [row["invoice_id"] for row in served["payments"]][:2] == [unclear, failed]
+    dates = [row["settled_at"] for row in served["payments"][2:]]
+    assert dates == sorted(dates, reverse=True)
+
+
+def test_the_log_counts_a_payment_that_is_on_its_way(runtime):
+    _settle(runtime, runtime["legitimate_id"])
+    _set_payment(runtime, runtime["legitimate_id"], {"confirmation_status": "SUBMITTING"}, "SUBMITTED")
+    assert list_payments(runtime["workflow"])["totals"]["in_flight"] == 1
+
+
 def test_the_log_totals_a_fractional_amount_exactly(runtime):
     """A nano payment is the case that broke the first version: a total summed from rendered strings."""
     from datetime import date, timedelta

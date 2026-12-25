@@ -6,8 +6,11 @@
 
 import { api, badge, concept, explain, formatTimestamp, h, humanizeCode, lede, nextStep, panel, plainWords, registerView, sectionHeading, statGrid, stateTone, table } from './app.js';
 
-// Everything that has not ended yet: sent, unclear, or paid without a booking.
-const OPEN_OUTCOMES = ['in_flight', 'unconfirmed', 'settled_not_recorded'];
+// Everything that has not ended yet: sent, unclear, or paid without a booking. Counted by the server over all
+// payments, because this page lists only some of them.
+export function openPayments(totals) {
+  return (totals.in_flight ?? 0) + (totals.unconfirmed ?? 0) + (totals.settled_not_recorded ?? 0);
+}
 
 // The server compares signatures only when a signing key is configured, and says so in its report.
 export function signatureNote(result) {
@@ -89,11 +92,11 @@ async function renderAudit(root) {
   );
 
   const totals = log.totals || {};
-  const broken = payments.filter((row) => row.outcome && OPEN_OUTCOMES.includes(row.outcome.code)).length;
+  const broken = openPayments(totals);
   root.append(
     statGrid([
       { label: 'Paid and booked', value: String(totals.settled ?? 0), icon: 'fileText' },
-      { label: 'Payments listed', value: String(payments.length), icon: 'shield' },
+      { label: 'Payments listed', value: String(payments.length), icon: 'shield', note: log.count > payments.length ? `Of ${log.count}, open ones first` : null },
       {
         label: 'Still open',
         value: String(broken),

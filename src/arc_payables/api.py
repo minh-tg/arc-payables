@@ -997,12 +997,14 @@ def create_app(
 
     @app.get("/payments", tags=["audit"], dependencies=[Depends(require_api_key)])
     def list_payments_endpoint(confirmation: str | None = None, ledger: str | None = None) -> dict[str, Any]:
-        """Every payment the agent authorized, newest first, with what became of each one.
+        """Every payment the agent authorized, with what became of each one. Open ones come first, then the failed
+        ones nobody has paid again, then the rest, newest first. `count` says how many there are, `shown` how many
+        of them are in `payments`.
 
         The settlement log. A payment that failed is in here too, with the reason, because a log
         that only records successes cannot answer the question an operator actually has.
         """
-        return list_payments(workflow, confirmation=confirmation, ledger=ledger)
+        return list_payments(workflow, confirmation=confirmation, ledger=ledger, open_first=True)
 
     @app.get("/payments/export", tags=["audit"], dependencies=[Depends(require_api_key)])
     def export_payments(confirmation: str | None = None, ledger: str | None = None) -> Response:
