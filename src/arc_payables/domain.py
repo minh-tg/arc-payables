@@ -184,6 +184,16 @@ class ScreeningStatus(StrEnum):
     INCONCLUSIVE = "INCONCLUSIVE"
 
 
+#: The contract address in the permit of every simulated payment. No contract can be there: it is a built-in address.
+SIMULATED_GUARD = "0x0000000000000000000000000000000000000002"
+
+
+def is_simulated(payment: dict | None) -> bool:
+    """Whether this payment was simulated. The settings can't tell: they may have changed since it was made."""
+    permit = (payment or {}).get("permit") or {}
+    return str(permit.get("guard_address") or "").lower() == SIMULATED_GUARD
+
+
 #: A provider answers NOT_FOUND with this when `may_send` said no right before the payment itself.
 PAYMENTS_STOPPED = "PAYMENTS_STOPPED"
 

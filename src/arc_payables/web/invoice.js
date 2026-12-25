@@ -270,7 +270,7 @@ async function renderInvoice(root, [invoiceId]) {
     h('div', {},
       h('div', { class: 'invoice-summary-title' }, h('h2', { class: 'section-title' }, supplier?.name || invoice.supplier_id), badge(stateLabel(detail.state, detail.payment), stateTone(detail.state))),
       h('p', { class: 'muted' }, `${invoice.invoice_number} · due ${formatDate(invoice.due_date)}`),
-      plainWords('states', detail.state)),
+      plainWords('states', detail.state, detail.payment?.simulated)),
     h('div', { class: 'invoice-amount' }, formatAmount(invoice.amount), h('span', { class: 'muted' }, ' USDC')),
   ));
   const stages = h('ol', { class: 'payment-stages', 'aria-label': 'Payment progress' },
@@ -473,7 +473,7 @@ async function renderInvoice(root, [invoiceId]) {
   if (detail.payment) root.append(panel('Payment',
     h('dl', { class: 'facts' }, h('dt', {}, 'Status'), h('dd', {},
       detail.payment.confirmation_status ? badge(detail.payment.confirmation_status, stateTone(detail.payment.confirmation_status)) : '—',
-      setup?.deployment?.payment_provider === 'mock' ? badge('Simulated', 'warn') : null,
+      detail.payment.simulated ? badge('Simulated', 'warn') : null,
     ),
       h('dt', {}, detail.payment.confirmation_status === 'CONFIRMED' ? 'Paid to' : detail.payment.state === 'FAILED' ? 'Tried to pay' : 'Sending to'), h('dd', { class: 'mono' }, detail.payment.recipient || '—'),
       h('dt', {}, 'Transaction'), h('dd', {}, detail.payment.transaction_hash || '—'), h('dt', {}, 'Booking entry'), h('dd', {}, detail.payment.erp_entry_id || 'Not booked yet'),

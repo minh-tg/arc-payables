@@ -31,6 +31,7 @@ from arc_payables.audit_log import (
     verify_payment,
 )
 from arc_payables.domain import PaymentStatus, PaymentSubmission, WorkflowState
+from arc_payables.dossier import build_document
 from arc_payables.settings import Settings
 
 
@@ -168,20 +169,28 @@ def test_attention_payment_rows_include_the_simulated_flag(runtime):
     assert row["simulated"] is True
 
 
-def test_a_live_settlement_keeps_its_explorer_link(runtime):
+def _marks(runtime) -> list[tuple[bool, bool]]:
+    """Whether each place calls the payment simulated, and whether it links to a transaction."""
+    workflow, invoice_id = runtime["workflow"], runtime["legitimate_id"]
+    report = payment_report(workflow, invoice_id)["settlement"]
+    row = next(item for item in list_payments(workflow)["payments"] if item["invoice_id"] == invoice_id)
+    marks = [(place["simulated"], bool(place["explorer_url"])) for place in (report, row)]
+    invoice = workflow.get_invoice(invoice_id)["payment"]["simulated"]
+    dossier = build_document(workflow.store, workflow.store.get_invoice(invoice_id))["payment"]
+    return [*marks, (invoice, not invoice), (dossier["simulated"], bool(dossier["network"]))]
+
+
+@pytest.mark.parametrize("provider", ["mock", "local", "circle"])
+def test_a_payment_stays_what_it_was_when_the_settings_change(runtime, provider):
+    """A test database can be opened with another payment provider later. Old payments must not change with it."""
     _settle(runtime, runtime["legitimate_id"])
-    runtime["workflow"].settings.payment_provider = "local"
+    runtime["workflow"].settings.payment_provider = provider
+    assert _marks(runtime) == [(True, False)] * 4
 
-    report = payment_report(runtime["workflow"], runtime["legitimate_id"])
-    assert report["settlement"]["simulated"] is False
-    assert report["settlement"]["explorer_url"].endswith(report["settlement"]["transaction_hash"])
-
-    row = next(
-        item
-        for item in list_payments(runtime["workflow"])["payments"]
-        if item["invoice_id"] == runtime["legitimate_id"]
-    )
-    assert row["simulated"] is False and row["explorer_url"].endswith(row["transaction_hash"])
+    permit = runtime["store"].get_payment(runtime["legitimate_id"])["permit"]
+    real = {**permit, "guard_address": "0x6200109Fc1cf41Ff68Fbd7B01A71cfc68FC5b951"}
+    _set_payment(runtime, runtime["legitimate_id"], {"permit": real}, WorkflowState.ERP_RECORDED.value)
+    assert _marks(runtime) == [(False, True)] * 4
 
 
 def test_money_that_moved_without_a_ledger_entry_is_not_reported_as_success(runtime):

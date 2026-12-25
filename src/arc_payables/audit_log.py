@@ -20,7 +20,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from .domain import explorer_tx_url, units_to_usdc
+from .domain import explorer_tx_url, is_simulated, units_to_usdc
 
 MAX_ROWS = 200
 
@@ -99,7 +99,8 @@ def _outcome(payment: dict | None, state: str | None) -> dict[str, Any]:
     }
 
 
-def _row(invoice: Any, state: str, payment: dict | None, *, simulated: bool = False) -> dict[str, Any]:
+def _row(invoice: Any, state: str, payment: dict | None) -> dict[str, Any]:
+    simulated = is_simulated(payment)
     permit = (payment or {}).get("permit") or {}
     transaction_hash = (payment or {}).get("transaction_hash")
     return {
@@ -142,7 +143,6 @@ def list_payments(
     A payment has no date before it is confirmed, so by date the open ones come last, and the limit cuts them
     off first. `open_first` puts them on top, then the failed ones that nobody has paid again.
     """
-    simulated = workflow.settings.payment_provider == "mock"
     rows: list[dict[str, Any]] = []
 
     def wanted(row: dict[str, Any]) -> bool:
@@ -156,9 +156,9 @@ def list_payments(
             continue
         # The live attempt and the ones it replaced are filtered separately, so a failure a later
         # attempt superseded still appears when the log is filtered for failures.
-        candidates = [{**_row(invoice, state, payment, simulated=simulated), "replaced": False}]
+        candidates = [{**_row(invoice, state, payment), "replaced": False}]
         candidates += [
-            {**_row(invoice, attempt.get("state") or "FAILED", attempt, simulated=simulated), "replaced": True}
+            {**_row(invoice, attempt.get("state") or "FAILED", attempt), "replaced": True}
             for attempt in workflow.store.payment_attempts(invoice.id)
         ]
         rows.extend(row for row in candidates if wanted(row))
@@ -235,7 +235,7 @@ def _match(workflow: Any, reference: str) -> tuple[Any, str, dict | None, str]:
 def payment_report(workflow: Any, reference: str) -> dict[str, Any]:
     """Everything recorded about one payment, in the order a reviewer asks for it."""
     invoice, state, payment, matched_by = _match(workflow, reference)
-    simulated = workflow.settings.payment_provider == "mock"
+    simulated = is_simulated(payment)
     detail = workflow.get_invoice(invoice.id)
     events = workflow.store.events(invoice.id)
     audit = workflow.store.verify_audit_chain()

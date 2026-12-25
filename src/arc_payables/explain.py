@@ -18,9 +18,12 @@ from __future__ import annotations
 
 from typing import Any
 
+#: Added to words that say a payment went through, for a simulated payment and no other.
+SIMULATED_NOTE = "The payment was simulated, so no money moved."
 
-def _row(plain: str, action: str | None = None) -> dict[str, Any]:
-    return {"plain": plain, "action": action}
+
+def _row(plain: str, action: str | None = None, simulated: str | None = None) -> dict[str, Any]:
+    return {"plain": plain, "action": action, "simulated": simulated}
 
 
 #: Every workflow state an invoice can be in.
@@ -35,9 +38,9 @@ STATES: dict[str, dict[str, Any]] = {
     "ESCALATED": _row("One or more checks need a person.", "Open the invoice. It shows the next step."),
     "AUTHORIZED": _row("Cleared for payment, but not sent yet."),
     "SUBMITTED": _row("Sent. Waiting for confirmation."),
-    "CONFIRMED": _row("The payment is confirmed."),
+    "CONFIRMED": _row("The payment is confirmed.", simulated=SIMULATED_NOTE),
     "ERP_PENDING": _row("The supplier is paid. The payment is not in the accounting system yet."),
-    "ERP_RECORDED": _row("The supplier is paid and the payment is in the accounting system."),
+    "ERP_RECORDED": _row("The supplier is paid and the payment is in the accounting system.", simulated=SIMULATED_NOTE),
     "FAILED": _row(
         "The payment failed. It is not tried again automatically.", "Read the error, fix the cause, and pay again."
     ),
@@ -247,7 +250,7 @@ ATTENTION: dict[str, dict[str, Any]] = {
 
 #: Every payment outcome the audit report can carry.
 OUTCOMES: dict[str, dict[str, Any]] = {
-    "settled_and_recorded": _row("Paid and in the accounting system."),
+    "settled_and_recorded": _row("Paid and in the accounting system.", simulated=SIMULATED_NOTE),
     "settled_not_recorded": _row(
         "Paid, but not in the accounting system yet.",
         "Open the payment, read the error, and book it again. This never pays twice.",
@@ -264,7 +267,7 @@ OUTCOMES: dict[str, dict[str, Any]] = {
 
 #: Every settlement confirmation status the payment row can carry.
 CONFIRMATIONS: dict[str, dict[str, Any]] = {
-    "CONFIRMED": _row("The payment provider confirmed the payment."),
+    "CONFIRMED": _row("The payment provider confirmed the payment.", simulated=SIMULATED_NOTE),
     "PENDING": _row("Waiting for the payment provider to confirm it."),
     "UNCERTAIN": _row(
         "It is not clear whether the money was sent.",
@@ -456,28 +459,6 @@ PUBLISHED: tuple[str, ...] = (
     "CONCEPTS",
     "AUDIT",
 )
-
-
-#: Words that say a payment went through. With simulated payments they get SIMULATED_NOTE, and only then: after a real
-#: payment it would read as if nothing was paid.
-SAYS_PAID = {
-    ("STATES", "CONFIRMED"),
-    ("STATES", "ERP_RECORDED"),
-    ("OUTCOMES", "settled_and_recorded"),
-    ("CONFIRMATIONS", "CONFIRMED"),
-}
-SIMULATED_NOTE = "The payment was simulated, so no money moved."
-
-
-def published(*, simulated: bool) -> dict[str, dict[str, dict[str, Any]]]:
-    """Every published table, the way the console reads it."""
-    tables: dict[str, dict[str, dict[str, Any]]] = {}
-    for name in PUBLISHED:
-        rows = tables[name.lower()] = {}
-        for code, row in globals()[name].items():
-            note = f" {SIMULATED_NOTE}" if simulated and (name, code) in SAYS_PAID else ""
-            rows[code] = {"plain": row["plain"] + note, "action": row.get("action")}
-    return tables
 
 
 def look_up(table: dict[str, dict[str, Any]], code: str) -> dict[str, Any]:

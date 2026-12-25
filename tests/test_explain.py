@@ -11,8 +11,6 @@ import glob
 import pathlib
 import re
 
-import pytest
-
 from arc_payables import explain as e
 
 
@@ -196,31 +194,20 @@ def test_a_failing_check_keeps_its_reason_beside_the_plain_words():
     assert explained["code"] == "cash_reserve"
 
 
-PAID_WORDS = [
-    ("states", "CONFIRMED"),
-    ("states", "ERP_RECORDED"),
-    ("outcomes", "settled_and_recorded"),
-    ("confirmations", "CONFIRMED"),
-]
-
-
-@pytest.mark.parametrize("provider", ["mock", "local", "circle"])
-def test_only_a_simulated_payment_is_said_to_move_no_money(tmp_path, provider):
-    """After a real payment, "no money moved" would read as if the supplier was not paid."""
-    from fastapi.testclient import TestClient
-
-    from arc_payables.api import create_app
-    from arc_payables.settings import Settings
-
-    settings = Settings(_env_file=None, payment_provider=provider, database_path=str(tmp_path / "words.sqlite3"))
-    tables = TestClient(create_app(settings=settings)).get("/explanations.json").json()
-    for table, code in PAID_WORDS:
-        text = tables[table][code]["plain"].lower()
-        assert ("no money moved" in text) is (provider == "mock"), (table, code, text)
-        assert "simulated" not in text or provider == "mock"
-        assert "paid on chain" not in text and "chain accepted" not in text
-    said = [code for rows in tables.values() for code, row in rows.items() if "no money moved" in row["plain"]]
-    assert len(said) == (len(PAID_WORDS) if provider == "mock" else 0)
+def test_only_words_about_a_finished_payment_have_a_note_for_simulated_ones():
+    """The note is kept apart: added to a real payment, it would read as if the supplier was not paid."""
+    noted = {(name, code) for name in e.PUBLISHED for code, row in getattr(e, name).items() if row.get("simulated")}
+    assert noted == {
+        ("STATES", "CONFIRMED"),
+        ("STATES", "ERP_RECORDED"),
+        ("OUTCOMES", "settled_and_recorded"),
+        ("CONFIRMATIONS", "CONFIRMED"),
+    }
+    for name, code in noted:
+        row = getattr(e, name)[code]
+        assert row["simulated"] == "The payment was simulated, so no money moved."
+        text = row["plain"].lower()
+        assert not any(words in text for words in ("simulated", "no money", "paid on chain", "chain accepted"))
 
 
 def test_inflight_words_describe_provider_confirmation_not_assumed_chain_activity():

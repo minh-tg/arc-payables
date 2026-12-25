@@ -117,8 +117,8 @@ def test_the_settlement_log_links_each_payment_to_its_own_network(runtime):
     invoice_id = runtime["legitimate_id"]
     runtime["workflow"].evaluate(invoice_id)
     runtime["workflow"].submit_payment(invoice_id)
-    runtime["workflow"].settings.payment_provider = "local"  # treat the record as a real settlement
     payment = runtime["store"].get_payment(invoice_id)
+    payment["permit"]["guard_address"] = "0x" + "33" * 20  # A real contract, so this is no simulated payment.
     from arc_payables.audit_log import list_payments, payment_report
 
     for chain_id, explorer in ((5_042, "https://explorer.arc.io"), (5_042_002, "https://testnet.arcscan.app")):

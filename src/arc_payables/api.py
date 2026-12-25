@@ -502,7 +502,7 @@ def create_app(
         """
         from . import explain as plain_words
 
-        return JSONResponse(plain_words.published(simulated=settings.payment_provider == "mock"))
+        return JSONResponse({name.lower(): getattr(plain_words, name) for name in plain_words.PUBLISHED})
 
     @app.get("/ready", tags=["health"])
     def ready() -> dict[str, Any]:
@@ -559,12 +559,7 @@ def create_app(
         """
         from .cases import add_case_summaries
 
-        result = add_case_summaries(workflow, build_attention(workflow))
-        simulated = settings.payment_provider == "mock"
-        for item in result.get("items", []):
-            for payment in item.get("detail", {}).get("payments", []):
-                payment["simulated"] = simulated
-        return result
+        return add_case_summaries(workflow, build_attention(workflow))
 
     def signed_in(request: Request) -> dict[str, Any] | None:
         """Who sent this request, for the history. A shared token names nobody."""

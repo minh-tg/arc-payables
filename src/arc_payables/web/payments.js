@@ -153,7 +153,7 @@ function reportPanels(report) {
     panel(
       'Result',
       h('p', {}, outcomeBadge(report.outcome)),
-      plainWords('outcomes', report.outcome.code),
+      plainWords('outcomes', report.outcome.code, settlement.simulated),
       report.outcome.reason ? h('p', { class: 'muted' }, `Reason: ${report.outcome.reason}`) : null,
       h(
         'dl',
@@ -182,7 +182,7 @@ function reportPanels(report) {
         h('dd', {},
           settlement.confirmation_status ? badge(settlement.confirmation_status, stateTone(settlement.confirmation_status)) : '—',
           settlement.simulated ? badge('Simulated', 'warn') : null,
-          plainWords('confirmations', settlement.confirmation_status),
+          plainWords('confirmations', settlement.confirmation_status, settlement.simulated),
         ),
         h('dt', {}, concept('network_fee', 'Network fee')),
         h('dd', {}, money(settlement.fee_usdc)),
