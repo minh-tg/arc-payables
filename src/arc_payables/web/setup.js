@@ -39,15 +39,13 @@ async function renderSetup(root) {
         {},
         data.ready
           ? badge('Nothing is missing', 'good')
-          : badge(`${data.missing.length} setting(s) missing`, 'bad'),
+          : badge(`${data.missing.length} ${data.missing.length === 1 ? 'setting' : 'settings'} missing`, 'bad'),
       ),
       h(
         'dl',
         { class: 'facts' },
-        h('dt', {}, 'Missing'),
-        h('dd', {}, data.missing.join(', ') || 'none'),
-        h('dt', {}, 'Still an example value'),
-        h('dd', {}, data.demo_defaults.join(', ') || 'none'),
+        data.missing.length ? [h('dt', {}, 'Missing'), h('dd', {}, data.missing.join(', '))] : null,
+        data.demo_defaults.length ? [h('dt', {}, 'Still an example value'), h('dd', {}, data.demo_defaults.join(', '))] : null,
       ),
       h(
         'p',
@@ -76,7 +74,8 @@ async function renderSetup(root) {
     const settled = group.complete && !group.requirements.some((item) => ['demo_default', 'off'].includes(item.state)) && !(live && standIn);
     root.append(
       (settled ? collapsible : panel)(
-        h('span', {}, `${group.name} `, group.complete ? badge('complete', 'good') : badge('incomplete', 'warn')),
+        // Only a group that needs something gets a badge.
+        group.complete ? group.name : h('span', {}, `${group.name} `, badge('incomplete', 'warn')),
         h('p', { class: 'muted' }, group.summary),
         table(['Setting', 'State', 'Value', 'Without it'], rows),
       ),

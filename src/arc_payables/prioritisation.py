@@ -335,7 +335,7 @@ class PaymentPrioritiser:
                     else ""
                 )
                 + "Critical suppliers come first, then expiring discounts, overdue invoices, invoices due soon, and smaller "
-                "amounts. The reserve is never planned."
+                "amounts. The reserve is left alone."
             ),
             deliberations=tuple(deliberations),
             input_digest=inputs,

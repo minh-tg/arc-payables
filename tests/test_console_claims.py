@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -217,3 +218,105 @@ assert.equal(reviewProgress(detail(2, ['dana']), 'kim').mine, false);
 assert.equal(reviewProgress(detail(2, ['dana'])).mine, false, 'shared keys do not say who is at the screen');
 """,
     )
+
+
+def test_the_overview_does_not_say_that_unchecked_invoices_passed(tmp_path):
+    """The amount comes from a trial run of the checks. The invoice list still shows those invoices as new."""
+    _run(
+        tmp_path,
+        """
+globalThis.document.getElementById = () => null;
+globalThis.document.createElementNS = (_, tag) => new El(tag);
+globalThis.document.body = new El('body');
+El.prototype.querySelectorAll = () => [];
+const answers = {
+  '/attention': {items: [], critical: 0, warning: 0},
+  '/plan': {planned_spend_usdc: '250', spendable_usdc: '3000'},
+};
+globalThis.fetch = async (url) => {
+  const body = Object.entries(answers).find(([path]) => String(url).endsWith(path));
+  return {ok: Boolean(body), status: body ? 200 : 404, headers: {get: () => null}, text: async () => JSON.stringify(body?.[1] ?? {})};
+};
+const { renderOverview } = await import('./overview.js');
+const root = new El('main');
+await renderOverview(root);
+const shown = text(root);
+assert.match(shown, /Can be paid .*Would pass the checks/);
+assert.doesNotMatch(shown, /Passed all checks|Ready to pay/);
+assert.match(shown, /Needs attention .*Nothing to do/);
+assert.doesNotMatch(shown, /0 critical/);
+const card = async () => {
+  const page = new El('main');
+  await renderOverview(page);
+  return text(page);
+};
+answers['/attention'].items = [{code: 'payments_stopped', severity: 'warning', summary: 'All payments are stopped.'}];
+assert.match(await card(), /Can be paid .*Payments are stopped .*Due in 30 days/);
+assert.doesNotMatch(await card(), /Would pass the checks/);
+answers['/attention'].items = [];
+answers['/plan'].planned_spend_usdc = '0';
+assert.match(await card(), /No open invoices .*Due in 30 days/);
+answers['/plan'].excluded = [{invoice_id: 'held'}];
+assert.match(await card(), /No open invoice can be paid yet .*Due in 30 days/);
+""",
+    )
+
+
+def test_the_demo_guide_stays_open_until_every_step_is_done(tmp_path):
+    _run(
+        tmp_path,
+        """
+const app = await import('./app.js');
+const { demoJourney } = await import('./journey.js');
+const failed = {policy_checks: [{passed: false, overridable: false}]};
+const good = (state, decision) => ({invoice: {id: 'demo-invoice-legitimate'}, state, decision});
+const bad = (decision) => ({invoice: {id: 'demo-invoice-suspicious'}, state: 'ESCALATED', decision});
+const guide = (...rows) => demoJourney(rows, {demo_available: true, mode: 'demo'});
+const paid = good('ERP_RECORDED', {policy_checks: []});
+assert.ok('open' in guide(good('RECEIVED', null), bad(null)).attributes);
+assert.ok('open' in guide(paid, bad(null)).attributes, 'paying the good invoice hid the bad one');
+assert.ok('open' in guide(paid, bad(failed)).attributes, 'the history step is still open');
+globalThis.sessionStorage = { getItem: (key) => (key === 'demo_audit_verified' ? 'true' : '') };
+const finished = guide(paid, bad(failed));
+assert.ok(!('open' in finished.attributes));
+assert.match(text(finished), /All four steps are done/);
+""",
+    )
+
+
+def test_every_reason_for_a_new_pay_plan_has_words(tmp_path):
+    """The codes in worker.py used to be printed as they are."""
+    codes = sorted(set(re.findall(r'reason="([a-z_]+)"', (WEB.parent / "worker.py").read_text())))
+    assert "replan_before_next_payment" in codes
+    _run(
+        tmp_path,
+        """
+const { humanizeCode, planResult, orderedBy } = await import('./app.js');
+for (const code of CODES) {
+  const guessed = code.replaceAll('_', ' ');
+  assert.notEqual(humanizeCode(code).toLowerCase(), guessed, code);
+}
+assert.deepEqual(planResult('executed', 'replan_before_next_payment'), {label: 'Tried to pay', tone: '', why: ''});
+assert.equal(planResult('deferred', 'action_budget_exhausted').why, 'The rest waits for the next run');
+assert.equal(orderedBy('heuristics'), 'Fixed rules');
+""".replace("CODES", json.dumps(codes)),
+    )
+
+
+def test_payments_in_a_run_do_not_push_out_the_reason_for_a_new_plan(tmp_path):
+    _run(
+        tmp_path,
+        """
+const { stepNotes } = await import('./worker.js');
+const paid = {status: 'executed', reason: 'replan_before_next_payment'};
+const again = {status: 'invalidated', reason: 'prepayment_evidence_changed'};
+assert.deepEqual(stepNotes({detail: {plans: [paid, paid, paid, again]}}), ['Planned again: Something changed just before paying']);
+assert.deepEqual(stepNotes({detail: {plans: [paid, paid, paid, {status: 'empty', reason: 'no_payable_candidates'}]}}), []);
+assert.equal(stepNotes({detail: {plans: [again, again, again, again]}}).at(-1), 'See Invoices for more.');
+""",
+    )
+
+
+def test_the_console_has_an_icon():
+    link = re.search(r'<link rel="icon" href="([^"]+)"', (WEB / "index.html").read_text())
+    assert link and (WEB / link[1]).read_text().startswith("<svg")

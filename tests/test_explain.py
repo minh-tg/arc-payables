@@ -205,8 +205,7 @@ def test_recorded_settlement_words_do_not_invent_mock_chain_transfers():
         text = row["plain"].lower()
         assert "paid on chain" not in text
         assert "chain accepted" not in text
-        assert "mock mode" in text
-        assert "simulat" in text or "no on-chain" in text
+        assert "with simulated payments, no money moved" in text
 
 
 def test_inflight_words_describe_provider_confirmation_not_assumed_chain_activity():
@@ -219,7 +218,7 @@ def test_inflight_words_describe_provider_confirmation_not_assumed_chain_activit
 def test_testnet_words_distinguish_live_testnet_runs_from_offchain_mock_mode():
     text = e.CONCEPTS["testnet"]["plain"].lower()
     assert "worth nothing" in text
-    assert "in mock mode nothing is sent at all" in text
+    assert "with simulated payments nothing is sent at all" in text
 
 
 def _two_way_codes() -> set[str]:

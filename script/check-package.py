@@ -79,7 +79,8 @@ with TestClient(app) as client:
     assert client.get("/health").status_code == 200
     assert client.get("/ready").status_code == 200
     console = client.get("/console/")
-    assert console.status_code == 200 and "operator console" in console.text
+    assert console.status_code == 200 and "<title>Arc Payables</title>" in console.text
+    assert client.get("/console/favicon.svg").status_code == 200
     assert client.get("/console/app.js").status_code == 200
     assert client.get("/explanations.json").status_code == 200
     assert client.post("/demo/start").status_code == 200

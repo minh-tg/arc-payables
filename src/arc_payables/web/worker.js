@@ -1,7 +1,7 @@
 // The worker's face: recent passes, whether they finished cleanly, and what they asked
 // a human to look at. Read-only. Alerts are recorded on the pass, not recomputed here.
 
-import { actionButton, api, badge, can, formatTimestamp, h, humanizeCode, lede, nextStep, panel, plainWords, refresh, registerView, sectionHeading, table } from './app.js';
+import { actionButton, api, badge, can, formatTimestamp, h, humanizeCode, lede, nextStep, panel, plainWords, planResult, refresh, registerView, sectionHeading, table } from './app.js';
 
 // Backups are local copies of the live database, verified before they are published. A restore drill
 // proves a copy is usable by restoring it into a scratch file. Nothing here ships data off the host.
@@ -117,7 +117,7 @@ const passWord = (outcome) => ({ ok: 'Finished', degraded: 'Finished with proble
 // operator cannot tell a missing FX rate from an outage.
 const MAX_NOTES = 3;
 
-function stepNotes(step) {
+export function stepNotes(step) {
   const detail = step.detail || {};
   const notes = [];
   if (step.error) notes.push(step.error);
@@ -141,10 +141,10 @@ function stepNotes(step) {
   if (detail.waiting) notes.push(`${detail.waiting} waiting to be booked again`);
   if (detail.stopped_reason) notes.push(`Stopped: ${humanizeCode(detail.stopped_reason)}`);
   if (detail.reevaluated?.length) notes.push(`${detail.reevaluated.length} checked again`);
-  for (const item of (detail.plans || []).slice(0, MAX_NOTES)) {
-    notes.push(`Pay plan: ${humanizeCode(item.status) || 'result unknown'} · ${item.ordered_by}${item.reason ? ` · ${item.reason}` : ''}`);
-  }
-  if ((detail.plans || []).length > MAX_NOTES) notes.push('See Invoices for more.');
+  // A payment or an empty plan already shows in the counts, so only the plans with a reason are named.
+  const explained = (detail.plans || []).map((item) => planResult(item.status, item.reason)).filter(({ why }) => why);
+  for (const { label, why } of explained.slice(0, MAX_NOTES)) notes.push(`${label}: ${why}`);
+  if (explained.length > MAX_NOTES) notes.push('See Invoices for more.');
   return notes;
 }
 

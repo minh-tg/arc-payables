@@ -35,10 +35,10 @@ STATES: dict[str, dict[str, Any]] = {
     "ESCALATED": _row("One or more checks need a person.", "Open the invoice. It shows the next step."),
     "AUTHORIZED": _row("Cleared for payment, but not sent yet."),
     "SUBMITTED": _row("Sent. Waiting for confirmation."),
-    "CONFIRMED": _row("The payment is confirmed. In mock mode it is only simulated."),
+    "CONFIRMED": _row("The payment is confirmed. With simulated payments, no money moved."),
     "ERP_PENDING": _row("The supplier is paid. The payment is not in the accounting system yet."),
     "ERP_RECORDED": _row(
-        "The supplier is paid and the payment is in the accounting system. In mock mode, both are simulated."
+        "The supplier is paid and the payment is in the accounting system. With simulated payments, no money moved."
     ),
     "FAILED": _row(
         "The payment failed. It is not tried again automatically.", "Read the error, fix the cause, and pay again."
@@ -249,7 +249,7 @@ ATTENTION: dict[str, dict[str, Any]] = {
 
 #: Every payment outcome the audit report can carry.
 OUTCOMES: dict[str, dict[str, Any]] = {
-    "settled_and_recorded": _row("Paid and in the accounting system. In mock mode, both are simulated."),
+    "settled_and_recorded": _row("Paid and in the accounting system. With simulated payments, no money moved."),
     "settled_not_recorded": _row(
         "Paid, but not in the accounting system yet.",
         "Open the payment, read the error, and book it again. This never pays twice.",
@@ -266,7 +266,7 @@ OUTCOMES: dict[str, dict[str, Any]] = {
 
 #: Every settlement confirmation status the payment row can carry.
 CONFIRMATIONS: dict[str, dict[str, Any]] = {
-    "CONFIRMED": _row("The payment provider confirmed the payment. In mock mode it is simulated."),
+    "CONFIRMED": _row("The payment provider confirmed the payment. With simulated payments, no money moved."),
     "PENDING": _row("Waiting for the payment provider to confirm it."),
     "UNCERTAIN": _row(
         "It is not clear whether the money was sent.",
@@ -293,6 +293,7 @@ STEPS: dict[str, dict[str, Any]] = {
     "writeback": _row("Books finished payments and fees in the accounting system."),
     "intake": _row("Imports open bills and runs their checks."),
     "autopay": _row("Pays invoices that passed all checks."),
+    "cases": _row("Checks invoices on hold again when something about them changed."),
     "rescreen": _row("Checks suppliers against sanctions and risk lists again."),
     "observe": _row("Reads the balance and the payment limits."),
     "compare": _row("Looks on the blockchain for payments that this app doesn't know."),
@@ -382,7 +383,7 @@ CONCEPTS: dict[str, dict[str, Any]] = {
     "stablecoin": _row("A digital coin with a steady price. USDC is one, tied to the US dollar."),
     "wallet": _row("An address that holds USDC, similar to a bank account number."),
     "testnet": _row(
-        "A blockchain for testing. The money on it is worth nothing. In mock mode nothing is sent at all, not even on a testnet."
+        "A blockchain for testing. The money on it is worth nothing. With simulated payments nothing is sent at all, not even on a testnet."
     ),
     "treasury": _row("The USDC in the payment contract. Suppliers are paid from it."),
     "reserve_floor": _row(
