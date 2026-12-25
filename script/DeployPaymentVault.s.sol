@@ -70,6 +70,11 @@ contract DeployPaymentVault {
         require(treasurer != policySigner, "the treasurer and the policy signer must differ");
         require(treasurer != pauser, "the treasurer and the pauser must differ");
         require(treasurer != wallet, "the treasurer and the paying wallet must differ");
+        // Its private key is in the environment of the machine that runs this script.
+        require(treasurer != vm.addr(deployerKey), "the treasurer and the deployer must differ");
+        // The contract cannot check this one, it does not know the wallet. One stolen key would sign and send.
+        require(wallet != policySigner, "the paying wallet and the policy signer must differ");
+        require(wallet != pauser, "the paying wallet and the pauser must differ");
 
         vm.startBroadcast(deployerKey);
         vault = new PaymentVault(

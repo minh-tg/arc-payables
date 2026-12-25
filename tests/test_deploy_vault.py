@@ -12,12 +12,13 @@ import pytest
 from eth_account import Account
 from eth_utils import keccak
 
-from arc_payables.fake_circle import AnvilChain
+from arc_payables.fake_circle import DEFAULT_WALLET_KEY, AnvilChain
 
 ROOT = Path(__file__).resolve().parents[1]
 pytestmark = pytest.mark.skipif(not (shutil.which("forge") and shutil.which("anvil")), reason="Foundry is required")
 
 SIGNER, PAUSER, TREASURER, WALLET = (Account.from_key("0x" + digits * 32) for digits in ("51", "52", "53", "54"))
+DEPLOYER = Account.from_key(DEFAULT_WALLET_KEY).address
 LIMITS = {
     "PER_PAYMENT_CAP": ("perPaymentCap()", 50_000_000),
     "EPOCH_CAP": ("epochCap()", 200_000_000),
@@ -84,6 +85,9 @@ def test_the_deployed_contract_has_the_named_roles_and_limits(chain):
         ({"PAYMENT_VAULT_TREASURER": WALLET.address}, "the treasurer and the paying wallet must differ"),
         ({"PAYMENT_VAULT_TREASURER": SIGNER.address}, "the treasurer and the policy signer must differ"),
         ({"PAYMENT_VAULT_TREASURER": PAUSER.address}, "the treasurer and the pauser must differ"),
+        ({"PAYMENT_VAULT_TREASURER": DEPLOYER}, "the treasurer and the deployer must differ"),
+        ({"PAYMENT_VAULT_PAYING_WALLET": SIGNER.address}, "the paying wallet and the policy signer must differ"),
+        ({"PAYMENT_VAULT_PAYING_WALLET": PAUSER.address}, "the paying wallet and the pauser must differ"),
         ({"PAYMENT_VAULT_PAUSER": SIGNER.address}, "the pauser and the policy signer must differ"),
         ({"PAYMENT_VAULT_TREASURER": ""}, "PAYMENT_VAULT_TREASURER"),
         ({"PAYMENT_VAULT_PAYING_WALLET": ""}, "PAYMENT_VAULT_PAYING_WALLET"),
