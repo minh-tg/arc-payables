@@ -163,7 +163,8 @@ a release renames that section to the new version.
   `review_hash` or `evidence_hash` from the decision to `POST /invoices/{id}/approval` and get 409 `result_changed`.
   Both are optional, and without them an approval works as before.
 - The payment dialog had the same problem: it could show one wallet or amount and pay another. It now pays only what it
-  shows. Scripts can send `review_hash` to `POST /invoices/{id}/payment`, and without it nothing changes for them.
+  shows. Scripts can send `review_hash` or `evidence_hash` to `POST /invoices/{id}/payment`, and without them nothing
+  changes for them.
   That request used to ignore its body. Now it refuses fields it doesn't know with 422.
 - When an alert could not be delivered, the Automation page and `/worker/status` showed the full `ALERT_WEBHOOK_URL`, with
   the password many services put in it, to everyone who may read. They now show only the kind of error, such as

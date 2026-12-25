@@ -224,6 +224,12 @@ class PaymentInput(StrictModel):
         description="`decision.review_hash` of the result you looked at. If the amount, the supplier or the wallet "
         "changed since, the answer is 409 `result_changed` and nothing is paid. Without it, the newest result is paid.",
     )
+    evidence_hash: str | None = Field(
+        default=None,
+        max_length=66,
+        description="`decision.evidence_hash` of the result you looked at. Like `review_hash`, but a changed balance "
+        "counts too. For results from before `review_hash` existed.",
+    )
 
 
 class ReopenInput(StrictModel):
@@ -887,6 +893,7 @@ def create_app(
         return workflow.submit_payment(
             invoice_id,
             review_hash=body.review_hash if body else None,
+            evidence_hash=body.evidence_hash if body else None,
             authorization_identity=request.state.identity.record() if oidc else None,
             authorization_session_hash=request.state.session_hash if oidc else None,
             authorized_by=None if oidc else {"kind": settings.auth_mode},

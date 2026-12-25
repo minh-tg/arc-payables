@@ -123,19 +123,21 @@ def payable(client):
     return invoice_id, shown, now
 
 
-def test_a_payment_of_an_older_result_is_refused(client, payable):
+@pytest.mark.parametrize("name", ["review_hash", "evidence_hash"])
+def test_a_payment_of_an_older_result_is_refused(client, payable, name):
+    """The console sends the evidence hash for results from before there was a review hash."""
     invoice_id, shown, now = payable
     url = f"/invoices/{invoice_id}/payment"
-    refused = client.post(url, json={"review_hash": shown["decision"]["review_hash"]})
+    refused = client.post(url, json={name: shown["decision"][name]})
     assert refused.status_code == 409, refused.text
     assert refused.json()["error"]["code"] == "result_changed"
     assert client.get(f"/invoices/{invoice_id}").json()["payment"] is None
 
-    body = {"review_hash": now["decision"]["review_hash"]}
+    body = {name: now["decision"][name]}
     paid = client.post(url, json=body)
     assert (paid.status_code, paid.json()["payment"]["recipient"]) == (200, WALLET_C)
     # Asking again is still harmless, whatever result it names.
-    again = client.post(url, json={"review_hash": shown["decision"]["review_hash"]})
+    again = client.post(url, json={name: shown["decision"][name]})
     assert (again.status_code, again.json()["payment"]["payment_id"]) == (200, paid.json()["payment"]["payment_id"])
 
 
