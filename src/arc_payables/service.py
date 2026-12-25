@@ -1761,11 +1761,12 @@ class APWorkflow:
     def _confirm_and_writeback(
         self, invoice: InvoiceRecord, payment: dict, result: PaymentSubmission
     ) -> dict[str, Any]:
+        settled_at = self._settled_at(str(result.transaction_hash))
         self._update_payment(
             invoice.id,
             payment,
             self._submission_updates(result, payment)
-            | {"confirmation_status": "CONFIRMED", "settled_at": utcnow().isoformat(), "erp_status": "PENDING"},
+            | {"confirmation_status": "CONFIRMED", "settled_at": settled_at.isoformat(), "erp_status": "PENDING"},
             WorkflowState.CONFIRMED.value,
             "PAYMENT_CONFIRMED",
             {"transaction_hash": result.transaction_hash, "payment_id": payment["payment_id"]},
@@ -1773,6 +1774,19 @@ class APWorkflow:
         confirmed_payment = self.store.get_payment(invoice.id) or payment
         self._record_erp(invoice, confirmed_payment)
         return self.get_invoice(invoice.id)
+
+    def _settled_at(self, transaction_hash: str) -> datetime:
+        """When the money moved, by the blockchain's clock: the books are dated by it.
+
+        The app can notice a payment days later. If the block cannot be read, the time it noticed has to do.
+        """
+        now = utcnow()
+        read = getattr(self.payment_provider, "settled_at", None)
+        try:
+            moved = read(transaction_hash) if read is not None else None
+        except Exception:  # The money moved. Nothing here may keep that from being recorded.
+            moved = None
+        return min(moved, now) if moved is not None else now
 
     @_refuse_on_replaced_attempt
     def retry_erp_writeback(self, invoice_id: str) -> dict[str, Any]:
