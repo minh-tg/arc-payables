@@ -491,8 +491,19 @@ class SQLiteEvidenceStore:
                 connection.rollback()
                 raise
 
-    def allow_payments(self, actor: dict, *, needed: int, same_person: Callable[[dict, dict], bool]) -> dict | None:
-        """Take the stop back once `needed` different people agree. Returns the stop while it still stands."""
+    def allow_payments(
+        self,
+        actor: dict,
+        *,
+        needed: int,
+        same_person: Callable[[dict, dict], bool],
+        still_counts: Callable[[dict], bool],
+    ) -> dict | None:
+        """Take the stop back once `needed` different people agree. Returns the stop while it still stands.
+
+        `still_counts` says whether an earlier agreement is from someone with the role for it. Whether that person
+        was removed is checked here.
+        """
         with self._connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
             try:
@@ -500,7 +511,7 @@ class SQLiteEvidenceStore:
                 stop = self._payments_stop(connection)
                 if stop is not None:
                     agreed = []
-                    for given in stop["start_agreed_by"]:
+                    for given in filter(still_counts, stop["start_agreed_by"]):
                         # Someone who lost access in the meantime does not count any more.
                         with contextlib.suppress(ReviewerRevoked):
                             self._auth_assert_not_revoked(connection, given.get("reviewer_identity") or {})

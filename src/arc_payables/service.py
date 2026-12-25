@@ -727,17 +727,26 @@ class APWorkflow:
         approvals = approvals[rejections[-1] :] if rejections else approvals
         if self.settings.auth_mode != "oidc":
             return approvals
-        active = []
-        for record in approvals:
-            actor = record.get("reviewer_identity") or {}
-            if (
-                actor.get("issuer") == self.settings.oidc_issuer
-                and actor.get("mfa_verified") is True
-                and "approver" in self.settings.oidc_subject_roles.get(actor.get("subject") or "", ())
-                and not self.store.auth_subject_revoked(actor["issuer"], actor["subject"])
-            ):
-                active.append(record)
-        return active
+        return [record for record in approvals if self.still_approver(record)]
+
+    def still_approver(self, record: dict[str, Any]) -> bool:
+        """Whether whoever gave this agreement may still give it: with individual sign-in, an approver who was
+        not removed. A shared token names nobody, so there it always counts."""
+        actor = record.get("reviewer_identity") or {}
+        return self._has_approver_role(record) and not (
+            self.settings.auth_mode == "oidc" and self.store.auth_subject_revoked(actor["issuer"], actor["subject"])
+        )
+
+    def _has_approver_role(self, record: dict[str, Any]) -> bool:
+        """The part of still_approver() that only needs the settings."""
+        if self.settings.auth_mode != "oidc":
+            return True
+        actor = record.get("reviewer_identity") or {}
+        return (
+            actor.get("issuer") == self.settings.oidc_issuer
+            and actor.get("mfa_verified") is True
+            and "approver" in self.settings.oidc_subject_roles.get(actor.get("subject") or "", ())
+        )
 
     def _reviews(self, invoice: InvoiceRecord, decision: dict[str, Any]) -> Reviews:
         """The approvals that count towards this stored decision, by the settings in force now."""
@@ -1543,6 +1552,7 @@ class APWorkflow:
                 actor,
                 needed=self.approvals_to_allow_payments(),
                 same_person=lambda one, other: reviewer_key(one) == reviewer_key(other),
+                still_counts=self._has_approver_role,
             )
         except SamePersonAgain as exc:
             raise WorkflowError(

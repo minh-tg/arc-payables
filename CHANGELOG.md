@@ -179,6 +179,8 @@ a release renames that section to the new version.
 - With more than 25 payments the History page could say "Nothing open" although one was unclear, and with more than 200
   the Payments page left out the open ones first. Open payments are now on top in both, then the failed ones, and both
   pages say when they don't show everything. `GET /payments` has the same order and a new count, `totals.in_flight`.
+- With two approvers needed to allow payments again, the agreement of someone who is no longer an approver still counted,
+  so one person was enough. It no longer counts, and Setup no longer shows it.
 - The Overview ended in "Internal Server Error" when the balance could not be read. It opens now, and **Needs attention**
   names the reason if the payment contract is the wrong one.
 - After a change to another payment contract, a payment still open on the old one was looked up on the new one and

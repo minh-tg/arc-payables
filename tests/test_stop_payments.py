@@ -262,6 +262,22 @@ def test_an_agreement_ends_when_that_person_loses_access(desk):  # noqa: F811
     assert app.state.store.payments_stop()["start_agreed_by"][0]["reviewer_identity"]["subject"] == "second"
 
 
+def test_an_agreement_ends_when_that_person_is_no_longer_an_approver(desk):  # noqa: F811
+    app, settings, _ = desk
+    settings.second_approver_from_usdc = Decimal(300)
+    settings.oidc_subject_roles["checker"] = ("approver",)
+    settings.oidc_subject_roles["third"] = ("approver",)
+    signed(desk, "approver").post("/guard/pause")
+    assert signed(desk, "approver").post("/guard/unpause").json()["waiting_for_second_person"] is True
+    settings.oidc_subject_roles["approver"] = ("reader",)
+
+    assert signed(desk, "reader").get("/setup").json()["guard"]["start_agreed_by"] == []
+    alone = signed(desk, "checker").post("/guard/unpause").json()
+    assert (alone["paused"], alone.get("waiting_for_second_person")) == (True, True)
+    assert signed(desk, "third").post("/guard/unpause").json()["paused"] is False
+    assert app.state.store.payments_stop() is None
+
+
 def test_with_shared_keys_starting_again_takes_the_approval_token(tmp_path):
     client, _ = _app(tmp_path, approval_token="approve-key")
     assert client.post("/guard/pause", headers=KEY).status_code == 200

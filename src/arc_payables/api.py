@@ -612,7 +612,9 @@ def create_app(
             "contract_paused": bool(guard and guard.get("paused")),
             "stopped_at": stop["stopped_at"] if stop else None,
             "stopped_by": person(stop["stopped_by"]) if stop else None,
-            "start_agreed_by": [person(given) for given in stop["start_agreed_by"]] if stop else [],
+            "start_agreed_by": [person(given) for given in stop["start_agreed_by"] if workflow.still_approver(given)]
+            if stop
+            else [],
             "approvals_needed": workflow.approvals_to_allow_payments(),
         }
         return body
