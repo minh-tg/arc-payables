@@ -4,6 +4,7 @@ import json
 from urllib.parse import unquote
 
 import httpx
+import pytest
 
 from arc_payables.erp_verify import FAIL, OK, SKIPPED, render, verify_settlement
 from arc_payables.frappe_adapter import FrappeAccountingConnector
@@ -106,6 +107,19 @@ def test_a_deduction_or_amount_mismatch_fails():
     world = _world()
     world["payment"] = {**world["payment"], "received_amount": 249, "deductions": [{"amount": 1}]}
     assert _statuses(verify_settlement(_connector(world), TX))["payment_entry_amounts_agree"] == FAIL
+
+
+@pytest.mark.parametrize(("received", "status"), [(337.5, OK), (250, FAIL)])
+def test_a_payment_in_another_currency_is_compared_at_its_rate(received, status):
+    world = _world()
+    reference = {**world["payment"]["references"][0], "allocated_amount": received}
+    world["payment"] = {
+        **world["payment"],
+        "source_exchange_rate": 1.35,
+        "received_amount": received,
+        "references": [reference],
+    }
+    assert _statuses(verify_settlement(_connector(world), TX))["payment_entry_amounts_agree"] == status
 
 
 def test_the_wrong_invoice_fails():

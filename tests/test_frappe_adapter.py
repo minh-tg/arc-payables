@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from datetime import UTC, date, datetime
-from decimal import Decimal
+from decimal import ROUND_HALF_EVEN, ROUND_HALF_UP, Decimal
 from importlib.metadata import requires
 from urllib.parse import unquote
 from zoneinfo import ZoneInfo
@@ -14,6 +15,7 @@ from arc_payables.accounting import (
     AccountingMappingError,
     compute_fee_expense,
     compute_payment_entry_amounts,
+    fee_entry_amounts,
     payload_fields,
 )
 from arc_payables.domain import PAYABLE_INVOICE_STATUSES, USDC_SCALE, InvoiceRecord
@@ -763,6 +765,37 @@ def test_network_fee_is_booked_as_its_own_expense_entry():
     reused = connector.create_fee_expense(_invoice(), "0x" + "ab" * 32, 10_000, _mapping())
     assert reused is not None and reused.already_existed is True
     assert counters == {"create": 0, "submit": 1, "fee_create": 1}
+
+
+@pytest.mark.parametrize("rate", ["1.35", "0.92", "0.5", "1.5", "0.0067", "147.25"])
+@pytest.mark.parametrize("fee_units", [1, 3_130, 10_000, 14_900, 1_234_567])
+def test_a_fee_entry_balances_after_erpnext_converted_it(rate, fee_units):
+    """ERPNext multiplies the wallet's line by the rate, rounds to two decimals, and refuses unequal lines."""
+    fee_entries: dict[str, dict] = {}
+    counters = {"create": 0, "submit": 0, "fee_create": 0}
+    connector = FrappeAccountingConnector(
+        _settings(),
+        httpx.Client(transport=httpx.MockTransport(_payment_handler({}, counters, fee_entries=fee_entries))),
+    )
+    mapping = replace(_mapping(), source_exchange_rate=rate)
+    connector.create_fee_expense(_invoice(), "0x" + "ab" * 32, fee_units, mapping)
+
+    debit, credit = fee_entries["JV-1"]["accounts"]
+    fee = Decimal(fee_units) / USDC_SCALE
+    wallet, cost = Decimal(str(credit["credit_in_account_currency"])), Decimal(str(debit["debit_in_account_currency"]))
+    assert credit["exchange_rate"] == rate
+    for rounding in (ROUND_HALF_UP, ROUND_HALF_EVEN):  # Which one ERPNext uses is a setting.
+        assert (wallet * Decimal(rate)).quantize(Decimal("0.01"), rounding=rounding) == cost
+    assert wallet >= fee and cost >= fee * Decimal(rate) and cost > 0
+    assert f"at a rate of {rate}" in fee_entries["JV-1"]["user_remark"]
+
+    again = connector.create_fee_expense(_invoice(), "0x" + "ab" * 32, fee_units, mapping)
+    assert again is not None and again.already_existed
+
+
+def test_a_fee_is_not_booked_one_to_one_in_another_currency():
+    assert fee_entry_amounts(2_000_000, smallest_unit=Decimal("0.01"), exchange_rate="1.35") == (2, Decimal("2.70"))
+    assert fee_entry_amounts(2_000_000, smallest_unit=Decimal("0.01"), exchange_rate="1") == (2, 2)
 
 
 def test_a_simulated_fee_is_booked_under_a_simulated_reference():

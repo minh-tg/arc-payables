@@ -10,9 +10,9 @@ import httpx
 
 from .accounting import (
     AccountingMappingError,
-    bookable_fee_amount,
     compute_fee_expense,
     compute_payment_entry_amounts,
+    fee_entry_amounts,
     journal_entry_fields,
     payload_fields,
 )
@@ -584,6 +584,7 @@ class FrappeAccountingConnector:
                 tx_hash=tx_hash,
                 supplier_amount_units=invoice.amount_units if paid_units is None else paid_units,
                 fee_source=self.fee_source(),
+                exchange_rate=mapping.source_exchange_rate,
             )
         except AccountingMappingError as exc:
             raise FrappeAdapterError(None, f"network-fee expense is invalid: {exc}") from exc
@@ -640,8 +641,10 @@ class FrappeAccountingConnector:
         if row.get("company") != mapping.company:
             raise FrappeAdapterError(None, "existing network-fee Journal Entry belongs to another company")
         try:
-            booked = bookable_fee_amount(
-                fee_units, smallest_unit=self._currency_smallest_unit(mapping.company_currency)
+            settlement, booked = fee_entry_amounts(
+                fee_units,
+                smallest_unit=self._currency_smallest_unit(mapping.company_currency),
+                exchange_rate=mapping.source_exchange_rate,
             )
         except AccountingMappingError as exc:
             raise FrappeAdapterError(None, f"network-fee expense is invalid: {exc}") from exc
@@ -652,7 +655,7 @@ class FrappeAccountingConnector:
             raise FrappeAdapterError(None, "existing network-fee Journal Entry conflicts with the fee account")
         if Decimal(str(debits[0].get("debit_in_account_currency", "0"))) != booked:
             raise FrappeAdapterError(None, "existing network-fee Journal Entry conflicts with the booked fee")
-        if Decimal(str(credits[0].get("credit_in_account_currency", "0"))) != booked:
+        if Decimal(str(credits[0].get("credit_in_account_currency", "0"))) != settlement:
             raise FrappeAdapterError(None, "existing network-fee Journal Entry does not credit the settlement account")
 
     def _currency_smallest_unit(self, currency: str) -> Decimal:
