@@ -182,6 +182,8 @@ a release renames that section to the new version.
 - With two approvers needed to allow payments again, the agreement of someone who is no longer an approver still counted,
   so one person was enough. It no longer counts, and Setup no longer shows it.
 - With single sign-on nobody could use `POST /invoices/upload`, not even an operator. Operators can now.
+- A payment that the provider confirmed without a transaction hash was shown as failed, which invites paying it again.
+  It is now shown as unclear, and the text says not to send it again.
 - The Overview ended in "Internal Server Error" when the balance could not be read. It opens now, and **Needs attention**
   names the reason if the payment contract is the wrong one.
 - After a change to another payment contract, a payment still open on the old one was looked up on the new one and

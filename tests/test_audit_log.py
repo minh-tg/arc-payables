@@ -30,7 +30,7 @@ from arc_payables.audit_log import (
     payment_report,
     verify_payment,
 )
-from arc_payables.domain import WorkflowState
+from arc_payables.domain import PaymentStatus, PaymentSubmission, WorkflowState
 from arc_payables.settings import Settings
 
 
@@ -214,6 +214,19 @@ def test_an_uncertain_settlement_says_reconcile_and_never_resend(runtime):
 
     assert report["outcome"]["code"] == UNCONFIRMED
     assert "do not send it again" in report["outcome"]["summary"]
+
+
+def test_a_confirmation_without_a_transaction_hash_is_unclear_and_not_failed(runtime, monkeypatch):
+    without_hash = PaymentSubmission(PaymentStatus.CONFIRMED, provider_transaction_id="tx-1")
+    monkeypatch.setattr(runtime["payment"], "submit_authorized", lambda *_, **__: without_hash)
+    _settle(runtime, runtime["legitimate_id"])
+
+    log = list_payments(runtime["workflow"])
+
+    assert log["payments"][0]["confirmation_status"] == "HASH_MISSING"
+    assert log["payments"][0]["outcome"]["code"] == UNCONFIRMED
+    assert "do not send it again" in log["payments"][0]["outcome"]["summary"]
+    assert (log["totals"]["unconfirmed"], log["totals"]["failed"]) == (1, 0)
 
 
 def test_a_failed_payment_reports_the_failure_code(runtime):

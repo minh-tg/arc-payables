@@ -70,6 +70,13 @@ def _outcome(payment: dict | None, state: str | None) -> dict[str, Any]:
             "summary": f"Sent. Waiting for confirmation (status {confirmation}).",
             "reason": failure,
         }
+    if confirmation == "HASH_MISSING":
+        return {
+            "code": UNCONFIRMED,
+            "success": False,
+            "summary": "Probably paid, but the transaction hash is missing. Check the status, do not send it again.",
+            "reason": failure,
+        }
     if confirmation in {"UNCERTAIN", "UNAVAILABLE"}:
         return {
             "code": UNCONFIRMED,
