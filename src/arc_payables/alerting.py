@@ -206,7 +206,7 @@ class WebhookSink:
         try:
             self._poster(self.url, payload)
         except Exception as exc:
-            return [{"code": alert.code, "error": f"{type(exc).__name__}: {exc}"[:200]} for alert in due]
+            return [{"code": alert.code, "error": _delivery_error(exc)} for alert in due]
         for alert in due:
             self._sent[alert.key or alert.code] = self._clock()
         return []
@@ -216,6 +216,15 @@ class WebhookSink:
 
         response = httpx.post(url, json=payload, timeout=self.timeout)
         response.raise_for_status()
+
+
+def _delivery_error(error: Exception) -> str:
+    """What went wrong, without the error's own text: that names the destination, whose path can be a password.
+
+    The result is stored with the worker's run, where everyone who may read can see it.
+    """
+    status = getattr(getattr(error, "response", None), "status_code", None)
+    return f"{type(error).__name__}: {f'HTTP {status}' if status else 'not delivered'}"
 
 
 def log_alerts(alerts: list[Alert], stream=None) -> None:

@@ -38,6 +38,7 @@ ROLE_PERMISSIONS = {
 }
 MUTATIONS = {
     "create_invoice": "operate",
+    "upload_invoice": "operate",
     "import_invoice": "operate",
     "import_csv": "operate",
     "evaluate": "operate",

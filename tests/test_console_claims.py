@@ -121,6 +121,17 @@ assert.doesNotMatch(stuck, /newest day/);
     )
 
 
+def test_the_history_page_counts_open_payments_it_does_not_list(tmp_path):
+    _run(
+        tmp_path,
+        """
+const { openPayments } = await import('./audit.js');
+assert.equal(openPayments({settled: 27, unconfirmed: 1, failed: 1, in_flight: 2, settled_not_recorded: 3}), 6);
+assert.equal(openPayments({}), 0);
+""",
+    )
+
+
 def test_the_history_check_claims_signatures_only_when_it_compared_them(tmp_path):
     _run(
         tmp_path,

@@ -412,6 +412,17 @@ def test_consecutive_failures_reset_after_a_good_pass(runtime):
     assert store.worker_summary()["outcomes"] == {"ok": 1, "degraded": 2}
 
 
+def test_a_webhook_address_stored_by_an_older_version_is_not_shown(runtime):
+    now = utcnow().isoformat()
+    old = "HTTPStatusError: Client error '404 Not Found' for url 'https://hooks.example/T0/secret'"
+    delivery = [{"code": "a", "error": old}, {"code": "b", "error": "ConnectError: HTTP 502"}]
+    runtime["store"].record_worker_run(now, now, "ok", {"alert_delivery": delivery})
+    shown = runtime["client"].get("/worker/status")
+    assert "secret" not in shown.text
+    errors = [failed["error"] for failed in shown.json()["alert_delivery"]]
+    assert errors == ["HTTPStatusError: not delivered", "ConnectError: HTTP 502"]
+
+
 def test_a_pass_records_the_alerts_it_would_raise(runtime):
     """Alerts are part of the pass record even with no destination, so a scrape or a console sees them."""
     runtime["workflow"].settings.min_reserve_usdc = 6000  # balance is 5,000

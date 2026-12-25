@@ -191,7 +191,31 @@ def test_an_approval_right_before_an_evaluation_starts_does_not_leave_it_checkin
     assert store.get_state(invoice_id) == ("NEEDS_RECONCILIATION" if fails else "ELIGIBLE")
 
 
-def test_a_late_evaluation_leaves_a_paid_invoice_paid_when_the_evidence_cannot_be_read(escalated, monkeypatch):
+def test_an_evaluation_a_review_overtook_says_when_the_evidence_cannot_be_read(escalated, monkeypatch):
+    workflow, store, invoice_id = escalated["workflow"], escalated["store"], escalated["legitimate_id"]
+    decide = workflow._decide_now
+
+    def unreachable(*_args):
+        raise RuntimeError("ERPNext does not answer")
+
+    def slow(invoice, context):
+        decision = decide(invoice, context)
+        monkeypatch.setattr(workflow, "_decide_now", decide)
+        assert workflow.approve(invoice_id, escalated["approval"])["state"] == "ELIGIBLE"
+        monkeypatch.setattr(workflow, "_load_context", unreachable)
+        return decision
+
+    monkeypatch.setattr(workflow, "_decide_now", slow)
+    with pytest.raises(WorkflowError) as failed:
+        workflow.evaluate(invoice_id)
+
+    assert (failed.value.status_code, failed.value.code) == (503, "evidence_unavailable")
+    # The result of the approval stands, and not the one from before it.
+    assert store.get_state(invoice_id) == "ELIGIBLE"
+    assert store.get_decision(invoice_id)["action"] == "PAY_NOW"
+
+
+def test_a_late_evaluation_of_an_invoice_paid_meanwhile_reads_no_more_evidence(escalated, monkeypatch):
     workflow, store, invoice_id = escalated["workflow"], escalated["store"], escalated["legitimate_id"]
     decide = workflow._decide_now
 
@@ -208,11 +232,9 @@ def test_a_late_evaluation_leaves_a_paid_invoice_paid_when_the_evidence_cannot_b
         return decision
 
     monkeypatch.setattr(workflow, "_decide_now", slow)
-    with pytest.raises(WorkflowError) as failed:
-        workflow.evaluate(invoice_id)
-
-    assert failed.value.code == "evidence_unavailable"
+    assert workflow.evaluate(invoice_id)["state"] == "ERP_RECORDED"
     assert store.get_state(invoice_id) == "ERP_RECORDED"
+    assert store.get_decision(invoice_id)["action"] == "PAY_NOW"
 
 
 def test_a_payment_request_records_the_problem_it_found_although_a_review_overtook_it(escalated, monkeypatch):

@@ -155,6 +155,37 @@ a release renames that section to the new version.
   the number of your entry there (or send it to `POST /invoices/{id}/payment/booked-by-hand`), and the app books the
   network fee and closes the case. It doesn't look the entry up. For payments authorized before this update, only the
   amount is compared.
+- An approval could count for a result the reviewer never saw. If the checks ran again while the page was open, for
+  example after the supplier's wallet changed, the approval went to the new wallet. The page now sends which result it
+  showed. If there is a newer one, nothing is approved, and the page shows the new result and says so. Scripts can send
+  `review_hash` or `evidence_hash` from the decision to `POST /invoices/{id}/approval` and get 409 `result_changed`.
+  Both are optional, and without them an approval works as before.
+- The payment dialog had the same problem: it could show one wallet or amount and pay another. It now pays only what it
+  shows. Scripts can send `review_hash` or `evidence_hash` to `POST /invoices/{id}/payment`, and without them nothing
+  changes for them.
+  That request used to ignore its body. Now it refuses fields it doesn't know with 422.
+- When an alert could not be delivered, the Automation page and `/worker/status` showed the full `ALERT_WEBHOOK_URL`, with
+  the password many services put in it, to everyone who may read. They now show only the kind of error, such as
+  `HTTPStatusError: HTTP 404`. If your alerts ever failed, get a new webhook address: older runs and backups still have
+  the old one in them.
+- `POST /invoices/{id}/evaluate` also ran on a paid invoice and replaced the result it was paid on. If the accounting
+  system was down at that moment, a booked payment was shown as unclear and stayed that way. It now answers 409
+  `invoice_already_settled`, and so does an approval or a rejection. A payment that goes through while the checks run
+  keeps its result too. While a payment has failed or is unclear, the checks can still run.
+- Linking an invoice to another bill while it was being paid replaced its amount and bill afterwards, so the Payments
+  page showed an amount that was never paid. The link is now refused with 409 `invoice_already_settled`.
+- **Paid** on the Payments page, `totals.value_usdc` in `GET /payments`, also added up failed and unclear payments. It now
+  counts only money that went out.
+- With more than 25 payments the History page could say "Nothing open" although one was unclear, and with more than 200
+  the Payments page left out the open ones first. Open payments are now on top in both, then the failed ones, and both
+  pages say when they don't show everything. `GET /payments` has the same order and a new count, `totals.in_flight`.
+- With two approvers needed to allow payments again, the agreement of someone who is no longer an approver still counted,
+  so one person was enough. It no longer counts, and Setup no longer shows it.
+- With single sign-on nobody could use `POST /invoices/upload`, not even an operator. Operators can now.
+- With single sign-on the history didn't say who added an invoice through `POST /invoices`, `/invoices/upload` or
+  `/invoices/import`. It does now.
+- A payment that the provider confirmed without a transaction hash was shown as failed, which invites paying it again.
+  It is now shown as unclear, and the text says not to send it again.
 - The Overview ended in "Internal Server Error" when the balance could not be read. It opens now, and **Needs attention**
   names the reason if the payment contract is the wrong one.
 - After a change to another payment contract, a payment still open on the old one was looked up on the new one and

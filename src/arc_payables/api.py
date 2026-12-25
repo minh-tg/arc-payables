@@ -202,6 +202,34 @@ class ApprovalInput(StrictModel):
     approved: bool
     note: str = Field(min_length=1, max_length=1000)
     acknowledged_checks: list[str] = Field(default_factory=list, max_length=30)
+    review_hash: str | None = Field(
+        default=None,
+        max_length=66,
+        description="`decision.review_hash` of the result you looked at. If the invoice, the supplier, the wallet or "
+        "the screening changed since, the answer is 409 `result_changed` and nothing is approved. Without it, the "
+        "approval counts for the newest result, whatever that is.",
+    )
+    evidence_hash: str | None = Field(
+        default=None,
+        max_length=66,
+        description="`decision.evidence_hash` of the result you looked at. Like `review_hash`, but a changed balance "
+        "counts too. Send it when you accept `cash_reserve`.",
+    )
+
+
+class PaymentInput(StrictModel):
+    review_hash: str | None = Field(
+        default=None,
+        max_length=66,
+        description="`decision.review_hash` of the result you looked at. If the amount, the supplier or the wallet "
+        "changed since, the answer is 409 `result_changed` and nothing is paid. Without it, the newest result is paid.",
+    )
+    evidence_hash: str | None = Field(
+        default=None,
+        max_length=66,
+        description="`decision.evidence_hash` of the result you looked at. Like `review_hash`, but a changed balance "
+        "counts too. For results from before `review_hash` existed.",
+    )
 
 
 class ReopenInput(StrictModel):
@@ -546,6 +574,10 @@ def create_app(
                 payment["simulated"] = simulated
         return result
 
+    def signed_in(request: Request) -> dict[str, Any] | None:
+        """Who sent this request, for the history. A shared token names nobody."""
+        return request.state.identity.record() if oidc else None
+
     def person(actor: dict[str, Any]) -> str:
         return str((actor.get("reviewer_identity") or {}).get("subject") or actor["reviewer"])
 
@@ -590,7 +622,9 @@ def create_app(
             "contract_paused": bool(guard and guard.get("paused")),
             "stopped_at": stop["stopped_at"] if stop else None,
             "stopped_by": person(stop["stopped_by"]) if stop else None,
-            "start_agreed_by": [person(given) for given in stop["start_agreed_by"]] if stop else [],
+            "start_agreed_by": [person(given) for given in stop["start_agreed_by"] if workflow.still_approver(given)]
+            if stop
+            else [],
             "approvals_needed": workflow.approvals_to_allow_payments(),
         }
         return body
@@ -702,12 +736,13 @@ def create_app(
         "/invoices", status_code=status.HTTP_201_CREATED, tags=["invoices"], dependencies=[Depends(require_api_key)]
     )
     def create_invoice(
+        request: Request,
         body: InvoiceCreateInput,
         idempotency_key: Annotated[str, Header(alias="Idempotency-Key")],
     ) -> dict[str, Any]:
         key = validate_idempotency_key(idempotency_key)
         invoice = _domain_invoice(body)
-        created, is_new = workflow.create_invoice(invoice, key)
+        created, is_new = workflow.create_invoice(invoice, key, uploaded_by=signed_in(request))
         response = workflow.get_invoice(created.id)
         response["created"] = is_new
         return response
@@ -719,11 +754,16 @@ def create_app(
         dependencies=[Depends(require_api_key)],
     )
     def import_invoice(
+        request: Request,
         body: InvoiceImportInput,
         idempotency_key: Annotated[str, Header(alias="Idempotency-Key")],
     ) -> dict[str, Any]:
         key = validate_idempotency_key(idempotency_key)
         invoice, is_new = workflow.import_invoice(body.external_invoice_id, key)
+        actor = signed_in(request)
+        if actor:
+            # The path names no invoice, so require_api_key() could not record who asked.
+            store.record_identity_action(invoice.id, "import_invoice", actor)
         response = workflow.get_invoice(invoice.id)
         response["created"] = is_new
         return response
@@ -773,6 +813,7 @@ def create_app(
         dependencies=[Depends(require_api_key)],
     )
     def upload_invoice(
+        request: Request,
         body: InvoiceUploadInput,
         idempotency_key: Annotated[str, Header(alias="Idempotency-Key")],
     ) -> dict[str, Any]:
@@ -802,7 +843,7 @@ def create_app(
             untrusted_text=body.document_content,
         )
         invoice = _domain_invoice(create_body)
-        created, is_new = workflow.create_invoice(invoice, key)
+        created, is_new = workflow.create_invoice(invoice, key, uploaded_by=signed_in(request))
         response = workflow.get_invoice(created.id)
         response["created"] = is_new
         response["document_hash"] = doc_hash
@@ -859,9 +900,11 @@ def create_app(
         return workflow.reopen(invoice_id, record)
 
     @app.post("/invoices/{invoice_id}/payment", tags=["payments"], dependencies=[Depends(require_api_key)])
-    def submit_payment(request: Request, invoice_id: str) -> dict[str, Any]:
+    def submit_payment(request: Request, invoice_id: str, body: PaymentInput | None = None) -> dict[str, Any]:
         return workflow.submit_payment(
             invoice_id,
+            review_hash=body.review_hash if body else None,
+            evidence_hash=body.evidence_hash if body else None,
             authorization_identity=request.state.identity.record() if oidc else None,
             authorization_session_hash=request.state.session_hash if oidc else None,
             authorized_by=None if oidc else {"kind": settings.auth_mode},
@@ -974,12 +1017,14 @@ def create_app(
 
     @app.get("/payments", tags=["audit"], dependencies=[Depends(require_api_key)])
     def list_payments_endpoint(confirmation: str | None = None, ledger: str | None = None) -> dict[str, Any]:
-        """Every payment the agent authorized, newest first, with what became of each one.
+        """Every payment the agent authorized, with what became of each one. Open ones come first, then the failed
+        ones nobody has paid again, then the rest, newest first. `count` says how many there are, `shown` how many
+        of them are in `payments`.
 
         The settlement log. A payment that failed is in here too, with the reason, because a log
         that only records successes cannot answer the question an operator actually has.
         """
-        return list_payments(workflow, confirmation=confirmation, ledger=ledger)
+        return list_payments(workflow, confirmation=confirmation, ledger=ledger, open_first=True)
 
     @app.get("/payments/export", tags=["audit"], dependencies=[Depends(require_api_key)])
     def export_payments(confirmation: str | None = None, ledger: str | None = None) -> Response:
@@ -1392,8 +1437,7 @@ def create_app(
         )
         failures = WebhookSink(url, min_interval_seconds=0, timeout=10.0).send([alert])
         if failures:
-            reason = str(failures[0].get("error", "unknown error")).replace(url, host)
-            return {"delivered": False, "destination": host, "error": reason}
+            return {"delivered": False, "destination": host, "error": failures[0].get("error", "unknown error")}
         return {"delivered": True, "destination": host}
 
     return app

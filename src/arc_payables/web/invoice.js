@@ -220,6 +220,22 @@ export function nextStepBox(detail, actions, flagged, openCase) {
   return { tone, fixes, beforePaying: true };
 }
 
+// The result this page shows, sent along with a decision. The server refuses if there is a newer one, so nobody
+// approves something they never saw. Accepting the reserve problem is about the balance too, and only the
+// evidence hash covers that.
+export function shownResult(decision, accepted = []) {
+  return decision.review_hash && !accepted.includes('cash_reserve')
+    ? { review_hash: decision.review_hash }
+    : { evidence_hash: decision.evidence_hash };
+}
+
+// Answers that mean this page is out of date. It loads again and says why on top of the new result.
+const OUT_OF_DATE = new Set([
+  'result_changed', 'not_escalated', 'blocked_by_evidence', 'incomplete_review', 'invalid_review_scope',
+  'invoice_already_settled', 'evidence_changed_after_evaluation', 'invoice_changed_after_evaluation', 'payment_not_eligible',
+]);
+let notice = null;
+
 async function renderInvoice(root, [invoiceId]) {
   if (!invoiceId) { root.append(h('p', { class: 'muted' }, 'Choose an invoice from the list.')); return; }
   const [detail, events, suppliers, setup, caseResult] = await Promise.all([
@@ -236,9 +252,20 @@ async function renderInvoice(root, [invoiceId]) {
   const flagged = actions.blocking.some((check) => check.code === 'screening_flagged');
   const base = `/invoices/${encodeURIComponent(invoiceId)}`;
   const feedback = h('div', { role: 'status', 'aria-live': 'polite' });
-  const mutate = async (path, options = {}) => { await api(path, { method: 'POST', ...options }); await refresh(); };
+  const mutate = async (path, options = {}) => {
+    try {
+      await api(path, { method: 'POST', ...options });
+    } catch (error) {
+      if (!OUT_OF_DATE.has(error.detail?.code)) throw error;
+      notice = { invoiceId, text: error.detail.message };
+    }
+    await refresh();
+    document.getElementById('page-notice')?.focus();
+  };
 
   root.append(h('p', { class: 'crumbs' }, h('a', { href: '#/queue' }, 'Invoices'), ` / ${invoice.invoice_number}`));
+  if (notice?.invoiceId === invoiceId) root.append(h('section', { id: 'page-notice', class: 'card finding warning', role: 'alert', tabindex: '-1' }, h('p', {}, notice.text)));
+  notice = null;
   root.append(h('div', { class: 'invoice-summary' },
     h('div', {},
       h('div', { class: 'invoice-summary-title' }, h('h2', { class: 'section-title' }, supplier?.name || invoice.supplier_id), badge(stateLabel(detail.state, detail.payment), stateTone(detail.state))),
@@ -324,7 +351,9 @@ async function renderInvoice(root, [invoiceId]) {
     // Re-read the mode at the moment of confirmation. Unknown/missing metadata must fail closed.
     const deployment = await deploymentContext();
     if (!supplier?.wallet || !supplier.wallet_verified) throw new Error('The supplier wallet has to be verified first.');
-    if (await confirmPayment(invoice, supplier, deployment)) await mutate(`${base}/payment`);
+    // The wallet the checks ran on, because that is the one shownResult() stands for.
+    const checked = { ...supplier, wallet: snapshot?.approved_wallet || supplier.wallet };
+    if (await confirmPayment(invoice, checked, deployment)) await mutate(`${base}/payment`, { body: shownResult(decision) });
   }, feedback, { class: 'btn-primary', disabled: !supplier?.wallet_verified, 'data-action': 'review-payment' }));
   if (actions.writeback && can('operate')) controls.append(actionButton('Book the payment again', () => mutate(`${base}/payment/erp-writeback`), feedback, { class: 'btn-primary' }));
   if (actions.byHand && can('operate')) {
@@ -415,7 +444,7 @@ async function renderInvoice(root, [invoiceId]) {
           if ((reviewer && !reviewer.input.reportValidity()) || !note.input.reportValidity()) return;
           const acknowledged = boxes.filter((box) => box.querySelector('input').checked).map((box) => box.querySelector('input').value);
           if (acknowledged.length !== boxes.length) throw new Error('Tick every problem in the list first.');
-          await mutate(`${base}/approval`, { approval: true, body: { ...(reviewer ? { reviewer: reviewer.input.value.trim() } : {}), approved: true, note: note.input.value.trim(), acknowledged_checks: acknowledged } });
+          await mutate(`${base}/approval`, { approval: true, body: { ...(reviewer ? { reviewer: reviewer.input.value.trim() } : {}), approved: true, note: note.input.value.trim(), acknowledged_checks: acknowledged, ...shownResult(decision, acknowledged) } });
         }, reviewFeedback, { 'data-action': 'record-approval' }), reviewFeedback,
       ));
     }

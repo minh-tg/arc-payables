@@ -30,7 +30,7 @@ from arc_payables.audit_log import (
     payment_report,
     verify_payment,
 )
-from arc_payables.domain import WorkflowState
+from arc_payables.domain import PaymentStatus, PaymentSubmission, WorkflowState
 from arc_payables.settings import Settings
 
 
@@ -216,6 +216,19 @@ def test_an_uncertain_settlement_says_reconcile_and_never_resend(runtime):
     assert "do not send it again" in report["outcome"]["summary"]
 
 
+def test_a_confirmation_without_a_transaction_hash_is_unclear_and_not_failed(runtime, monkeypatch):
+    without_hash = PaymentSubmission(PaymentStatus.CONFIRMED, provider_transaction_id="tx-1")
+    monkeypatch.setattr(runtime["payment"], "submit_authorized", lambda *_, **__: without_hash)
+    _settle(runtime, runtime["legitimate_id"])
+
+    log = list_payments(runtime["workflow"])
+
+    assert log["payments"][0]["confirmation_status"] == "HASH_MISSING"
+    assert log["payments"][0]["outcome"]["code"] == UNCONFIRMED
+    assert "do not send it again" in log["payments"][0]["outcome"]["summary"]
+    assert (log["totals"]["unconfirmed"], log["totals"]["failed"]) == (1, 0)
+
+
 def test_a_failed_payment_reports_the_failure_code(runtime):
     _settle(runtime, runtime["legitimate_id"])
     _set_payment(
@@ -330,6 +343,50 @@ def test_the_log_counts_each_outcome_and_totals_the_value(runtime):
     assert Decimal(log["totals"]["value_usdc"]) > 0
     # Newest first, and every row carries its own verdict rather than leaving it to the reader.
     assert all(row["outcome"]["code"] for row in log["payments"])
+
+
+@pytest.mark.parametrize("status", ["FAILED", "UNCERTAIN", "SUBMITTING"])
+def test_the_paid_total_leaves_out_money_that_did_not_go_out_for_sure(runtime, status):
+    _settle(runtime, runtime["legitimate_id"])
+    paid = list_payments(runtime["workflow"])["totals"]["value_usdc"]
+    other = _extra_eligible_invoice(runtime)
+    _settle(runtime, other)
+    assert Decimal(list_payments(runtime["workflow"])["totals"]["value_usdc"]) > Decimal(paid)
+
+    _set_payment(runtime, other, {"confirmation_status": status}, WorkflowState.NEEDS_RECONCILIATION.value)
+    assert list_payments(runtime["workflow"])["totals"]["value_usdc"] == paid
+
+    booked_later = {"confirmation_status": "CONFIRMED", "erp_status": "PENDING"}
+    _set_payment(runtime, other, booked_later, WorkflowState.ERP_PENDING.value)
+    assert Decimal(list_payments(runtime["workflow"])["totals"]["value_usdc"]) > Decimal(paid)
+
+
+def test_an_open_payment_is_never_the_one_that_is_cut_off(runtime):
+    _settle(runtime, runtime["legitimate_id"])
+    others = [_extra_eligible_invoice(runtime, f"PINV-MANY-{number}") for number in range(3)]
+    for invoice_id in others:
+        _settle(runtime, invoice_id)
+    unclear, failed = others[0], others[1]
+    no_date = {"settled_at": None, "erp_status": "PENDING"}
+    _set_payment(
+        runtime, unclear, {**no_date, "confirmation_status": "UNCERTAIN"}, WorkflowState.NEEDS_RECONCILIATION.value
+    )
+    _set_payment(runtime, failed, {**no_date, "confirmation_status": "FAILED"}, WorkflowState.FAILED.value)
+
+    log = list_payments(runtime["workflow"], limit=2, open_first=True)
+    assert [row["invoice_id"] for row in log["payments"]] == [unclear, failed]
+    assert (log["count"], log["shown"], log["totals"]["unconfirmed"]) == (4, 2, 1)
+    # The console reads this route.
+    served = _client(runtime).get("/payments", headers={"X-API-Key": "log-key"}).json()
+    assert [row["invoice_id"] for row in served["payments"]][:2] == [unclear, failed]
+    dates = [row["settled_at"] for row in served["payments"][2:]]
+    assert dates == sorted(dates, reverse=True)
+
+
+def test_the_log_counts_a_payment_that_is_on_its_way(runtime):
+    _settle(runtime, runtime["legitimate_id"])
+    _set_payment(runtime, runtime["legitimate_id"], {"confirmation_status": "SUBMITTING"}, "SUBMITTED")
+    assert list_payments(runtime["workflow"])["totals"]["in_flight"] == 1
 
 
 def test_the_log_totals_a_fractional_amount_exactly(runtime):

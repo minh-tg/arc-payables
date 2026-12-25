@@ -50,6 +50,8 @@ from .screening import FixtureScreeningProvider, ScreeningResult
 from .settings import Settings
 from .store import (
     DuplicateInvoiceNumber,
+    InvoiceHasPayment,
+    InvoiceIsPaid,
     InvoiceMovedOn,
     PaymentAlreadySettled,
     PaymentAttemptChanged,
@@ -297,8 +299,10 @@ class APWorkflow:
     def evaluate(self, invoice_id: str, *, keep_rejection: bool = False) -> dict[str, Any]:
         """Evaluate an invoice on fresh evidence.
 
-        A rejected invoice is refused: only a reviewer takes a rejection back, with reopen(). The worker passes
-        `keep_rejection` to get such an invoice back as it is, because skipping it is no error there.
+        A rejected invoice is refused: only a reviewer takes a rejection back, with reopen(). A paid
+        invoice is refused too, because a new result can't change what was paid. One whose payment has not gone
+        through is not: a reviewer can still reject it, and that stops the payment. The worker passes
+        `keep_rejection` to get either back as it is, because skipping it is no error there.
         """
         invoice = self._invoice_or_404(invoice_id)
         # Read before the state is touched, so a rejection made from here on is seen as a new one.
@@ -307,7 +311,16 @@ class APWorkflow:
             if keep_rejection:
                 return self.get_invoice(invoice_id)
             raise self._rejected_error()
-        self.store.set_state(invoice_id, WorkflowState.EVIDENCE_CHECKING.value, "EVIDENCE_CHECKING_STARTED", {})
+        try:
+            self.store.set_state(
+                invoice_id, WorkflowState.EVIDENCE_CHECKING.value, "EVIDENCE_CHECKING_STARTED", {}, unless_paid=True
+            )
+        except InvoiceIsPaid as exc:
+            if keep_rejection:
+                return self.get_invoice(invoice_id)
+            raise WorkflowError(
+                409, "invoice_already_settled", "This invoice is already paid, so the checks don't run again."
+            ) from exc
         position = before._replace(state=WorkflowState.EVIDENCE_CHECKING.value)
         try:
             context = self._load_context(invoice)
@@ -366,6 +379,8 @@ class APWorkflow:
             try:
                 self._record_decision(invoice, decision, context, unchanged_since=position)
                 return
+            except InvoiceIsPaid:
+                return  # It was paid while the checks ran, and keeps the result it was paid on.
             except InvoiceMovedOn:
                 reviews, position = position.reviews, self.store.review_position(invoice.id)
             if position.reviews == reviews:
@@ -443,9 +458,15 @@ class APWorkflow:
             self.store.restore_rejection(invoice_id)
             if self.store.get_state(invoice_id) != WorkflowState.EVIDENCE_CHECKING.value:
                 return
-        self.store.set_state(
-            invoice_id, WorkflowState.NEEDS_RECONCILIATION.value, event, {"error_type": type(error).__name__}
-        )
+        with contextlib.suppress(InvoiceIsPaid):
+            # The payment can have gone through since. Its own state says more than this failure.
+            self.store.set_state(
+                invoice_id,
+                WorkflowState.NEEDS_RECONCILIATION.value,
+                event,
+                {"error_type": type(error).__name__},
+                unless_paid=True,
+            )
 
     def _sync_case(self, invoice: InvoiceRecord, decision: dict[str, Any]) -> None:
         """Keep the invoice's case file in step with the decision that was just recorded.
@@ -708,17 +729,26 @@ class APWorkflow:
         approvals = approvals[rejections[-1] :] if rejections else approvals
         if self.settings.auth_mode != "oidc":
             return approvals
-        active = []
-        for record in approvals:
-            actor = record.get("reviewer_identity") or {}
-            if (
-                actor.get("issuer") == self.settings.oidc_issuer
-                and actor.get("mfa_verified") is True
-                and "approver" in self.settings.oidc_subject_roles.get(actor.get("subject") or "", ())
-                and not self.store.auth_subject_revoked(actor["issuer"], actor["subject"])
-            ):
-                active.append(record)
-        return active
+        return [record for record in approvals if self.still_approver(record)]
+
+    def still_approver(self, record: dict[str, Any]) -> bool:
+        """Whether whoever gave this agreement may still give it: with individual sign-in, an approver who was
+        not removed. A shared token names nobody, so there it always counts."""
+        actor = record.get("reviewer_identity") or {}
+        return self._has_approver_role(record) and not (
+            self.settings.auth_mode == "oidc" and self.store.auth_subject_revoked(actor["issuer"], actor["subject"])
+        )
+
+    def _has_approver_role(self, record: dict[str, Any]) -> bool:
+        """The part of still_approver() that only needs the settings."""
+        if self.settings.auth_mode != "oidc":
+            return True
+        actor = record.get("reviewer_identity") or {}
+        return (
+            actor.get("issuer") == self.settings.oidc_issuer
+            and actor.get("mfa_verified") is True
+            and "approver" in self.settings.oidc_subject_roles.get(actor.get("subject") or "", ())
+        )
 
     def _reviews(self, invoice: InvoiceRecord, decision: dict[str, Any]) -> Reviews:
         """The approvals that count towards this stored decision, by the settings in force now."""
@@ -733,10 +763,27 @@ class APWorkflow:
             else 1,
         )
 
+    @staticmethod
+    def _refuse_another_result(decision: dict[str, Any] | None, **seen: str | None) -> None:
+        """Refuse a request about a result that is no longer the stored one.
+
+        The worker or someone else can run the checks while a person still looks at the old result. `seen` holds the
+        hashes of what that person saw. A caller that sends none acts on the newest result.
+        """
+        if any(value is not None and (decision or {}).get(name) != value for name, value in seen.items()):
+            raise WorkflowError(
+                409,
+                "result_changed",
+                "Something changed on this invoice since you looked at it. Look at the new result first, then decide.",
+            )
+
     def approve(self, invoice_id: str, approval: dict[str, Any]) -> dict[str, Any]:
         invoice = self._invoice_or_404(invoice_id)
         position = self.store.review_position(invoice_id)
         decision = self._effective_decision(self.store.get_decision(invoice_id), self.store.get_payment(invoice_id))
+        self._refuse_another_result(
+            decision, review_hash=approval.get("review_hash"), evidence_hash=approval.get("evidence_hash")
+        )
         if not decision or decision.get("action") != DecisionAction.ESCALATE.value:
             raise WorkflowError(409, "not_escalated", "This invoice does not need a reviewer.")
         # By the settings in force now: a decision stored before screening was tightened still marks its
@@ -798,6 +845,10 @@ class APWorkflow:
                 self.store.record_approval(invoice_id, record)
             else:
                 self.store.record_approval(invoice_id, record, rejected=decision, unchanged_since=position)
+        except InvoiceIsPaid as exc:
+            raise WorkflowError(
+                409, "invoice_already_settled", "This invoice is already paid, so nobody has to review it any more."
+            ) from exc
         except InvoiceMovedOn:
             # A newer decision can hold a sanctions match this one lacks. The rejection is about that one now.
             return self.approve(invoice_id, approval)
@@ -814,13 +865,20 @@ class APWorkflow:
                 # A person has decided. Evaluating it later would put it back in front of a reviewer.
                 self.store.mark_payment_evaluated(invoice_id, payment["payment_id"])
             return self.get_invoice(invoice_id)
-        return self.evaluate(invoice_id)
+        # It can be paid or rejected by now. The approval is stored, so that is no error.
+        return self.evaluate(invoice_id, keep_rejection=True)
 
     def own_addresses(self) -> frozenset[str]:
         """Addresses that can never be a supplier's: the paying wallet, the guard and the token, in lower case."""
         provider = self.payment_provider
         found = (getattr(provider, "wallet_address", None), getattr(provider, "guard_address", None))
         return frozenset(address.lower() for address in (*found, self.settings.network.usdc) if address)
+
+    @staticmethod
+    def _linked_too_late() -> WorkflowError:
+        return WorkflowError(
+            409, "invoice_already_settled", "This invoice already has a payment and cannot be linked to another bill."
+        )
 
     def link_to_purchase_invoice(
         self, invoice_id: str, purchase_invoice_id: str, reviewer: str, *, adopt_payee: bool = False
@@ -844,11 +902,7 @@ class APWorkflow:
         existing_payment = self.store.get_payment(invoice_id)
         if existing_payment and existing_payment.get("state") != WorkflowState.FAILED.value:
             # A failed payment leaves the invoice owed, and correcting its link is part of fixing it.
-            raise WorkflowError(
-                409,
-                "invoice_already_settled",
-                "This invoice already has a payment and cannot be linked to another bill.",
-            )
+            raise self._linked_too_late()
         if existing_payment and purchase_invoice_id != invoice.purchase_invoice_id:
             # Until its permit is dead, the failed payment can still pay the bill it was made for. That bill would be free
             # to be imported again after the link, and could then be paid twice.
@@ -960,9 +1014,13 @@ class APWorkflow:
                     **({"corrects": list(evidence.corrects_invoice_ids)} if evidence.corrects_invoice_ids else {}),
                 },
                 unless_rejected=True,
+                unless_payment=True,
             )
         except InvoiceMovedOn as exc:
             raise self._rejected_error() from exc
+        except InvoiceHasPayment as exc:
+            # It was paid while the bill was being read.
+            raise self._linked_too_late() from exc
         except DuplicateInvoiceNumber as exc:
             raise WorkflowError(
                 409,
@@ -980,7 +1038,14 @@ class APWorkflow:
         authorization_identity: dict | None = None,
         authorization_session_hash: str | None = None,
         authorized_by: dict | None = None,
+        review_hash: str | None = None,
+        evidence_hash: str | None = None,
     ) -> dict[str, Any]:
+        """Pay an invoice that passed its checks, or carry on with the payment it already has.
+
+        The hashes name the result the payer looked at. A newer one is refused, unless a payment exists: that
+        one was authorized before and is only finished here.
+        """
         invoice = self._invoice_or_404(invoice_id)
         existing = self.store.get_payment(invoice_id)
         replaces = None
@@ -1004,6 +1069,7 @@ class APWorkflow:
         prior_snapshot = self.store.get_evidence_snapshot(invoice_id)
         if not prior_decision or not prior_snapshot:
             raise WorkflowError(409, "evaluation_required", "Run the checks before you pay.")
+        self._refuse_another_result(prior_decision, review_hash=review_hash, evidence_hash=evidence_hash)
         if prior_decision.get("action") != DecisionAction.PAY_NOW.value:
             raise WorkflowError(409, "payment_not_eligible", "This invoice cannot be paid now.")
 
@@ -1494,6 +1560,7 @@ class APWorkflow:
                 actor,
                 needed=self.approvals_to_allow_payments(),
                 same_person=lambda one, other: reviewer_key(one) == reviewer_key(other),
+                still_counts=self._has_approver_role,
             )
         except SamePersonAgain as exc:
             raise WorkflowError(

@@ -32,6 +32,9 @@ FAILED = "failed"
 REJECTED = "rejected"
 NOT_ATTEMPTED = "not_attempted"
 
+#: Not finished yet: on its way, unclear, or paid without a booking.
+OPEN = frozenset({IN_FLIGHT, UNCONFIRMED, SETTLED_NOT_RECORDED})
+
 
 def _outcome(payment: dict | None, state: str | None) -> dict[str, Any]:
     """One plain answer, and the reason behind it, from the payment's own fields."""
@@ -65,6 +68,13 @@ def _outcome(payment: dict | None, state: str | None) -> dict[str, Any]:
             "code": IN_FLIGHT,
             "success": False,
             "summary": f"Sent. Waiting for confirmation (status {confirmation}).",
+            "reason": failure,
+        }
+    if confirmation == "HASH_MISSING":
+        return {
+            "code": UNCONFIRMED,
+            "success": False,
+            "summary": "Probably paid, but the transaction hash is missing. Check the status, do not send it again.",
             "reason": failure,
         }
     if confirmation in {"UNCERTAIN", "UNAVAILABLE"}:
@@ -125,8 +135,13 @@ def list_payments(
     confirmation: str | None = None,
     ledger: str | None = None,
     limit: int | None = MAX_ROWS,
+    open_first: bool = False,
 ) -> dict[str, Any]:
-    """Every payment the agent has authorized, newest first, with what became of it. No limit gives all rows."""
+    """Every payment the agent has authorized, newest first, with what became of it. No limit gives all rows.
+
+    A payment has no date before it is confirmed, so by date the open ones come last, and the limit cuts them
+    off first. `open_first` puts them on top, then the failed ones that nobody has paid again.
+    """
     simulated = workflow.settings.payment_provider == "mock"
     rows: list[dict[str, Any]] = []
 
@@ -148,7 +163,14 @@ def list_payments(
         ]
         rows.extend(row for row in candidates if wanted(row))
 
-    rows.sort(key=lambda row: (row["settled_at"] or "", row["invoice_number"]), reverse=True)
+    def urgency(row: dict[str, Any]) -> int:
+        code = row["outcome"]["code"]
+        return 2 if code in OPEN else 1 if code in {FAILED, REJECTED} and not row["replaced"] else 0
+
+    rows.sort(
+        key=lambda row: (urgency(row) if open_first else 0, row["settled_at"] or "", row["invoice_number"]),
+        reverse=True,
+    )
     # Totals are summed in whole units and converted once. Summing the rendered strings is how a
     # total silently works for 250 USDC and raises for 0.01 of one.
     return {
@@ -158,11 +180,18 @@ def list_payments(
             "settled": sum(1 for row in rows if row["outcome"]["code"] == SETTLED),
             "settled_not_recorded": sum(1 for row in rows if row["outcome"]["code"] == SETTLED_NOT_RECORDED),
             "unconfirmed": sum(1 for row in rows if row["outcome"]["code"] == UNCONFIRMED),
+            "in_flight": sum(1 for row in rows if row["outcome"]["code"] == IN_FLIGHT),
             # A failure a retry replaced is closed; it stays in the log but needs nobody's attention.
             "failed": sum(1 for row in rows if row["outcome"]["code"] in {FAILED, REJECTED} and not row["replaced"]),
             "replaced_failures": sum(1 for row in rows if row["replaced"]),
-            # One amount per invoice: a replaced attempt is the same obligation, not a second one.
-            "value_usdc": units_to_usdc(sum(int(row["amount_units"]) for row in rows if not row["replaced"])),
+            # What suppliers got. A payment that failed or is unclear is not in it.
+            "value_usdc": units_to_usdc(
+                sum(
+                    int(row["amount_units"])
+                    for row in rows
+                    if row["outcome"]["code"] in {SETTLED, SETTLED_NOT_RECORDED} and not row["replaced"]
+                )
+            ),
             "fees_usdc": units_to_usdc(sum(int(row["fee_units"] or 0) for row in rows)),
         },
         "payments": rows[:limit],
