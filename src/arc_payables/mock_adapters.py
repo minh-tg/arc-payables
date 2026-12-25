@@ -385,8 +385,8 @@ class MockPaymentProvider:
         self.chain_id = 5_042_002
         self.failure_mode = failure_mode
         self._balance_units = balance_units
-        # Models the allowance operation that precedes the guarded call on a real chain, so the
-        # accounting path for a multi-operation fee can be tested without one.
+        # Models the allowance operation of payments from before PaymentVault, so the accounting path for
+        # their several fees stays tested.
         self.approve_fee_units = approve_fee_units
         self._payments_by_id: dict[str, PaymentSubmission] = {}
         self._payments_by_key: dict[str, PaymentSubmission] = {}

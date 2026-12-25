@@ -28,8 +28,8 @@ def warnings(caplog, text, **kwargs):
 
 
 def test_link_to_a_repository_file_becomes_a_github_url():
-    html = render("See [the guard](../src/PaymentGuard.sol).")
-    assert f'href="{REPO}/blob/main/src/PaymentGuard.sol"' in html
+    html = render("See [the guard](../src/PaymentVault.sol).")
+    assert f'href="{REPO}/blob/main/src/PaymentVault.sol"' in html
 
 
 def test_fragment_query_and_title_are_kept():

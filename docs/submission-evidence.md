@@ -129,7 +129,7 @@ Remove credentials, entity secrets, signing keys, tokens and personal/customer i
 
 ## 3. What the safety evidence establishes—and does not
 
-**Verified in source:** [PaymentGuard.sol](../src/PaymentGuard.sol) checks the permit signature, payer, token, expiry and payment ID, and applies configured spending caps before the transfer. Its cap fields are declared immutable; zero-valued caps disable their respective checks. These are source findings, not a substitute for bytecode-equivalence verification.
+**Verified in source:** [PaymentGuard.sol](https://github.com/minh-tg/arc-payables/blob/76fb82c/src/PaymentGuard.sol) checks the permit signature, payer, token, expiry and payment ID, and applies configured spending caps before the transfer. Its cap fields are declared immutable; zero-valued caps disable their respective checks. These are source findings, not a substitute for bytecode-equivalence verification.
 
 The contract accepts the recipient in a signed permit; it does **not** hardcode an approved-supplier allowlist. Trusted supplier verification remains an off-chain policy/onboarding boundary. A signer-authorized wrong recipient is not independently recognized as wrong by this contract. The model's authority, wallet permissions and signer isolation must also be reviewed; the existence of the guard is not proof that every possible wallet transfer must pass through it.
 

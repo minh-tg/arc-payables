@@ -43,8 +43,8 @@ production treasury.
 * `SIGNER_BACKEND` is a closed set: `kms` fails closed rather than falling back to a local key, and
   an unknown value is refused. With `SIGNER_BACKEND=pkcs11`, start-up refuses a token key that is
   extractable, on the wrong curve, unable to sign, or whose private value can be read.
-* Any configuration that would allow an unbounded payment is refused at deployment: the guard
-  cannot be deployed without an explicit budget, and an epoch cap smaller than a single payment is
+* Any configuration that would allow an unbounded payment is refused at deployment: the payment
+  contract cannot be deployed without explicit caps, and an epoch cap smaller than a single payment is
   rejected.
 * Credentials belong in the environment, never in the repository. `LICENSE`, `.gitignore` and CI
   are configured so a secret in the tree is a mistake rather than a convenience.

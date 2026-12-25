@@ -469,8 +469,8 @@ class PaymentSubmission:
     fee_breakdown: dict[str, int] | None = None
     """Measured fee per on-chain stage of this payment.
 
-    Settling one authorization can take several operations - clearing an old allowance, setting the
-    exact one, then the guarded call - and every one of them costs gas that this deployment absorbs.
+    A payment is one operation, ``guard``. Records from before PaymentVault can also have the operations that set
+    an allowance (``approve``, ``approve_reset``), and every one of them cost gas that this deployment absorbed.
     ``fee_units`` is their sum, so the ledger books the whole cost, and this records where it went
     so an accountant can reconcile the total against the individual transactions.
     """

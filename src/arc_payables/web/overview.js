@@ -55,7 +55,7 @@ function contractLimits(caps, deployment) {
 
 async function renderOverview(root) {
   const [forecast, attention, worker, setup, plan] = await Promise.all([
-    api('/forecast?days=30'), api('/attention'), optional('/worker/status'), optional('/setup'), optional('/plan'),
+    optional('/forecast?days=30'), api('/attention'), optional('/worker/status'), optional('/setup'), optional('/plan'),
   ]);
   // The guided demo needs only its two invoices, so the overview reads those, and only in the demo,
   // rather than the whole invoice list.
@@ -80,11 +80,11 @@ async function renderOverview(root) {
   root.append(sectionHeading({ title: 'What you owe', trailing: h('a', { class: 'btn btn-primary', href: '#/queue' }, 'Open invoices') }));
   root.append(statGrid([
     { label: 'Ready to pay', value: String(plan?.planned_spend_usdc ?? '—'), unit: 'USDC', note: 'Passed all checks', icon: 'check' },
-    { label: 'Due in 30 days', value: String(forecast.due_within_horizon_usdc ?? '—'), unit: 'USDC', note: 'Includes invoices on hold', icon: 'fileText' },
-    { label: 'Available', value: String(plan?.spendable_usdc ?? '—'), unit: 'USDC', note: `After keeping ${money(forecast.reserve_floor_usdc)} in reserve`, concept: 'reserve_floor', icon: 'wallet' },
+    { label: 'Due in 30 days', value: String(forecast?.due_within_horizon_usdc ?? '—'), unit: 'USDC', note: 'Includes invoices on hold', icon: 'fileText' },
+    { label: 'Available', value: String(plan?.spendable_usdc ?? '—'), unit: 'USDC', note: forecast ? `After keeping ${money(forecast.reserve_floor_usdc)} in reserve` : 'The balance could not be read', concept: 'reserve_floor', icon: 'wallet' },
     { label: 'Needs attention', value: String(listed), tone: waiting ? 'warn' : listed ? undefined : 'good', note: `${attention.critical || 0} critical · ${attention.warning || 0} ${attention.warning === 1 ? 'warning' : 'warnings'} · ${notes} ${notes === 1 ? 'note' : 'notes'}`, icon: 'alert' },
   ]));
-  root.append(contractLimits(forecast.guard_caps_usdc, setup?.deployment));
+  root.append(contractLimits(forecast?.guard_caps_usdc, setup?.deployment));
   if (!setup) root.append(h('p', { class: 'warn-text', role: 'status' }, 'Could not tell whether payments are real or simulated. Refresh before you pay anything.'));
   const journey = demoJourney(invoices, setup?.deployment, invoiceCount);
   if (journey) root.append(h('details', { class: 'demo-guide', open: !(invoices || []).some((row) => row.invoice.id === 'demo-invoice-legitimate' && row.state === 'ERP_RECORDED') }, h('summary', {}, 'Try it with two example invoices'), journey));
@@ -101,7 +101,7 @@ async function renderOverview(root) {
       h('td', {}, badge(item.severity, item.severity === 'critical' ? 'bad' : item.severity === 'warning' ? 'warn' : 'neutral')),
       h('td', {}, item.summary),
       h('td', { style: 'white-space: nowrap;' }, invoice?.invoice_number || '—'),
-      h('td', {}, h('a', { class: 'btn', href }, invoice ? 'Open invoice' : 'Details')),
+      h('td', { style: 'white-space: nowrap;' }, h('a', { class: 'btn', href }, invoice ? 'Open invoice' : 'Details')),
     );
   });
   const exceptions = h('section', { class: 'card' },
@@ -110,8 +110,10 @@ async function renderOverview(root) {
   );
   const health = workerHealth(worker);
   const coverage = panel('Cash',
-    h('p', {}, forecast.shortfall ? badge('Not enough for everything due', 'warn') : badge('Enough for everything due', 'good')),
-    forecast.shortfall
+    h('p', {}, !forecast ? badge('Unknown', 'warn') : forecast.shortfall ? badge('Not enough for everything due', 'warn') : badge('Enough for everything due', 'good')),
+    !forecast
+      ? h('p', { class: 'muted' }, 'The balance could not be read, so there is no forecast.')
+      : forecast.shortfall
       ? h('p', { class: 'guide-note' }, `From ${formatDate(forecast.shortfall_date)}, invoices worth ${money(forecast.shortfall_usdc)} cannot be paid without going below the reserve.`)
       : h('p', { class: 'muted' }, 'Everything due in the next 30 days can be paid, and the reserve stays intact.'),
     h('a', { class: 'btn', href: '#/treasury' }, 'Open cash forecast'),

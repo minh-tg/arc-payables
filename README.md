@@ -9,10 +9,10 @@ supplier record, and pays suppliers in USDC on [Arc](https://arc.io). You host i
 
 - The payee comes from the supplier record. A wallet address printed on an invoice is never paid, and
   approving the invoice does not change that.
-- Payments go through a small contract, `PaymentGuard`, with caps per payment, per period and per
-  recipient. The caps are set when you deploy it and nobody can raise them afterwards. They don't
-  protect the wallet itself: whoever steals its credentials can go around the contract, so
-  [keep the balance small](docs/how-it-works.md#what-the-caps-do-not-cover).
+- The money sits in a small contract, `PaymentVault`, and leaves it only against a signed permit, within
+  caps per payment, per period and per recipient. Nobody can raise the caps after you deploy it. Someone
+  who takes over the whole server can still
+  [pay out up to those caps](docs/how-it-works.md#what-a-stolen-server-can-still-do), so choose them small.
 - An invoice that fails a check waits for a person and says why.
 - Every decision goes into a signed hash chain, so an edited entry shows up when you verify it. Deleted
   recent entries only show up if you also [publish the chain's head](docs/audit-anchor.md).
@@ -60,8 +60,8 @@ Each live part is configuration. None of the credentials below are in this repos
 
 | Part | You provide | Guide |
 | --- | --- | --- |
-| Payment guard | A deployment of `PaymentGuard` with your caps and a policy signing key | [docs/testnet.md](docs/testnet.md) |
-| Payer wallet | A Circle Developer-Controlled SCA wallet, or a local key on testnet | [docs/testnet.md](docs/testnet.md) |
+| Payment contract | A deployment of `PaymentVault` with your caps, a policy signing key and a treasurer key you keep offline | [docs/testnet.md](docs/testnet.md) |
+| Paying wallet | Holds a little USDC for gas: a Circle Developer-Controlled SCA wallet, or a local key on testnet | [docs/testnet.md](docs/testnet.md) |
 | Accounting | An ERPNext site and a scoped API user, or a [plug-in connector](docs/connectors.md) | [docs/erpnext.md](docs/erpnext.md), [docs/accounting.md](docs/accounting.md) |
 | Sign-in | An OIDC provider with MFA for staff and approvers | [docs/identity.md](docs/identity.md) |
 | Policy key custody | An environment key, or a PKCS#11 token | [docs/signing.md](docs/signing.md) |
@@ -70,7 +70,7 @@ Each live part is configuration. None of the credentials below are in this repos
 
 Copy [.env.example](.env.example) to start; it lists the common settings with a comment on each. The **Setup** screen
 in the console lists what a deployment still needs and what stops working without it. Before the
-first live payment, `uv run arc-payables-verify-arc` reads the chain, the guard and the wallet back
+first live payment, `uv run arc-payables-verify-arc` reads the chain, the contract and the wallet back
 and lists anything missing, without signing.
 
 ## Documentation

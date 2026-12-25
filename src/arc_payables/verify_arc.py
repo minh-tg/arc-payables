@@ -21,8 +21,17 @@ import httpx
 from eth_account import Account
 from eth_utils import keccak
 
+from .alerting import LOW_GAS_USDC
 from .domain import ARC_TESTNET_CHAIN_ID, USDC_SCALE
-from .evm import decode_bool, decode_uint256, encode_balance_of, selector
+from .evm import (
+    OLD_CONTRACT,
+    SIGNER_IS_THE_WALLET,
+    TREASURER_IS_THE_WALLET,
+    decode_bool,
+    decode_uint256,
+    encode_balance_of,
+    selector,
+)
 from .settings import Settings, get_settings
 
 DECIMALS_SELECTOR = "0x" + selector("decimals()").hex()
@@ -34,6 +43,8 @@ EPOCH_CAP_SELECTOR = "0x" + selector("epochCap()").hex()
 RECIPIENT_EPOCH_CAP_SELECTOR = "0x" + selector("recipientEpochCap()").hex()
 EPOCH_LENGTH_SELECTOR = "0x" + selector("epochLength()").hex()
 PAUSED_SELECTOR = "0x" + selector("paused()").hex()
+NO_GAS = "the paying wallet has no USDC for gas, so nothing can be paid. The money in the contract can't pay for it"
+TREASURER_SELECTOR = "0x" + selector("treasurer()").hex()
 
 # Standard EntryPoint v0.7 UserOperationEvent. The paymaster is the third indexed argument
 # (userOpHash, sender, paymaster, ...), so it travels as topics[3], the low 20 bytes of the word.
@@ -211,6 +222,26 @@ def verify(
         else:
             findings.append(f"OK    guard paymentToken is the {network.label} USDC address")
 
+        try:
+            treasurer = _address_from_word(
+                rpc.call("eth_call", [{"to": view.guard_address, "data": TREASURER_SELECTOR}, "latest"])
+            )
+        except RuntimeError as exc:
+            if "revert" not in str(exc).lower():
+                raise
+            treasurer = "0x"
+        if len(treasurer) != 42:
+            guard_ok = False
+            findings.append(f"FAIL  {OLD_CONTRACT}")
+        elif treasurer.lower() == (view.wallet_address or "").lower():
+            guard_ok = False
+            findings.append(f"FAIL  {TREASURER_IS_THE_WALLET}")
+        else:
+            findings.append(f"OK    only {treasurer} can take money out of the contract without paying a supplier")
+        if onchain_signer.lower() == (view.wallet_address or "").lower():
+            guard_ok = False
+            findings.append(f"FAIL  {SIGNER_IS_THE_WALLET}")
+
         # A guard with no cap is not a guarded guard: the whole point is that the budget
         # cannot be exceeded by the caller, so verify the budget is actually set.
         per_payment = decode_uint256(
@@ -247,21 +278,32 @@ def verify(
             # A paused guard is a deliberate operating state, not a misconfiguration, but it is
             # still not ready to pay, so it must not be reported as ready.
             guard_ok = False
-            findings.append("FAIL  guard is paused; payments revert until the pauser resumes it")
+            findings.append("FAIL  guard is paused; payments revert until the treasurer resumes it")
     else:
         guard_ok = False
         findings.append(f"TODO  no guard address is configured for the {view.label} provider; nothing is guarded yet")
     ok = ok and guard_ok
 
+    if view.guard_address:
+        held = decode_uint256(
+            rpc.call("eth_call", [{"to": usdc, "data": encode_balance_of(view.guard_address)}, "latest"])
+        )
+        findings.append(f"INFO  the contract holds {_usdc(held)} USDC for payments")
     if view.wallet_address:
         native = int(rpc.call("eth_getBalance", [view.wallet_address, "latest"]), 16)
         findings.append(
             f"INFO  {view.label} payer {view.wallet_address} holds {native} wei native (Arc pays gas in USDC, 18 decimals)"
         )
-        erc20 = decode_uint256(
-            rpc.call("eth_call", [{"to": usdc, "data": encode_balance_of(view.wallet_address)}, "latest"])
+        if native <= 0 and view.name == "circle":
+            findings.append("INFO  that wallet has no USDC for gas. Payments work only if Circle pays the gas")
+        elif native <= 0:
+            ok = False
+            findings.append(f"FAIL  {NO_GAS}")
+        elif native < LOW_GAS_USDC * 10**18:
+            findings.append(f"INFO  that is less than {LOW_GAS_USDC} USDC. Send the wallet a little more for gas")
+        findings.append(
+            "INFO  that wallet only pays for gas, so keep little in it: the contract's limits do not cover it"
         )
-        findings.append(f"INFO  {view.label} payer ERC-20 USDC balance is {_usdc(erc20)} USDC (6 decimals)")
     else:
         findings.append(f"TODO  no payer address is configured for the {view.label} provider; no balance was checked")
 

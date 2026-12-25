@@ -26,6 +26,8 @@ from .domain import utcnow
 SOURCE = "arc-payables"
 
 WARNING = "warning"
+#: One payment on Arc Testnet cost about a cent, so this is enough for several more.
+LOW_GAS_USDC = 0.1
 CRITICAL = "critical"
 
 
@@ -44,6 +46,11 @@ class Alert:
         if self.key:
             body["key"] = self.key
         return body
+
+
+def gas_is_low(snapshot: dict[str, Any]) -> bool:
+    left = snapshot.get("wallet_gas_usdc")
+    return left is not None and left < LOW_GAS_USDC
 
 
 def evaluate_alerts(
@@ -105,6 +112,16 @@ def evaluate_alerts(
                 if newest
                 else "there is no backup",
                 {"newest_at": newest},
+            )
+        )
+
+    if gas_is_low(snapshot) and not snapshot.get("wallet_gas_sponsored"):
+        alerts.append(
+            Alert(
+                "wallet_gas_low",
+                WARNING,
+                f"the paying wallet has {snapshot['wallet_gas_usdc']:.6f} USDC left for gas",
+                {"wallet_gas_usdc": snapshot["wallet_gas_usdc"]},
             )
         )
 

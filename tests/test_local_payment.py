@@ -33,7 +33,7 @@ def chain():
     with AnvilChain() as running:
         running.deploy_suite(EIP712PermitSigner(DEFAULT_POLICY_KEY).address, epoch_length=SINGLE_EPOCH_LENGTH)
         running.fund_native(running.wallet.address, 10**18)
-        running.mint(running.wallet.address, 5_000 * USDC_SCALE)
+        running.fund_payments(5_000 * USDC_SCALE)
         yield running
 
 
@@ -88,17 +88,15 @@ def test_pays_the_supplier_exactly_and_reports_a_measured_fee(tmp_path, chain):
         assert chain.erc20_balance(SUPPLIER) - before == INVOICE_USDC * USDC_SCALE
         assert payment["transaction_hash"].startswith("0x")
 
-        # The booked fee must be the cost of *every* on-chain operation, not just the guarded call:
-        # this deployment also pays for setting the exact allowance. The expected total is rebuilt
-        # here from each operation's own receipt, read back off the chain, so neither a wrong scale
-        # nor a dropped operation can pass.
+        # The expected fee is rebuilt from the receipt on the chain, so neither a wrong scale nor a dropped
+        # operation can pass.
         stored = store.get_payment(invoice_id)
         operations = [
             (event["payload"]["stage"], event["payload"]["provider_transaction_id"])
             for event in store.events(invoice_id)
             if event["type"] == "PAYMENT_OPERATION_SUBMITTED"
         ]
-        assert [stage for stage, _ in operations] == ["approve", "guard"], operations
+        assert [stage for stage, _ in operations] == ["guard"], operations
         per_stage = {}
         for stage, tx_hash in operations:
             receipt = provider._wait_receipt(tx_hash)
@@ -107,12 +105,9 @@ def test_pays_the_supplier_exactly_and_reports_a_measured_fee(tmp_path, chain):
         expected_units = sum(per_stage.values())
         assert int(stored["fee_units"]) == expected_units, per_stage
         assert stored["fee_breakdown"] == per_stage
-        # Both operations really did cost something, or this test would prove nothing.
-        assert per_stage["approve"] > 0 and per_stage["guard"] > 0
         assert expected_units > 1, "a gas cost this size must not collapse to a single micro-USDC"
 
-        # The exact allowance the guard pulled is fully consumed, leaving nothing behind.
-        assert provider._allowance() == 0
+        assert chain.erc20_balance(chain.wallet.address) == 0, "the wallet never held the payment money"
         assert provider._guard_used(stored["permit"]["payment_id"]) is True
     finally:
         provider.close()
@@ -223,7 +218,7 @@ def test_guard_budget_and_spend_are_read_back_off_the_chain(tmp_path, chain):
         provider.close()
 
 
-def test_a_stop_after_the_allowance_keeps_the_payment_back(tmp_path, chain, monkeypatch):
+def test_a_stop_during_the_last_checks_keeps_the_payment_back(tmp_path, chain, monkeypatch):
     settings, store, provider, workflow, invoice_id = _workflow(tmp_path, chain)
     try:
         before = chain.erc20_balance(SUPPLIER)
@@ -238,7 +233,6 @@ def test_a_stop_after_the_allowance_keeps_the_payment_back(tmp_path, chain, monk
         workflow.submit_payment(invoice_id)
         payment = store.get_payment(invoice_id)
         assert payment["withheld_reason"] == "WITHHELD_STOPPED"
-        assert payment["fee_breakdown"]["approve"] > 0
         assert chain.erc20_balance(SUPPLIER) == before
 
         monkeypatch.setattr(provider, "_simulate", simulate)
@@ -308,7 +302,7 @@ def test_on_chain_budget_refuses_a_payment_the_policy_approves(tmp_path):
             epoch_length=SINGLE_EPOCH_LENGTH,
         )
         bounded.fund_native(bounded.wallet.address, 10**18)
-        bounded.mint(bounded.wallet.address, 5_000 * USDC_SCALE)
+        bounded.fund_payments(5_000 * USDC_SCALE)
         settings, store, provider, workflow, invoice_id = _workflow(tmp_path, bounded)
         try:
             evaluated = workflow.evaluate(invoice_id)
@@ -332,8 +326,7 @@ def test_insufficient_balance_fails_before_broadcasting(tmp_path, chain):
     try:
         workflow.evaluate(invoice_id)
         before = chain.erc20_balance(SUPPLIER)
-        drained = chain.erc20_balance(chain.wallet.address)
-        chain.transfer("0x00000000000000000000000000000000000000ff", drained)
+        chain.withdraw(chain.erc20_balance(chain.guard_address))
         try:
             from arc_payables.domain import ARC_TESTNET_CHAIN_ID, ARC_TESTNET_USDC, PaymentPermit
 
@@ -359,7 +352,7 @@ def test_insufficient_balance_fails_before_broadcasting(tmp_path, chain):
             # Nothing was broadcast, so the supplier balance is untouched.
             assert chain.erc20_balance(SUPPLIER) == before
         finally:
-            chain.mint(chain.wallet.address, 5_000 * USDC_SCALE)
+            chain.fund_payments(5_000 * USDC_SCALE)
     finally:
         provider.close()
 

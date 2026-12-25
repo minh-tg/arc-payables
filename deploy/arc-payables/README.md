@@ -135,6 +135,7 @@ Alerts are stored on the pass and shown in the Worker view. A webhook is optiona
 | `worker_failing` | Inspect the latest pass steps and worker logs. Correct the underlying provider or configuration fault. |
 | `audit_chain_broken` | Stop payment operations. Preserve the database and investigate the audit history before resuming. |
 | `reserve_breached` | Check the treasury balance and reserve configuration. Do not bypass the policy floor. |
+| `wallet_gas_low` | Send the paying wallet a little USDC for gas. The money for suppliers belongs in the payment contract. |
 | `settlements_unconfirmed` | Reconcile the transaction against Arc. Never resend an uncertain payment. |
 | `payments_not_in_ledger` | Inspect ERPNext references and retry the idempotent writeback. Do not resubmit the chain payment. |
 

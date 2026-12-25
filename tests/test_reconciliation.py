@@ -523,6 +523,62 @@ def test_a_record_from_another_guard_is_not_reconciled_against_this_one(tmp_path
     assert GUARD_MISMATCH in _kinds(report)
 
 
+def _from_the_contract_before(payment: dict, **changed) -> dict:
+    return {**_log(payment, tx_hash=payment["transaction_hash"] or "0x" + "99" * 32, **changed), "address": OTHER_GUARD}
+
+
+@pytest.mark.parametrize("known_from", ["saved history", "transaction"])
+def test_a_payment_of_the_contract_used_before_is_checked_against_that_contract(tmp_path, monkeypatch, known_from):
+    workflow, store, invoice_id = _workflow(tmp_path, guard=OTHER_GUARD)
+    payment = _settle(workflow, invoice_id)
+
+    def compared(log):
+        if known_from == "transaction":
+            return reconcile(
+                store, _settings(tmp_path), rpc=StubRpc(receipts={payment["transaction_hash"]: {"logs": [log]}})
+            )
+        read = type(store).contract_logs
+        monkeypatch.setattr(
+            store, "contract_logs", lambda chain, at: [log] if at == OTHER_GUARD else read(store, chain, at)
+        )
+        return reconcile(store, _settings(tmp_path), rpc=StubRpc())
+
+    report = compared(_from_the_contract_before(payment))
+    assert report.ok is True, "changing the contract as planned is not a fault"
+    assert [(f.kind, f.severity) for f in report.findings] == [(GUARD_MISMATCH, "review")]
+    wrong = compared(_from_the_contract_before(payment, amount_units=payment["permit"]["amount_units"] + 1))
+    assert wrong.ok is False and "amount_mismatch" in _kinds(wrong)
+
+
+def test_an_unclear_payment_of_the_contract_used_before_is_never_called_unpaid(tmp_path):
+    """The new contract knows nothing about it. "It did not settle" would let the bill be paid a second time."""
+    workflow, store, invoice_id = _workflow(tmp_path, guard=OTHER_GUARD)
+    _settle(workflow, invoice_id)
+    _forget_transaction(store, invoice_id)
+    _expire_permit(store, invoice_id)
+    report = reconcile(store, _settings(tmp_path), rpc=StubRpc())
+    assert NOT_SETTLED_PROVEN not in _kinds(report)
+    assert [(f.kind, f.severity) for f in report.findings] == [(GUARD_MISMATCH, "blocking")]
+    assert "Do not pay it another way" in report.findings[0].detail
+
+
+def test_a_node_that_does_not_answer_is_no_fault_of_an_older_payment(tmp_path):
+    workflow, store, invoice_id = _workflow(tmp_path, guard=OTHER_GUARD)
+    _settle(workflow, invoice_id)
+    report = reconcile(store, _settings(tmp_path), rpc=StubRpc(fail_on={"eth_getTransactionReceipt"}))
+    assert report.ok is True
+    assert _kinds(report) == {UNRESOLVED_UNCERTAINTY, GUARD_MISMATCH}
+
+
+def test_a_payment_the_contract_used_before_made_but_the_record_calls_failed_is_found(tmp_path):
+    workflow, store, invoice_id = _workflow(tmp_path, guard=OTHER_GUARD)
+    payment = _settle(workflow, invoice_id)
+    store.update_payment(invoice_id, {"confirmation_status": "FAILED"}, "FAILED", "TEST_FAILED")
+    rpc = StubRpc(receipts={payment["transaction_hash"]: {"logs": [_from_the_contract_before(payment)]}})
+    report = reconcile(store, _settings(tmp_path), rpc=rpc)
+    assert report.ok is False and SETTLED_BUT_RECORDED_FAILED in _kinds(report)
+
+
 def test_a_mock_deployment_says_there_is_nothing_to_reconcile(tmp_path):
     workflow, store, invoice_id = _workflow(tmp_path)
     _settle(workflow, invoice_id)
@@ -623,7 +679,7 @@ def chain():
     with AnvilChain() as running:
         running.deploy_suite(EIP712PermitSigner(DEFAULT_POLICY_KEY).address)
         running.fund_native(running.wallet.address, 10**18)
-        running.mint(running.wallet.address, 5_000 * USDC_SCALE)
+        running.fund_payments(5_000 * USDC_SCALE)
         yield running
 
 

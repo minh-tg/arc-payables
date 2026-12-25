@@ -41,7 +41,7 @@ function caseRecord(item, blocked, approvalOn = true, approvable = true) {
   }
   if (item.check_code === 'screening_flagged') return 'Investigate the match';
   if (!item.source_id) {
-    return item.source_type === 'Treasury balance' ? 'Wallet balance' : 'Missing. Create or link one.';
+    return item.source_type === 'Treasury balance' ? 'Balance' : 'Missing. Create or link one.';
   }
   return h('span', {}, item.source_type, ' ', h('span', { class: 'mono' }, item.source_id));
 }

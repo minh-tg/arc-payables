@@ -27,10 +27,17 @@ from .attention import build_attention
 from .audit_log import list_payments, payment_report, verify_payment
 from .auth import MUTATIONS, OIDCAuth, mount_auth
 from .auth import fail as auth_fail
-from .circle_adapter import CircleNotificationKeys, CircleNotificationKeyUnavailable, verify_notification_signature
+from .circle_adapter import (
+    CircleAdapterError,
+    CircleNotificationKeys,
+    CircleNotificationKeyUnavailable,
+    verify_notification_signature,
+)
 from .deliberation import build_order_planner
 from .domain import InvoiceLine, InvoiceRecord, WorkflowState, usdc_to_units
+from .evm import contract_problem
 from .forecast import build_forecast
+from .local_payment import LocalPaymentError
 from .metrics import collect, render
 from .monitoring import rescreen_suppliers, supplier_risk_overview
 from .prioritisation import PaymentPrioritiser
@@ -45,6 +52,7 @@ ADDRESS_RE = re.compile(r"^0x[a-fA-F0-9]{40}$")
 HASH_RE = re.compile(r"^(?:0x)?[a-fA-F0-9]{64}$")
 
 webhook_log = logging.getLogger("arc_payables.webhook")
+logger = logging.getLogger("arc_payables.api")
 
 #: The only notification types this receiver acts on. An unrecognised type is recorded and ignored:
 #: a notification must never change local state because it was not understood.
@@ -415,6 +423,19 @@ def create_app(
     @app.exception_handler(WorkflowError)
     async def workflow_error_handler(request: Request, exc: WorkflowError):
         return JSONResponse(status_code=exc.status_code, content={"error": {"code": exc.code, "message": str(exc)}})
+
+    @app.exception_handler(CircleAdapterError)
+    @app.exception_handler(LocalPaymentError)
+    async def payment_provider_error_handler(request: Request, exc: Exception):
+        # The provider's own words can name hosts and accounts, so they go to the log and not into the answer.
+        logger.warning("%s %s: the payment provider failed: %s", request.method, request.url.path, exc)
+        problem = contract_problem(exc)
+        message = (
+            f"Nothing can be paid: {problem}." if problem else "The payment provider could not be read. Try again."
+        )
+        return JSONResponse(
+            status_code=503, content={"error": {"code": "payment_provider_unavailable", "message": message}}
+        )
 
     @app.exception_handler(RequestValidationError)
     async def request_validation_handler(request: Request, exc: RequestValidationError):

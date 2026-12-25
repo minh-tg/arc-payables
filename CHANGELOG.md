@@ -42,6 +42,14 @@ a release renames that section to the new version.
 - Without a reviewer, at most `MAX_INVOICE_USDC` now goes to one supplier in 7 days, and at most five times that
   to everyone in 24 hours. If your suppliers send several smaller bills a week, set `MAX_SUPPLIER_WEEK_USDC` and
   `MAX_DAY_USDC` to what is normal for you, or those bills wait for a reviewer.
+- **Payments need a new contract.** `PaymentVault` replaces `PaymentGuard` and holds the money for suppliers itself.
+  With real payments, the service refuses the old contract, and a paying wallet that is also the treasurer or the
+  signing key. Deploy the new one, point `CIRCLE_GUARD_ADDRESS` or
+  `LOCAL_PAYMENT_GUARD_ADDRESS` at it, send it the money and leave the paying wallet a little USDC for gas. The steps
+  are in `docs/operations.md`. Finish open payments first. The deploy settings are now called `PAYMENT_VAULT_*`,
+  with a treasurer and the paying wallet as new ones. They are no longer in `.env.example`: set them in the shell
+  you deploy from, and remove the `PAYMENT_GUARD_*` ones and `DEPLOYER_PRIVATE_KEY` from `.env`.
+- The balance and the reserve now count the money in the contract instead of the wallet.
 - The Compose setup has a third service, `backup`, and a second volume, `arc-payables-backups`. If you changed the file,
   add both. Backups made before stay in `data/backups` in the old volume, and the Automation page lists the new ones.
 - With real payments, the worker now raises `backup_overdue` when the newest backup in `BACKUP_DIRECTORY` is older than
@@ -51,6 +59,12 @@ a release renames that section to the new version.
 
 ### Added
 
+- The new payment contract pays only against a signed permit, inside limits that nobody can raise. A stolen paying
+  wallet can no longer move the money for suppliers. Its pauser key can only stop payments; its treasurer key starts
+  them again and can take the money out.
+- A warning, `wallet_gas_low`, when the paying wallet has less than 0.1 USDC left for gas, and the metric
+  `arc_payables_wallet_gas_usdc`. With Circle it is only a note, because Circle can pay the gas. For the same reason
+  an empty Circle wallet no longer blocks a payment.
 - Automatic backups: a job every 15 minutes, an alert and a warning when they stop, and `copy-backup.sh` for encrypted
   copies in another place.
 - **Stop all payments** under Setup now works with every payment provider, Circle included, and also stops the
@@ -107,6 +121,13 @@ a release renames that section to the new version.
 
 ### Fixed
 
+- The Overview ended in "Internal Server Error" when the balance could not be read. It opens now, and **Needs attention**
+  names the reason if the payment contract is the wrong one.
+- After a change to another payment contract, a payment still open on the old one was looked up on the new one and
+  reported as not sent. It is now looked up on the contract it was signed for. **Compare now** also checks older
+  payments against that contract, and no longer calls an unclear one unpaid because the new contract doesn't know it.
+- `arc-payables-verify-arc` and `arc-payables-live-run` passed although the paying wallet of a local key had
+  no USDC for gas.
 - The service did not start with an unchanged copy of `.env.example`, because two empty lines in it could not be read.
 - The database file could be read by every user of the machine.
 - **Compare now** and `arc-payables-reconcile` looked at the newest 28 hours only, so an older payment without a

@@ -28,10 +28,11 @@ from .domain import (
     utcnow,
 )
 from .evm import (
+    OLD_CONTRACT,
+    SIGNER_IS_THE_WALLET,
+    TREASURER_IS_THE_WALLET,
     decode_bool,
     decode_uint256,
-    encode_allowance,
-    encode_approve,
     encode_balance_of,
     encode_permit_call,
     encode_used,
@@ -66,9 +67,11 @@ def _native_units(amount: Decimal) -> int | None:
 
 
 class CircleAdapterError(RuntimeError):
-    def __init__(self, code: str, *, uncertain: bool = False):
+    def __init__(self, code: str, *, uncertain: bool = False, reverted: bool = False):
         self.code = code
         self.uncertain = uncertain
+        #: The contract itself refused the call. Otherwise the node or the connection failed.
+        self.reverted = reverted
         super().__init__(code)
 
 
@@ -201,7 +204,8 @@ class CircleDeveloperControlledWalletProvider(PaymentProvider):
     def get_balance(self) -> TreasurySnapshot:
         self._assert_network()
         self._verify_wallet()
-        data = self._eth_call(self.network.usdc, encode_balance_of(self.wallet_address))
+        self._verify_guard()
+        data = self._eth_call(self.network.usdc, encode_balance_of(self.guard_address))
         balance = decode_uint256(data)
         return TreasurySnapshot(
             balance,
@@ -209,6 +213,12 @@ class CircleDeveloperControlledWalletProvider(PaymentProvider):
             f"treasury:arc-{self.network.name}:usdc-balance",
             f"arc_{self.network.name}_usdc_balanceOf",
         )
+
+    #: Circle's Gas Station pays on testnets by default, and on mainnet if the operator set up a policy there.
+    gas_may_be_sponsored = True
+
+    def native_gas_balance(self) -> int:
+        return int(self._rpc("eth_getBalance", [self.wallet_address, "latest"]), 16)
 
     def screen_address(self, address: str | None) -> ScreeningStatus:
         # Circle's wallet transfer compliance result is transaction-scoped. No independent
@@ -227,10 +237,11 @@ class CircleDeveloperControlledWalletProvider(PaymentProvider):
             status = self._circle_status(str(tx_id))
             if status.status in {PaymentStatus.FAILED, PaymentStatus.UNCERTAIN, PaymentStatus.PENDING}:
                 return status
-            # A completed allowance operation is not the supplier payment. The provider
-            # continues to the permit call using the same persisted operation keys.
+            # Only payments from before PaymentVault have these steps. They are not the supplier payment.
         permit = PaymentPermit(**payment["permit"])
-        already_used = self._guard_used(permit.payment_id)
+        # Asked of the contract this permit was signed for. After a change to a new contract, the new one does not know
+        # an older payment, and "not found" would let it be paid a second time.
+        already_used = self._guard_used(permit.payment_id, permit.guard_address)
         if already_used:
             return PaymentSubmission(
                 PaymentStatus.UNCERTAIN, failure_code="ONCHAIN_PAYMENT_USED_HASH_REQUIRES_RECONCILIATION"
@@ -256,58 +267,10 @@ class CircleDeveloperControlledWalletProvider(PaymentProvider):
         balance = self.get_balance()
         if balance.balance_units < permit.amount_units:
             return PaymentSubmission(PaymentStatus.FAILED, failure_code="INSUFFICIENT_USDC_BALANCE")
-        native_balance = int(self._rpc("eth_getBalance", [self.wallet_address, "latest"]), 16)
-        if native_balance <= 0:
-            return PaymentSubmission(PaymentStatus.FAILED, failure_code="INSUFFICIENT_ARC_NATIVE_USDC_FOR_GAS")
-
-        # Circle charges for every operation it executes on our behalf, and settling one
-        # authorization can take up to three. Each is measured as it confirms and summed, so the
-        # fee booked in the ledger is the whole cost rather than only the guarded call.
-        fees: dict[str, int] = {}
-        allowance = self._allowance()
-        if allowance != permit.amount_units:
-            if allowance > 0:
-                reset = self._create_contract_execution(
-                    contract=self.network.usdc,
-                    call_data=encode_approve(self.guard_address, 0),
-                    idempotency_key=payment["approve_reset_idempotency_key"],
-                    payment_id=permit.payment_id,
-                )
-                if on_transaction:
-                    on_transaction("approve_reset", reset)
-                result = self._wait_transaction(reset)
-                add_operation_fee(fees, "approve_reset", result.fee_units)
-                if result.status != PaymentStatus.CONFIRMED:
-                    return replace(result, fee_units=sum(fees.values()), fee_breakdown=dict(fees))
-            approval = self._create_contract_execution(
-                contract=self.network.usdc,
-                call_data=encode_approve(self.guard_address, permit.amount_units),
-                idempotency_key=payment["approve_idempotency_key"],
-                payment_id=permit.payment_id,
-            )
-            if on_transaction:
-                on_transaction("approve", approval)
-            result = self._wait_transaction(approval)
-            add_operation_fee(fees, "approve", result.fee_units)
-            if result.status != PaymentStatus.CONFIRMED:
-                return replace(result, fee_units=sum(fees.values()), fee_breakdown=dict(fees))
-            if self._allowance() != permit.amount_units:
-                return PaymentSubmission(
-                    PaymentStatus.FAILED,
-                    provider_transaction_id=approval,
-                    failure_code="EXACT_ALLOWANCE_NOT_SET",
-                    fee_units=sum(fees.values()),
-                    fee_breakdown=dict(fees),
-                )
-
+        # No check of the wallet's own gas: Circle can pay it, and refuses the call if neither can.
         call_data = encode_permit_call(permit, payment["signature"])
         if may_send and not may_send():
-            return PaymentSubmission(
-                PaymentStatus.NOT_FOUND,
-                failure_code=PAYMENTS_STOPPED,
-                fee_units=sum(fees.values()) if fees else None,
-                fee_breakdown=dict(fees) or None,
-            )
+            return PaymentSubmission(PaymentStatus.NOT_FOUND, failure_code=PAYMENTS_STOPPED)
         tx_id = self._create_contract_execution(
             contract=self.guard_address,
             call_data=call_data,
@@ -317,8 +280,8 @@ class CircleDeveloperControlledWalletProvider(PaymentProvider):
         if on_transaction:
             on_transaction("guard", tx_id)
         settled = self._wait_transaction(tx_id)
-        add_operation_fee(fees, "guard", settled.fee_units)
-        return replace(settled, fee_units=sum(fees.values()), fee_breakdown=dict(fees))
+        fees = add_operation_fee({}, "guard", settled.fee_units)
+        return replace(settled, fee_units=sum(fees.values()), fee_breakdown=fees)
 
     def _create_contract_execution(self, contract: str, call_data: str, idempotency_key: str, payment_id: str) -> str:
         # Circle requires a fresh RSA-OAEP ciphertext for every mutating W3S request.
@@ -451,15 +414,22 @@ class CircleDeveloperControlledWalletProvider(PaymentProvider):
             raise CircleAdapterError(
                 f"Guard contract signer or token does not match the configured {self.network.label} policy"
             )
+        try:
+            treasurer = self._eth_call(self.guard_address, "0x" + self._selector("treasurer()"))
+        except CircleAdapterError as exc:
+            if not exc.reverted:
+                raise
+            treasurer = ""
+        if len(treasurer) != 66:
+            raise CircleAdapterError(OLD_CONTRACT)
+        if treasurer[-40:].lower() == self.wallet_address[2:].lower():
+            raise CircleAdapterError(TREASURER_IS_THE_WALLET)
+        if self.signer.address.lower() == self.wallet_address.lower():
+            raise CircleAdapterError(SIGNER_IS_THE_WALLET)
         self._guard_verified = True
 
-    def _allowance(self) -> int:
-        return decode_uint256(
-            self._eth_call(self.network.usdc, encode_allowance(self.wallet_address, self.guard_address))
-        )
-
-    def _guard_used(self, payment_id: str) -> bool:
-        return decode_bool(self._eth_call(self.guard_address, encode_used(payment_id)))
+    def _guard_used(self, payment_id: str, guard: str | None = None) -> bool:
+        return decode_bool(self._eth_call(guard or self.guard_address, encode_used(payment_id)))
 
     def _eth_call(self, to: str, data: str) -> str:
         result = self._rpc("eth_call", [{"to": to, "data": data}, "latest"])
@@ -481,7 +451,13 @@ class CircleDeveloperControlledWalletProvider(PaymentProvider):
             response.raise_for_status()
             payload = response.json()
             if payload.get("error"):
-                raise CircleAdapterError(f"Arc RPC {method} failed", uncertain=method not in {"eth_chainId"})
+                error = payload["error"]
+                message = str(error.get("message") if isinstance(error, dict) else error).lower()
+                raise CircleAdapterError(
+                    f"Arc RPC {method} failed",
+                    uncertain=method not in {"eth_chainId"},
+                    reverted="revert" in message,
+                )
             return payload["result"]
         except CircleAdapterError:
             raise

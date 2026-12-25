@@ -138,7 +138,7 @@ CHECKS: dict[str, dict[str, Any]] = {
     "cash_reserve": _row(
         "The payment must not use up the reserve.", "Wait for more money, or have a reviewer accept it."
     ),
-    "treasury_fresh": _row("The wallet balance must be up to date.", "Run the checks again to read the balance."),
+    "treasury_fresh": _row("The balance must be up to date.", "Run the checks again to read the balance."),
     "payment_timing": _row(
         "The invoice must be due soon, or have a discount for paying early.", "Nothing is wrong. Wait until it is due."
     ),
@@ -207,10 +207,16 @@ ATTENTION: dict[str, dict[str, Any]] = {
         "Open History and run the check to see why. Do not pay anything until you know the cause.",
     ),
     "reserve_breached": _row(
-        "The balance is below the reserve.", "Add money to the wallet, or lower the reserve in the settings."
+        "The balance is below the reserve.", "Send money to the payment contract, or lower the reserve in the settings."
     ),
-    "treasury_unreadable": _row(
-        "The wallet balance could not be read.", "Check the connection to the payment provider."
+    "wrong_contract": _row(
+        "The app is connected to a payment contract it cannot use.",
+        "Follow the steps in docs/operations.md under Changing to another payment contract.",
+    ),
+    "treasury_unreadable": _row("The balance could not be read.", "Check the connection to the payment provider."),
+    "wallet_gas_low": _row(
+        "The paying wallet is almost out of money for gas.",
+        "Send it a little USDC. It only needs enough for gas, the money for suppliers is in the payment contract.",
     ),
     "payments_stopped": _row(
         "All payments are stopped.", "Setup shows who stopped them. An approver can allow them again there."
@@ -226,7 +232,7 @@ ATTENTION: dict[str, dict[str, Any]] = {
     ),
     "guard_paused": _row(
         "The payment contract is paused, so no payment can go through.",
-        "If you do not know why, find out who did it. Whoever holds the contract's pause key can end it.",
+        "If you do not know why, find out who did it. Whoever holds the contract's treasurer key can end it.",
     ),
     "screenings_due": _row(
         "Suppliers with open invoices need a new sanctions check.", "Screen them again under Cash and suppliers."
@@ -284,7 +290,7 @@ STEPS: dict[str, dict[str, Any]] = {
     "intake": _row("Imports open bills and runs their checks."),
     "autopay": _row("Pays invoices that passed all checks."),
     "rescreen": _row("Checks suppliers against sanctions and risk lists again."),
-    "observe": _row("Reads the wallet balance and the payment limits."),
+    "observe": _row("Reads the balance and the payment limits."),
     "compare": _row("Looks on the blockchain for payments that this app doesn't know."),
 }
 
@@ -324,7 +330,13 @@ GUARD: dict[str, dict[str, Any]] = {
     "immutable": _row("The limits cannot be changed. New limits need a new contract."),
     "refund": _row("A refund does not free up the limit again.", "Wait for the next period."),
     "permit": _row("It fixes the wallet, the amount and the expiry date. The contract refuses anything else."),
-    "pauser": _row("One address can stop and allow payments. It cannot send money or change the limits."),
+    "pauser": _row(
+        "One key can stop payments in the contract. It can't start them again, send money or change limits."
+    ),
+    "treasurer": _row(
+        "Another key starts them again. It can also take all the money out of the contract, without a limit.",
+        "Keep it away from this server.",
+    ),
 }
 
 #: Setup states, for the settings a deployment can be missing.
@@ -359,10 +371,12 @@ CONCEPTS: dict[str, dict[str, Any]] = {
     "testnet": _row(
         "A blockchain for testing. The money on it is worth nothing. In mock mode nothing is sent at all, not even on a testnet."
     ),
-    "treasury": _row("The USDC in the wallet you pay from."),
-    "reserve_floor": _row("Money that always stays in the wallet. A payment that would use it needs a reviewer."),
+    "treasury": _row("The USDC in the payment contract. Suppliers are paid from it."),
+    "reserve_floor": _row(
+        "Money that always stays in the payment contract. A payment that would use it needs a reviewer."
+    ),
     "guard": _row(
-        "A small program on the blockchain that every payment goes through. It refuses payments above your limits per payment, per period and per supplier."
+        "A small program on the blockchain that holds the money for your suppliers. It pays only what this app signed, and never more than its limits per payment, per period and per supplier."
     ),
     "policy_check": _row("A rule an invoice has to pass before it can be paid."),
     "escalation": _row("An invoice that a person has to decide on. It is not paid until then."),

@@ -2,7 +2,7 @@
 
 One bill in a real ERPNext sandbox was imported by Arc Payables, held until a person verified the
 supplier's wallet in ERPNext, then paid on Arc Testnet from a Circle wallet through a new
-`PaymentGuard`, and written back to ERPNext. The amount is 0.01 USDC of test money.
+`PaymentGuard` (the first payment contract, since replaced), and written back to ERPNext. The amount is 0.01 USDC of test money.
 
 - Payment transaction: [`0x90e96a…c495c0`](https://explorer.testnet.arc.io/tx/0x90e96a2317a57d3134fe74c0bf2b2e12aebd4ba3da45442e0199fcd7c8c495c0)
 - Guard: `0x13120C0ff3687178172Bc16CcB3840EEe55B1650`, caps 0.02 USDC per payment, 0.05 per day, 0.02 per recipient per day, fixed at deployment
