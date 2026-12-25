@@ -332,6 +332,22 @@ def test_the_log_counts_each_outcome_and_totals_the_value(runtime):
     assert all(row["outcome"]["code"] for row in log["payments"])
 
 
+@pytest.mark.parametrize("status", ["FAILED", "UNCERTAIN", "SUBMITTING"])
+def test_the_paid_total_leaves_out_money_that_did_not_go_out_for_sure(runtime, status):
+    _settle(runtime, runtime["legitimate_id"])
+    paid = list_payments(runtime["workflow"])["totals"]["value_usdc"]
+    other = _extra_eligible_invoice(runtime)
+    _settle(runtime, other)
+    assert Decimal(list_payments(runtime["workflow"])["totals"]["value_usdc"]) > Decimal(paid)
+
+    _set_payment(runtime, other, {"confirmation_status": status}, WorkflowState.NEEDS_RECONCILIATION.value)
+    assert list_payments(runtime["workflow"])["totals"]["value_usdc"] == paid
+
+    booked_later = {"confirmation_status": "CONFIRMED", "erp_status": "PENDING"}
+    _set_payment(runtime, other, booked_later, WorkflowState.ERP_PENDING.value)
+    assert Decimal(list_payments(runtime["workflow"])["totals"]["value_usdc"]) > Decimal(paid)
+
+
 def test_the_log_totals_a_fractional_amount_exactly(runtime):
     """A nano payment is the case that broke the first version: a total summed from rendered strings."""
     from datetime import date, timedelta

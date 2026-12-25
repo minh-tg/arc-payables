@@ -174,6 +174,8 @@ a release renames that section to the new version.
   `invoice_already_settled`. While a payment has failed or is unclear, the checks can still run.
 - Linking an invoice to another bill while it was being paid replaced its amount and bill afterwards, so the Payments
   page showed an amount that was never paid. The link is now refused with 409 `invoice_already_settled`.
+- **Paid** on the Payments page, `totals.value_usdc` in `GET /payments`, also added up failed and unclear payments. It now
+  counts only money that went out.
 - The Overview ended in "Internal Server Error" when the balance could not be read. It opens now, and **Needs attention**
   names the reason if the payment contract is the wrong one.
 - After a change to another payment contract, a payment still open on the old one was looked up on the new one and
