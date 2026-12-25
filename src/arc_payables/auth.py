@@ -48,6 +48,7 @@ MUTATIONS = {
     # Reconcile never signs a new permit, but resuming can resend an existing one, so it needs a payer.
     "reconcile_payment": "pay",
     "retry_erp_writeback": "operate",
+    "booked_by_hand": "operate",
     "rescreen": "operate",
     "start_demo": "operate",
     # Each of these reaches a system outside the database (the chain, the accounting system, a

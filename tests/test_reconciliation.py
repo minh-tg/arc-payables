@@ -31,8 +31,10 @@ from arc_payables.reconcile import (
     RANGE_TRUNCATED,
     RECORDED_TRANSACTION_LACKS_EVENT,
     SETTLED_BUT_RECORDED_FAILED,
+    SETTLED_BUT_RECORDED_OPEN,
     SETTLED_NOT_RECORDED,
     SETTLEMENT_WITHOUT_EVIDENCE,
+    TRANSACTION_HASH_MISMATCH,
     UNRESOLVED_UNCERTAINTY,
     WRONG_CHAIN,
     ReconciliationUnavailable,
@@ -124,7 +126,7 @@ def _log(
     evidence_hash: str | None = None,
     payer: str | None = None,
     payment_id: str | None = None,
-    tx_hash: str = "0x" + "99" * 32,
+    tx_hash: str | None = None,
     block: int = 5,
     log_index: int = 0,
 ) -> dict:
@@ -146,7 +148,7 @@ def _log(
                 amount_units if amount_units is not None else permit["amount_units"],
             ],
         ).hex(),
-        "transactionHash": tx_hash,
+        "transactionHash": tx_hash or payment.get("transaction_hash") or "0x" + "99" * 32,
         "blockNumber": hex(block),
         "logIndex": hex(log_index),
     }
@@ -330,6 +332,46 @@ def test_a_failed_record_that_settled_on_chain_is_blocking(tmp_path):
     report = reconcile(store, _settings(tmp_path), rpc=StubRpc(logs=[_log(payment)]))
     assert report.ok is False
     assert SETTLED_BUT_RECORDED_FAILED in _kinds(report)
+
+
+@pytest.mark.parametrize(
+    ("state", "confirmation"),
+    [("AUTHORIZED", "NOT_SUBMITTED"), ("SUBMITTED", "PENDING"), ("NEEDS_RECONCILIATION", "UNCERTAIN")],
+)
+def test_a_settled_payment_the_app_still_calls_open_is_reported(tmp_path, state, confirmation):
+    workflow, store, invoice_id = _workflow(tmp_path)
+    payment = _settle(workflow, invoice_id)
+    unknown = {"confirmation_status": confirmation, "transaction_hash": None, "provider_transaction_id": None}
+    store.update_payment(invoice_id, unknown, state, "TEST_STILL_OPEN")
+
+    report = reconcile(store, _settings(tmp_path), rpc=StubRpc(logs=[_log(payment)]))
+
+    assert [(f.kind, f.severity, f.invoice_id) for f in report.findings] == [
+        (SETTLED_BUT_RECORDED_OPEN, "review", invoice_id)
+    ]
+    assert payment["transaction_hash"] in report.findings[0].detail
+    assert "every recorded payment is accounted for" not in reconcile_module._format(report)
+
+
+def test_a_record_that_names_another_transaction_is_blocking(tmp_path):
+    workflow, store, invoice_id = _workflow(tmp_path)
+    payment = _settle(workflow, invoice_id)
+    store.update_payment(invoice_id, {"transaction_hash": "0x" + "12" * 32}, payment["state"], "TEST_OTHER_HASH")
+
+    report = reconcile(store, _settings(tmp_path), rpc=StubRpc(logs=[_log(payment)]))
+
+    assert report.ok is False
+    assert [(f.kind, f.invoice_id) for f in report.findings] == [(TRANSACTION_HASH_MISMATCH, invoice_id)]
+
+
+def test_the_spelling_of_a_transaction_hash_is_no_difference(tmp_path):
+    workflow, store, invoice_id = _workflow(tmp_path)
+    payment = _settle(workflow, invoice_id)
+    shouted = "0x" + payment["transaction_hash"][2:].upper()
+
+    report = reconcile(store, _settings(tmp_path), rpc=StubRpc(logs=[_log(payment, tx_hash=shouted)]))
+
+    assert report.findings == []
 
 
 def test_an_unsent_authorization_is_not_reported_at_all(tmp_path):

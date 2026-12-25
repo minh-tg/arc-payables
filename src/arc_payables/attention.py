@@ -15,7 +15,7 @@ from typing import Any
 
 from .alerting import gas_is_low
 from .domain import WorkflowState, units_to_usdc
-from .service import UNDECIDED_BY_A_PERSON
+from .service import BOOKING_MISMATCHES, UNDECIDED_BY_A_PERSON
 
 CRITICAL = "critical"
 WARNING = "warning"
@@ -94,6 +94,7 @@ def build_attention(workflow: Any) -> dict[str, Any]:
     # Money that moved or may have moved, and the ledger's view of it.
     uncertain: list[dict[str, Any]] = []
     unrecorded: list[dict[str, Any]] = []
+    by_hand: list[dict[str, Any]] = []
     for invoice, _state in store.list_invoices():
         payment = store.get_payment(invoice.id)
         if not payment:
@@ -114,6 +115,8 @@ def build_attention(workflow: Any) -> dict[str, Any]:
             "UNKNOWN",
         }:
             unrecorded.append(record)
+        if payment.get("erp_status") == "DISABLED" and payment.get("erp_error_code") in BOOKING_MISMATCHES:
+            by_hand.append(record)
 
     if uncertain:
         items.append(
@@ -133,6 +136,16 @@ def build_attention(workflow: Any) -> dict[str, Any]:
                 f"{_count(len(unrecorded), 'payment')} not in the accounting system yet.",
                 len(unrecorded),
                 payments=unrecorded[:MAX_ITEMS],
+            )
+        )
+    if by_hand:
+        items.append(
+            _item(
+                "payments_to_book_by_hand",
+                CRITICAL,
+                f"{_count(len(by_hand), 'payment')} to book by hand, because the invoice has another bill or amount now.",
+                len(by_hand),
+                payments=by_hand[:MAX_ITEMS],
             )
         )
     if snapshot["audit_chain_ok"] == 0:

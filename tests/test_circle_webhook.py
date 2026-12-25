@@ -91,7 +91,7 @@ def _pending_payment(store, invoice_id, transaction_id=TRANSACTION, state=Workfl
         "decision_evidence_hash": "0x" + "ab" * 32,
     }
     store.create_payment(invoice_id, payment)
-    return payment
+    return store.get_payment(invoice_id)
 
 
 def _post(client, key, body: bytes, *, key_id=KEY_ID, signature=None):

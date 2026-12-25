@@ -70,6 +70,10 @@ WITHHELD_CHECK_UNAVAILABLE = "WITHHELD_CHECK_UNAVAILABLE"
 WITHHELD_CHECKS_FAILED = "WITHHELD_CHECKS_FAILED"
 WITHHELD_REJECTED = "WITHHELD_REJECTED"
 WITHHELD_STOPPED = "WITHHELD_STOPPED"
+#: Why a payment is never booked by the app: the invoice is not what was paid. By `erp_error_code`.
+PAID_FOR_ANOTHER_BILL = "PAID_FOR_ANOTHER_BILL"
+PAID_ANOTHER_AMOUNT = "PAID_ANOTHER_AMOUNT"
+BOOKING_MISMATCHES = {PAID_FOR_ANOTHER_BILL, PAID_ANOTHER_AMOUNT}
 #: Checks an unsent payment does not have to pass again. When to pay was settled when it was authorized,
 #: and so were the reserve and the limits on a supplier and a day, with this payment's amount counted.
 RECENT_LIMITS = {"supplier_week_limit", "day_limit"}
@@ -250,18 +254,45 @@ class APWorkflow:
 
     def import_invoice(self, external_id: str, idempotency_key: str) -> tuple[InvoiceRecord, bool]:
         try:
-            invoice, _ = self.accounting.import_invoice(external_id)
+            invoice, evidence = self.accounting.import_invoice(external_id)
         except LookupError as exc:
             raise WorkflowError(404, "accounting_invoice_not_found", "This Purchase Invoice was not found.") from exc
         except Exception as exc:
             raise WorkflowError(
                 502, "accounting_read_failed", "The invoice could not be read from ERPNext. Nothing was imported."
             ) from exc
+        if evidence.corrects_invoice_ids:
+            # A corrected copy keeps the number, so it belongs to the invoice of the cancelled bill. A rejection
+            # or a payment there refuses the link, as it does for a person.
+            known = self.store.find_invoice_by_number(invoice.supplier_id, invoice.invoice_number)
+            if known and known.purchase_invoice_id in evidence.corrects_invoice_ids:
+                try:
+                    adopt_payee = self._payee_is_from_its_bill(known, invoice.invoice_payee_address)
+                except Exception as exc:
+                    raise WorkflowError(
+                        502, "accounting_read_failed", "The cancelled bill could not be read. Nothing was imported."
+                    ) from exc
+                self.link_to_purchase_invoice(known.id, external_id, "automatic import", adopt_payee=adopt_payee)
+                return self._invoice_or_404(known.id), False
         # Only the simulated ledger has payables that came from an uploaded file.
         uploader = getattr(self.accounting, "uploaded_by", None)
         return self.create_invoice(
             invoice, idempotency_key, uploaded_by=uploader(external_id) if uploader is not None else None
         )
+
+    def _payee_is_from_its_bill(self, invoice: InvoiceRecord, corrected: str | None) -> bool:
+        """Whether the wallet on this invoice was read from its bill, and not from a document someone uploaded.
+
+        The bill is read only if the corrected one names another wallet.
+        """
+        if (
+            invoice.source_document_hash
+            or not invoice.purchase_invoice_id
+            or invoice.invoice_payee_address == corrected
+        ):
+            return False
+        bill, _evidence = self.accounting.import_invoice(invoice.purchase_invoice_id)
+        return bill.invoice_payee_address == invoice.invoice_payee_address
 
     def evaluate(self, invoice_id: str, *, keep_rejection: bool = False) -> dict[str, Any]:
         """Evaluate an invoice on fresh evidence.
@@ -791,13 +822,16 @@ class APWorkflow:
         found = (getattr(provider, "wallet_address", None), getattr(provider, "guard_address", None))
         return frozenset(address.lower() for address in (*found, self.settings.network.usdc) if address)
 
-    def link_to_purchase_invoice(self, invoice_id: str, purchase_invoice_id: str, reviewer: str) -> dict[str, Any]:
+    def link_to_purchase_invoice(
+        self, invoice_id: str, purchase_invoice_id: str, reviewer: str, *, adopt_payee: bool = False
+    ) -> dict[str, Any]:
         """Match a captured invoice to an ERPNext payable record.
 
         The accounting record is the source of truth, so the payable fields (amount, currency,
         lines, order/receipt links, dates, invoice reference) are adopted from it. The captured
         values are preserved in the audit event and any difference is recorded. The captured
-        payee field is deliberately kept as untrusted evidence for the payee comparison.
+        payee field is deliberately kept as untrusted evidence for the payee comparison. Only an invoice whose
+        payee was read from a bill that has been corrected since takes the new one, with `adopt_payee`.
 
         A reviewer can therefore never make a capture payable by approving it: authorization
         afterwards is bound to the adopted accounting record, the trusted supplier wallet, and
@@ -815,8 +849,21 @@ class APWorkflow:
                 "invoice_already_settled",
                 "This invoice already has a payment and cannot be linked to another bill.",
             )
+        if existing_payment and purchase_invoice_id != invoice.purchase_invoice_id:
+            # Until its permit is dead, the failed payment can still pay the bill it was made for. That bill would be free
+            # to be imported again after the link, and could then be paid twice.
+            try:
+                settled = self._check_failed_attempt_is_dead(invoice, existing_payment) is not None
+            except PaymentAlreadySettled:
+                settled = True  # Another request confirmed it at the same moment.
+            if settled:
+                raise WorkflowError(
+                    409,
+                    "invoice_already_settled",
+                    "The payment went through after all, so this invoice stays with the bill it paid. Reload the page.",
+                )
         try:
-            payable, _evidence = self.accounting.import_invoice(purchase_invoice_id)
+            payable, evidence = self.accounting.import_invoice(purchase_invoice_id)
         except LookupError as exc:
             raise WorkflowError(
                 404, "accounting_invoice_not_found", "This Purchase Invoice was not found in ERPNext."
@@ -864,6 +911,9 @@ class APWorkflow:
             differences.append("purchase_order_ids")
         if sorted(invoice.receipt_ids) != sorted(payable.receipt_ids):
             differences.append("receipt_ids")
+        if adopt_payee and invoice.invoice_payee_address != payable.invoice_payee_address:
+            captured["invoice_payee_address"] = invoice.invoice_payee_address
+            differences.append("invoice_payee_address")
 
         linked = replace(
             invoice,
@@ -879,6 +929,7 @@ class APWorkflow:
             discount_percent=payable.discount_percent,
             discount_deadline=payable.discount_deadline,
             payment_terms=payable.payment_terms,
+            invoice_payee_address=payable.invoice_payee_address if adopt_payee else invoice.invoice_payee_address,
             # The captured document hashes and the untrusted payee field are retained: the
             # payable is the accounting record, but the capture stays comparable evidence.
             source_text_hash=invoice.source_text_hash,
@@ -903,8 +954,10 @@ class APWorkflow:
                         "lines",
                         "purchase_order_ids",
                         "receipt_ids",
+                        *(["invoice_payee_address"] if adopt_payee else []),
                     ],
                     "differences": sorted(differences),
+                    **({"corrects": list(evidence.corrects_invoice_ids)} if evidence.corrects_invoice_ids else {}),
                 },
                 unless_rejected=True,
             )
@@ -1622,6 +1675,33 @@ class APWorkflow:
             )
         return self.get_invoice(invoice_id)
 
+    @_refuse_on_replaced_attempt
+    def booked_by_hand(self, invoice_id: str, entry_id: str) -> dict[str, Any]:
+        """Take a person's word that they booked a payment the app must not book, then book what is left of it.
+
+        The entry is not looked up. What is left is the network fee, which does not depend on the bill.
+        """
+        invoice = self._invoice_or_404(invoice_id)
+        payment = self.store.get_payment(invoice_id)
+        if (
+            not payment
+            or payment.get("confirmation_status") != "CONFIRMED"
+            or payment.get("erp_entry_id")
+            or payment.get("erp_error_code") not in BOOKING_MISMATCHES
+            or not self._booking_mismatch(invoice, payment)
+        ):
+            raise WorkflowError(409, "nothing_to_book_by_hand", "This invoice has no payment to book by hand.")
+        self._update_payment(
+            invoice_id,
+            payment,
+            {"erp_status": "PENDING", "erp_error_code": None, "erp_blocked": None, "erp_entry_id": entry_id},
+            WorkflowState.ERP_PENDING.value,
+            "ERP_BOOKED_BY_HAND",
+            {"payment_entry_id": entry_id, "error_code": payment["erp_error_code"]},
+            unchanged_since=payment,
+        )
+        return self.retry_erp_writeback(invoice_id)
+
     def _reread_settlement_fee(self, invoice: InvoiceRecord, payment: dict) -> dict[str, Any] | None:
         """Ask the provider for a network fee it could not name when the payment settled.
 
@@ -1673,7 +1753,8 @@ class APWorkflow:
             payment = self._reread_settlement_fee(invoice, payment) or payment
         fee_units = int(payment.get("fee_units") or 0)
         fee_outstanding = fee_units > 0 and payment.get("erp_fee_status") != "RECORDED"
-        if payment.get("erp_entry_id") and not fee_outstanding:
+        fee_unknown = requires_fee and payment.get("fee_units") is None
+        if payment.get("erp_entry_id") and not fee_outstanding and not fee_unknown:
             self._update_payment(
                 invoice.id,
                 payment,
@@ -1683,6 +1764,19 @@ class APWorkflow:
                 {"payment_entry_id": payment["erp_entry_id"]},
             )
             return "ALREADY_RECORDED"
+        mismatch = None if payment.get("erp_entry_id") else self._booking_mismatch(invoice, payment)
+        if mismatch:
+            # Trying again changes nothing, so the worker leaves it and a person finds it under Needs attention.
+            code, reason = mismatch
+            self._update_payment(
+                invoice.id,
+                payment,
+                {"erp_status": "DISABLED", "erp_error_code": code, "erp_blocked": True},
+                WorkflowState.ERP_PENDING.value,
+                "ERP_WRITEBACK_DISABLED",
+                {"reason": reason, "error_code": code},
+            )
+            return "DISABLED"
         # Plug-in code, run after the money moved: a connector that raises here records a writeback
         # failure to retry, and one without the method is treated as ready.
         check = getattr(self.accounting, "writeback_blocker", None)
@@ -1719,7 +1813,7 @@ class APWorkflow:
                 {},
             )
             payment = self.store.get_payment(invoice.id) or payment
-        if requires_fee and payment.get("fee_units") is None:
+        if fee_unknown:
             # A fee the provider cannot name is a deferral, not a failure. Back off like a failed
             # writeback rather than re-reading the provider on every pass and writing an event each
             # time, and leave it retryable so the payment is not stranded in the ledger's debt.
@@ -1827,6 +1921,44 @@ class APWorkflow:
             },
         )
         return "RECORDED"
+
+    def _corrects(self, invoice: InvoiceRecord, bill: str) -> bool:
+        """Whether the invoice's bill is a corrected copy of `bill`, as the accounting system said when it was linked."""
+        return any(
+            event["type"] == "ERP_PAYABLE_LINKED"
+            and event["payload"].get("purchase_invoice_id") == invoice.purchase_invoice_id
+            and bill in event["payload"].get("corrects", ())
+            for event in self.store.events(invoice.id)
+        )
+
+    def _booking_mismatch(self, invoice: InvoiceRecord, payment: dict) -> tuple[str, str] | None:
+        """Why this payment must not be booked on the invoice's bill, as a code and a sentence, or None.
+
+        A failed payment can turn out to be paid after its invoice was linked to another bill. Payments from
+        before the bill was stored with them can only be compared by amount. A corrected copy of the bill that was
+        paid is the same debt, and the cancelled one takes no booking any more.
+        """
+        by_hand = " Nothing was booked. Book it by hand in the accounting system"
+        then = ", then enter the number of that entry here."
+        if payment.get("fee_units"):
+            then += " The app books the network fee itself after that."
+        paid = int(payment["permit"]["amount_units"])
+        bill = payment.get("purchase_invoice_id")
+        if bill and bill != invoice.purchase_invoice_id and not self._corrects(invoice, bill):
+            return (
+                PAID_FOR_ANOTHER_BILL,
+                f"This payment of {units_to_usdc(paid)} USDC was made for bill {bill}, but the invoice is now linked "
+                f"to {invoice.purchase_invoice_id}.{by_hand}, on bill {bill}{then} The app does not pay "
+                f"{invoice.purchase_invoice_id} any more. If that bill is still open, pay it another way.",
+            )
+        owed = self.policy.converter.settlement_amount_usdc(invoice.amount_units, invoice.currency)
+        if owed is not None and owed != paid:
+            return (
+                PAID_ANOTHER_AMOUNT,
+                f"{units_to_usdc(paid)} USDC was paid, but the invoice says {units_to_usdc(owed)} USDC.{by_hand}, "
+                f"with the amount that was paid{then}",
+            )
+        return None
 
     def _record_erp_failure(
         self, invoice: InvoiceRecord, payment: dict, exc: Exception, status_field: str, *, release_claim: bool = True
@@ -1970,6 +2102,17 @@ class APWorkflow:
         if state in {WorkflowState.ERP_RECORDED.value}:
             return []
         if payment and payment.get("confirmation_status") == "CONFIRMED" and payment.get("erp_status") != "RECORDED":
+            mismatch = self._booking_mismatch(self._invoice_or_404(invoice_id), payment)
+            if mismatch and payment.get("erp_error_code") in BOOKING_MISMATCHES:
+                return [
+                    {
+                        "action": "book_by_hand",
+                        "method": "POST",
+                        "path": f"{base}/payment/booked-by-hand",
+                        "reason": mismatch[1],
+                        "body": {"entry_id": "<number of the entry>"},
+                    }
+                ]
             return [
                 {
                     "action": "retry_erp_writeback",

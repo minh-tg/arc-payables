@@ -121,6 +121,8 @@ a release renames that section to the new version.
 
 ### Fixed
 
+- After a failed payment, an invoice could be linked to another bill while that payment could still go through. The first
+  bill could then be imported and paid again. The link now waits until the failed payment is certain to be dead.
 - **A bill could be paid twice with a local key.** It took two network faults in a row and a person who paid the
   "failed" bill again. The app now asks the contract before it calls any payment failed, and finds the transaction that paid.
 - A paid bill was marked as failed when Circle or the node didn't answer one question after the sending. It now stays
@@ -135,6 +137,24 @@ a release renames that section to the new version.
 - **Compare now** and the other reads gave up when the public Arc node limited requests with "rate limit exceeded" inside
   a normal answer. They now wait and ask again, as they already did after an HTTP 429.
 - A paid invoice still said "The invoice is not approved or paid yet." in the box about solved problems.
+- An invoice number such as `=1+1` ran as a formula when someone opened the CSV export in a spreadsheet. Such a text
+  now gets an apostrophe in front. Numbers and dates stay as they are.
+- The CSV export of the payments stopped after 200 rows and didn't say so. It now has every payment.
+- The cash forecast counted customer invoices from ERPNext with their full amount, also when a part was already paid or
+  credited. It now counts only what the customer still owes.
+- A bill corrected in ERPNext with **Cancel** and **Amend** could not be paid, because the cancelled original counted as
+  a duplicate. Cancelled bills no longer count. If the original was already imported, its invoice now moves on to the
+  corrected bill and runs all checks again, also after several corrections in a row. It stays as it is if a reviewer
+  rejected it or it is already paid.
+- **Compare now** and `arc-payables-reconcile` said that everything matches when a payment had gone through but the app
+  still counted it as open. They also said nothing when the app named another transaction than the one that paid. Both
+  are reported now.
+- A payment could be booked on the wrong bill and with the wrong amount. That happened when a payment counted as
+  failed, someone linked the invoice to another bill, and the payment turned out to be paid after all. The app now
+  books nothing in that case. **Needs attention** lists the payment, and the invoice says what to book by hand. Enter
+  the number of your entry there (or send it to `POST /invoices/{id}/payment/booked-by-hand`), and the app books the
+  network fee and closes the case. It doesn't look the entry up. For payments authorized before this update, only the
+  amount is compared.
 - The Overview ended in "Internal Server Error" when the balance could not be read. It opens now, and **Needs attention**
   names the reason if the payment contract is the wrong one.
 - After a change to another payment contract, a payment still open on the old one was looked up on the new one and

@@ -209,6 +209,12 @@ class ReopenInput(StrictModel):
     note: str = Field(min_length=1, max_length=1000)
 
 
+class BookedByHandInput(StrictModel):
+    entry_id: str = Field(
+        min_length=1, max_length=140, pattern=r"\S", description="The number of the entry in the accounting system."
+    )
+
+
 class AllowPaymentsInput(StrictModel):
     reviewer: str | None = Field(default=None, min_length=1, max_length=120)
 
@@ -872,6 +878,16 @@ def create_app(
     def retry_erp_writeback(invoice_id: str) -> dict[str, Any]:
         return workflow.retry_erp_writeback(invoice_id)
 
+    @app.post(
+        "/invoices/{invoice_id}/payment/booked-by-hand", tags=["accounting"], dependencies=[Depends(require_api_key)]
+    )
+    def booked_by_hand(invoice_id: str, body: BookedByHandInput) -> dict[str, Any]:
+        """Say that you booked a payment by hand, for a payment the app must not book on the invoice's bill.
+
+        The app does not look the entry up. It books the network fee, if there is one.
+        """
+        return workflow.booked_by_hand(invoice_id, body.entry_id.strip())
+
     @app.get("/invoices/{invoice_id}/case", tags=["invoices"], dependencies=[Depends(require_api_key)])
     def invoice_case(invoice_id: str):
         """The case file for a held invoice, or 404 when it has none.
@@ -969,14 +985,21 @@ def create_app(
     def export_payments(confirmation: str | None = None, ledger: str | None = None) -> Response:
         """The settlement log as a CSV an accountant can open.
 
-        Same rows as GET /payments, flattened one per line. Amounts are plain decimals, the recipient
+        Every payment GET /payments counts, also the ones it leaves out of a long list, one per line. Amounts are plain decimals, the recipient
         and transaction hash are included for reconciliation against the chain, and the outcome
         column says in one word whether this payment succeeded. Read-only; it never invents a row.
+        A text a spreadsheet would run as a formula gets a leading apostrophe.
         """
         import csv
         import io
 
-        log = list_payments(workflow, confirmation=confirmation, ledger=ledger)
+        def text(value: str | None) -> str:
+            # Suppliers choose their invoice numbers. A plain number such as -123 is no formula.
+            value = value or ""
+            formula = value.startswith(("=", "+", "-", "@", "\t", "\r", "\n"))
+            return f"'{value}" if formula and not re.fullmatch(r"[+-][0-9]+([.,][0-9]+)?", value) else value
+
+        log = list_payments(workflow, confirmation=confirmation, ledger=ledger, limit=None)
         buffer = io.StringIO()
         writer = csv.writer(buffer)
         writer.writerow(
@@ -1000,9 +1023,9 @@ def create_app(
             invoice = workflow.store.get_invoice(row["invoice_id"])
             writer.writerow(
                 [
-                    row["invoice_number"],
-                    row["supplier_id"],
-                    (invoice.purchase_invoice_id if invoice else ""),
+                    text(row["invoice_number"]),
+                    text(row["supplier_id"]),
+                    text(invoice.purchase_invoice_id if invoice else ""),
                     row["amount_usdc"],
                     row["recipient"] or "",
                     row["outcome"]["code"],
@@ -1010,8 +1033,8 @@ def create_app(
                     row["erp_status"] or "",
                     row["fee_usdc"] or "",
                     row["transaction_hash"] or "",
-                    row["erp_entry_id"] or "",
-                    row["erp_fee_entry_id"] or "",
+                    text(row["erp_entry_id"]),
+                    text(row["erp_fee_entry_id"]),
                     # A replaced attempt repeats the invoice's amount; summing only live rows counts it once.
                     "replaced" if row.get("replaced") else "live",
                 ]

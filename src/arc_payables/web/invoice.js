@@ -12,13 +12,14 @@ export function invoiceActions(detail) {
   // does not block evaluating, reviewing or paying again, and there is nothing left to reconcile.
   const live = Boolean(detail.payment) && detail.payment.state !== 'FAILED';
   const stopped = !live && (detail.next_actions || []).some((action) => action.action === 'allow_payments');
+  const byHand = (detail.next_actions || []).some((action) => action.action === 'book_by_hand');
   return {
     blocking, reviewable,
     evaluate: !live,
     approve: !live && detail.decision?.action === 'ESCALATE' && reviewable.length > 0 && blocking.length === 0,
     pay: !live && detail.decision?.action === 'PAY_NOW' && failed.length === 0 && !stopped,
-    stopped,
-    writeback: detail.payment?.confirmation_status === 'CONFIRMED' && detail.state !== 'ERP_RECORDED',
+    stopped, byHand,
+    writeback: !byHand && detail.payment?.confirmation_status === 'CONFIRMED' && detail.state !== 'ERP_RECORDED',
     reconcile: live && detail.state === 'NEEDS_RECONCILIATION',
   };
 }
@@ -185,6 +186,7 @@ export function reviewProgress(detail, me = null) {
 // first, because money that moved needs its ledger entry whatever the checks say now.
 export function nextActionText(detail, actions, flagged, approval) {
   if (detail.state === 'ERP_RECORDED') return 'Nothing. This invoice is paid and booked.';
+  if (actions.byHand) return detail.next_actions[0].reason;
   if (actions.writeback) return 'The supplier is paid, but the payment is not booked yet. Book it again. This does not send money.';
   // Authorized, no transaction on record, and not going out now. The server knows which of the reasons it is.
   if (actions.reconcile && detail.payment.withheld_reason) return detail.next_actions[0].reason;
@@ -209,7 +211,7 @@ export function nextActionText(detail, actions, flagged, approval) {
 // checks could not run, the stored result is an old one and neither its colour nor its problems apply.
 export function nextStepBox(detail, actions, flagged, openCase) {
   const live = Boolean(detail.payment) && detail.payment.state !== 'FAILED';
-  if (live) return { tone: actions.writeback || actions.reconcile ? 'critical' : '', fixes: [], beforePaying: false };
+  if (live) return { tone: actions.byHand || actions.writeback || actions.reconcile ? 'critical' : '', fixes: [], beforePaying: false };
   if (detail.state === 'NEEDS_RECONCILIATION' && !detail.rejected && !flagged) return { tone: 'warning', fixes: [], beforePaying: true };
   // With a sanctions or risk match, or after a rejection, correcting a record is not the next step.
   const fixes = openCase && !flagged && !detail.rejected && actions.blocking.length
@@ -325,6 +327,14 @@ async function renderInvoice(root, [invoiceId]) {
     if (await confirmPayment(invoice, supplier, deployment)) await mutate(`${base}/payment`);
   }, feedback, { class: 'btn-primary', disabled: !supplier?.wallet_verified, 'data-action': 'review-payment' }));
   if (actions.writeback && can('operate')) controls.append(actionButton('Book the payment again', () => mutate(`${base}/payment/erp-writeback`), feedback, { class: 'btn-primary' }));
+  if (actions.byHand && can('operate')) {
+    const entry = field('Number of the entry', 'by-hand-entry', 'ACC-PAY-2026-00012');
+    copy.append(entry.node);
+    controls.append(actionButton('I booked it by hand', async () => {
+      if (!entry.input.reportValidity()) return;
+      await mutate(`${base}/payment/booked-by-hand`, { body: { entry_id: entry.input.value.trim() } });
+    }, feedback, { class: 'btn-primary', 'data-action': 'booked-by-hand' }));
+  }
   if (actions.reconcile && can('pay')) controls.append(actionButton('Check or finish payment', () => mutate(`${base}/payment/reconcile`), feedback));
   if (detail.payment) controls.append(h('a', { class: 'btn', href: `#/payments/${encodeURIComponent(invoice.id)}` }, 'Payment details'));
   copy.append(feedback);

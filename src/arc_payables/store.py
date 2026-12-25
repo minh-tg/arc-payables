@@ -1227,6 +1227,11 @@ class SQLiteEvidenceStore:
                         WorkflowState.FAILED.value,
                         {"payment_id": existing["payment_id"], "replaced_by": payment["payment_id"]},
                     )
+                # The invoice can be linked to another bill later, and the payment belongs to this one.
+                bill = connection.execute(
+                    "SELECT json_extract(data_json,'$.purchase_invoice_id') FROM invoices WHERE id=?", (invoice_id,)
+                ).fetchone()
+                payment = {**payment, "purchase_invoice_id": bill[0] if bill else None}
                 connection.execute(
                     "INSERT INTO payments(payment_id,invoice_id,idempotency_key,record_json,state,updated_at) VALUES(?,?,?,?,?,?)",
                     (
