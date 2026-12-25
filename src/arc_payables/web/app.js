@@ -506,6 +506,8 @@ const HUMAN_TERMS = {
   ERP_WRITEBACK_CLAIMED: 'Booking started',
   ERP_WRITEBACK_RECORDED: 'Booked',
   ERP_BOOKED_BY_HAND: 'Booked by hand',
+  FAILED_PAYMENT_FEE_BOOKED: 'Fee of the failed payment booked',
+  FAILED_PAYMENT_FEE_NOT_BOOKED: 'Fee of the failed payment not booked yet',
   EVALUATED: 'Checked',
 
   // Case history

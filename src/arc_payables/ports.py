@@ -75,7 +75,7 @@ class Settlement:
     """The chain the permit was signed for, so a reference can name its own network."""
 
     amount_units: int
-    """What the supplier received, in USDC units (6 decimals)."""
+    """What the supplier received, in USDC units (6 decimals); 0 when only the fee of a failed payment is booked."""
 
     fee_units: int
     """The network fee this deployment absorbed, in USDC units; 0 when none was measured."""

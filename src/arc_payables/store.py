@@ -11,7 +11,7 @@ import uuid
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import asdict
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any, NamedTuple
 
@@ -1177,6 +1177,64 @@ class SQLiteEvidenceStore:
                 (invoice_id,),
             ).fetchall()
         return [json.loads(row["record_json"]) for row in rows]
+
+    def unbooked_failed_fees(self, invoice_id: str | None = None) -> list[dict]:
+        """Failed payments that cost a network fee which is not in the books and is due for a try."""
+        with self._connect() as connection:
+            rows = connection.execute(
+                "SELECT failed.invoice_id, failed.record_json FROM ("
+                "SELECT payment_id,invoice_id,record_json FROM payment_attempts UNION ALL "
+                "SELECT payment_id,invoice_id,record_json FROM payments WHERE state='FAILED') AS failed "
+                "LEFT JOIN failed_fee_bookings AS booking ON booking.payment_id=failed.payment_id "
+                "WHERE json_extract(failed.record_json,'$.fee_units')>0 "
+                "AND json_extract(failed.record_json,'$.transaction_hash') IS NOT NULL "
+                "AND (booking.payment_id IS NULL OR (booking.status!='RECORDED' AND booking.next_attempt_at<=?)) "
+                "AND (? IS NULL OR failed.invoice_id=?)",
+                (utcnow().isoformat(), invoice_id, invoice_id),
+            ).fetchall()
+        return [{**json.loads(row["record_json"]), "invoice_id": row["invoice_id"]} for row in rows]
+
+    def claim_failed_fee(self, payment_id: str, invoice_id: str, *, lease_seconds: int) -> int | None:
+        """Reserve the booking of this fee. Returns the failures so far, or None if it is booked or someone is at it."""
+        now = utcnow()
+        with self._connect() as connection:
+            row = connection.execute(
+                "INSERT INTO failed_fee_bookings(payment_id,invoice_id,status,next_attempt_at,updated_at) "
+                "VALUES(?,?,'PENDING',?,?) ON CONFLICT(payment_id) DO UPDATE SET "
+                "next_attempt_at=excluded.next_attempt_at, updated_at=excluded.updated_at "
+                "WHERE status!='RECORDED' AND next_attempt_at<=excluded.updated_at RETURNING attempts",
+                (payment_id, invoice_id, (now + timedelta(seconds=lease_seconds)).isoformat(), now.isoformat()),
+            ).fetchone()
+        return int(row["attempts"]) if row else None
+
+    def record_failed_fee(
+        self,
+        payment_id: str,
+        invoice_id: str,
+        *,
+        entry_id: str | None = None,
+        error_code: str | None = None,
+        attempts: int = 0,
+        next_attempt_at: str | None = None,
+        payload: dict,
+    ) -> None:
+        """How the booking of a failed payment's fee went. Without an error it is in the books."""
+        status = "FAILED" if error_code else "RECORDED"
+        with self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            connection.execute(
+                "UPDATE failed_fee_bookings SET status=?, entry_id=?, error_code=?, attempts=?, "
+                "next_attempt_at=COALESCE(?,next_attempt_at), updated_at=? WHERE payment_id=?",
+                (status, entry_id, error_code, attempts, next_attempt_at, utcnow().isoformat(), payment_id),
+            )
+            self._append_event(
+                connection,
+                invoice_id,
+                "FAILED_PAYMENT_FEE_NOT_BOOKED" if error_code else "FAILED_PAYMENT_FEE_BOOKED",
+                self._state(connection, invoice_id),
+                {"payment_id": payment_id, "fee_entry_id": entry_id, "error_code": error_code, **payload},
+            )
+            connection.commit()
 
     def create_payment(
         self,

@@ -202,6 +202,8 @@ def run_pass(
                 step.detail.setdefault("errors", [])
                 if len(step.detail["errors"]) < 5:
                     step.detail["errors"].append({"invoice_id": invoice.id, "error": _bounded(exc)})
+        if step_name == "writeback":
+            remaining = _book_failed_fees(workflow, step, remaining)
         report.steps.append(step)
 
     report.steps.append(_recheck_cases(workflow, remaining, alerts_sink, case_alerts, case_delivery))
@@ -460,6 +462,35 @@ def _needs_writeback(payment: dict, state: str) -> bool:
         # retryable failure out of the worker.
         return False
     return True
+
+
+def _book_failed_fees(workflow: APWorkflow, step: StepReport, remaining: int) -> int:
+    """Book what payments cost that failed on the blockchain. Returns the actions that are left."""
+    try:
+        failed_payments = workflow.store.unbooked_failed_fees()
+    except Exception as exc:
+        step.error = _bounded(exc)
+        step.failed += 1
+        return remaining
+    for payment in failed_payments:
+        step.examined += 1
+        if remaining <= 0:
+            step.detail["deferred"] = step.detail.get("deferred", 0) + 1
+            continue
+        try:
+            outcome = workflow.book_failed_fee(payment)
+        except Exception as exc:
+            outcome = _bounded(exc)
+        if outcome in {"DISABLED", "IN_PROGRESS"}:
+            step.skipped += 1
+            continue
+        remaining -= 1
+        if outcome == "RECORDED":
+            step.acted += 1
+        else:
+            step.failed += 1
+            step.detail["failed_payment_fees"] = step.detail.get("failed_payment_fees", 0) + 1
+    return remaining
 
 
 def _reconcile_payment(workflow: APWorkflow, invoice) -> None:

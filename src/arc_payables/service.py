@@ -1427,6 +1427,7 @@ class APWorkflow:
                 "PAYMENT_FAILED",
                 {"failure_code": inspected.failure_code},
             )
+            self._payment_failed(invoice)
             return self.get_invoice(invoice.id)
         if inspected.status == PaymentStatus.UNCERTAIN:
             self._update_payment(
@@ -1743,6 +1744,7 @@ class APWorkflow:
                     {"failure_code": result.failure_code},
                     unchanged_since=None if sent else payment,
                 )
+                self._payment_failed(invoice)
         else:
             # Also a refusal to send the permit again. The first transaction with it may still be waiting for its
             # block, so the payment stays open until it is found, or until the permit has expired unused.
@@ -2053,6 +2055,60 @@ class APWorkflow:
             },
         )
         return "RECORDED"
+
+    def book_failed_fee(self, payment: dict) -> str:
+        """Book the network fee of a payment that failed on the blockchain. The supplier got nothing, but it cost gas.
+
+        A connector that refuses does not raise here: the payment is over, and the worker tries again.
+        """
+        payment_id, invoice_id = payment["payment_id"], payment["invoice_id"]
+        invoice = self.store.get_invoice(invoice_id)
+        try:
+            check = getattr(self.accounting, "writeback_blocker", None)
+            if invoice is None or (check is not None and check()):
+                return "DISABLED"
+        except Exception:
+            return "FAILED"
+        attempts = self.store.claim_failed_fee(
+            payment_id, invoice_id, lease_seconds=self.settings.writeback_lease_seconds
+        )
+        if attempts is None:
+            return "IN_PROGRESS"
+        failed_at = self._settled_at(payment["transaction_hash"])
+        settlement = Settlement(
+            payment_id=payment_id,
+            transaction_hash=payment["transaction_hash"],
+            chain_id=int(payment["permit"]["chain_id"]),
+            amount_units=0,
+            fee_units=int(payment["fee_units"]),
+            settled_on=local_day(failed_at.isoformat()),
+            settled_at=failed_at,
+            simulated=is_simulated(payment),
+        )
+        facts = {"transaction_hash": payment["transaction_hash"], "fee_units": int(payment["fee_units"])}
+        try:
+            entry = self.accounting.record_fee(invoice, settlement)
+        except Exception as exc:
+            code = str(getattr(exc, "status_code", None) or getattr(exc, "code", None) or type(exc).__name__)
+            # After a lost answer the claim runs out first. Then the entry is looked for before another is made.
+            uncertain = bool(getattr(exc, "uncertain", False))
+            self.store.record_failed_fee(
+                payment_id,
+                invoice_id,
+                error_code=code,
+                attempts=attempts if uncertain else attempts + 1,
+                next_attempt_at=None if uncertain else self._next_writeback_attempt(attempts + 1),
+                payload=facts,
+            )
+            return "FAILED"
+        self.store.record_failed_fee(
+            payment_id, invoice_id, entry_id=entry.payment_entry_id if entry else None, payload=facts
+        )
+        return "RECORDED"
+
+    def _payment_failed(self, invoice: InvoiceRecord) -> None:
+        for failed in self.store.unbooked_failed_fees(invoice.id):
+            self.book_failed_fee(failed)
 
     def _corrects(self, invoice: InvoiceRecord, bill: str) -> bool:
         """Whether the invoice's bill is a corrected copy of `bill`, as the accounting system said when it was linked."""

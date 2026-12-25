@@ -309,10 +309,16 @@ def compute_fee_expense(
             f"Booked as {_plain(booked)} {company_currency}, rounded up to the smallest unit "
             f"{company_currency} can represent."
         )
-    remark = (
-        f"Arc network fee for the payment in transaction {tx_hash}: {_plain(measured)} {source_currency}, {fee_source}. "
-        f"{rounding} The supplier received exactly {_plain(supplier_amount)} {source_currency}; "
+    failed = "" if supplier_amount else "failed "
+    outcome = (
+        f"The supplier received exactly {_plain(supplier_amount)} {source_currency}; "
         "this fee is absorbed by us and is not deducted from the supplier."
+        if supplier_amount
+        else "The supplier received nothing in this transaction, and the fee is our own cost."
+    )
+    remark = (
+        f"Arc network fee for the {failed}payment in transaction {tx_hash}: {_plain(measured)} {source_currency}, "
+        f"{fee_source}. {rounding} {outcome}"
     )
     return FeeExpenseAmounts(
         measured_amount=measured, settlement_amount=settlement, booked_amount=booked, remark=remark

@@ -386,12 +386,15 @@ class LocalKeyPaymentProvider(PaymentContractReads):
         receipt = self._wait_receipt(tx_hash)
         if receipt is None:
             return PaymentSubmission(PaymentStatus.UNCERTAIN, tx_hash, failure_code="RECEIPT_NOT_OBSERVED")
-        if int(receipt.get("status", "0x0"), 16) != 1:
-            return PaymentSubmission(PaymentStatus.FAILED, tx_hash, failure_code="TRANSACTION_REVERTED")
         gas_used = receipt.get("gasUsed")
         price = receipt.get("effectiveGasPrice") or receipt.get("gasPrice") or self._price_from_transaction(tx_hash)
         # A node that leaves one of them out has not said what the payment cost. A zero would be booked as the real fee.
         fee_units = self._fee_units(int(gas_used, 16) * int(price, 16)) if gas_used and price else None
+        if int(receipt.get("status", "0x0"), 16) != 1:
+            # It costs the fee all the same.
+            return PaymentSubmission(
+                PaymentStatus.FAILED, tx_hash, fee_units=fee_units, failure_code="TRANSACTION_REVERTED"
+            )
         return PaymentSubmission(PaymentStatus.CONFIRMED, tx_hash, fee_units=fee_units)
 
     def _price_from_transaction(self, tx_hash: str) -> str | None:
