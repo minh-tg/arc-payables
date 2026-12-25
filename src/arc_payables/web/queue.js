@@ -1,4 +1,4 @@
-import { actionButton, api, apiPage, badge, can, collapsible, concept, h, humanizeCode, nextStep, panel, refresh, registerView, sectionHeading, stateLabel, stateTone, table, formatDate, formatTimestamp, money } from './app.js';
+import { actionButton, api, apiPage, badge, can, collapsible, concept, h, humanizeCode, nextStep, orderedBy, panel, planResult, refresh, registerView, sectionHeading, stateLabel, stateTone, table, formatDate, formatTimestamp, money } from './app.js';
 import { csvImportForm } from './csvimport.js';
 
 // Two ways in. Importing adopts the accounting record, which is the normal route. Recording a document
@@ -311,7 +311,7 @@ async function renderQueue(root) {
         h('dt', {}, 'Planned payments'),
         h('dd', {}, money(plan.planned_spend_usdc)),
         h('dt', {}, 'Ordered by'),
-        h('dd', {}, plan.ordered_by),
+        h('dd', {}, orderedBy(plan.ordered_by)),
       ),
       h('p', { class: 'muted' }, plan.rationale),
       plan.deliberations.length
@@ -336,20 +336,15 @@ async function renderQueue(root) {
         : null,
   );
 
-  const labels = {
-    recorded: ['Result unknown', 'warn'], executed: ['Tried to pay', ''],
-    invalidated: ['Planned again', 'warn'], deferred: ['Postponed', 'warn'],
-    failed: ['Stopped by an error', 'bad'], empty: ['Nothing to pay', ''],
-  };
   const historyRows = history.plans.map((record) => {
     const saved = record.plan;
     const outcome = record.outcome || {};
-    const [label, tone] = labels[record.status] || [record.status, ''];
+    const { label, tone, why } = planResult(record.status, outcome.reason);
     const chosen = saved.ordered.find((entry) => entry.invoice_id === outcome.invoice_id);
     return h('tr', {},
       h('td', {}, formatTimestamp(record.created_at)),
-      h('td', {}, badge(label, tone), h('p', { class: 'muted' }, outcome.reason || 'No result was saved.')),
-      h('td', {}, saved.ordered_by),
+      h('td', {}, badge(label, tone), why ? h('p', { class: 'muted' }, why) : null),
+      h('td', {}, orderedBy(saved.ordered_by)),
       h('td', {}, outcome.invoice_id
         ? h('a', { href: `#/invoice/${encodeURIComponent(outcome.invoice_id)}` }, chosen?.invoice_number || outcome.invoice_id)
         : '—'),

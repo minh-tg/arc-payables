@@ -293,6 +293,7 @@ STEPS: dict[str, dict[str, Any]] = {
     "writeback": _row("Books finished payments and fees in the accounting system."),
     "intake": _row("Imports open bills and runs their checks."),
     "autopay": _row("Pays invoices that passed all checks."),
+    "cases": _row("Checks invoices on hold again when something about them changed."),
     "rescreen": _row("Checks suppliers against sanctions and risk lists again."),
     "observe": _row("Reads the balance and the payment limits."),
     "compare": _row("Looks on the blockchain for payments that this app doesn't know."),

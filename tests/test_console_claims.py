@@ -272,3 +272,22 @@ assert.ok(!('open' in finished.attributes));
 assert.match(text(finished), /All four steps are done/);
 """,
     )
+
+
+def test_every_reason_for_a_new_pay_plan_has_words(tmp_path):
+    """The codes in worker.py used to be printed as they are."""
+    codes = sorted(set(re.findall(r'reason="([a-z_]+)"', (WEB.parent / "worker.py").read_text())))
+    assert "replan_before_next_payment" in codes
+    _run(
+        tmp_path,
+        """
+const { humanizeCode, planResult, orderedBy } = await import('./app.js');
+for (const code of CODES) {
+  const guessed = code.replaceAll('_', ' ');
+  assert.notEqual(humanizeCode(code).toLowerCase(), guessed, code);
+}
+assert.deepEqual(planResult('executed', 'replan_before_next_payment'), {label: 'Tried to pay', tone: '', why: ''});
+assert.equal(planResult('deferred', 'action_budget_exhausted').why, 'The rest waits for the next run');
+assert.equal(orderedBy('heuristics'), 'Fixed rules');
+""".replace("CODES", json.dumps(codes)),
+    )
