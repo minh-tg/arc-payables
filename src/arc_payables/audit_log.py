@@ -99,17 +99,24 @@ def _outcome(payment: dict | None, state: str | None) -> dict[str, Any]:
     }
 
 
+def _paid(invoice: Any, payment: dict | None) -> tuple[int, str]:
+    """What was signed for payment, and its currency. The invoice can name another amount or currency."""
+    signed = ((payment or {}).get("permit") or {}).get("amount_units")
+    return (int(signed), "USDC") if signed is not None else (invoice.amount_units, invoice.currency.upper())
+
+
 def _row(invoice: Any, state: str, payment: dict | None) -> dict[str, Any]:
     simulated = is_simulated(payment)
     permit = (payment or {}).get("permit") or {}
     transaction_hash = (payment or {}).get("transaction_hash")
+    paid_units, currency = _paid(invoice, payment)
     return {
         "invoice_id": invoice.id,
         "invoice_number": invoice.invoice_number,
         "supplier_id": invoice.supplier_id,
-        "amount_units": invoice.amount_units,
-        "amount_usdc": units_to_usdc(invoice.amount_units),
-        "currency": invoice.currency,
+        "amount_units": paid_units,
+        "amount_usdc": units_to_usdc(paid_units),
+        "currency": currency,
         "recipient": permit.get("recipient"),
         "payer": permit.get("payer"),
         "state": state,
@@ -296,6 +303,8 @@ def payment_report(workflow: Any, reference: str) -> dict[str, Any]:
             "signer_address": getattr(workflow.signer, "address", None),
         }
 
+    # Without a payment it is what the invoice is worth in USDC, which is not known without an exchange rate.
+    units, currency = _paid(invoice, payment) if payment else (workflow.owed_usdc(invoice), "USDC")
     fee_units = (payment or {}).get("fee_units")
     ledger = {
         "status": (payment or {}).get("erp_status"),
@@ -315,8 +324,8 @@ def payment_report(workflow: Any, reference: str) -> dict[str, Any]:
         "invoice": detail["invoice"],
         "state": state,
         "settlement": {
-            "amount_usdc": detail["invoice"]["amount"],
-            "currency": detail["invoice"]["currency"],
+            "amount_usdc": None if units is None else units_to_usdc(units),
+            "currency": currency,
             "recipient": authorization.get("recipient"),
             "payer": authorization.get("payer"),
             "transaction_hash": (payment or {}).get("transaction_hash"),

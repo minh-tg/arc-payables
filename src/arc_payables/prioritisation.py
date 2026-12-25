@@ -30,7 +30,7 @@ from typing import Any
 
 from .agent import EvidenceDecisionAgent
 from .contract_reads import PAUSED
-from .domain import USDC_SCALE, DecisionAction, InvoiceRecord, WorkflowState, units_to_usdc
+from .domain import USDC_SCALE, DecisionAction, InvoiceRecord, WorkflowState, shown_amounts, units_to_usdc
 from .policy import read_recorded_invoices
 from .service import CONTRACT_REFUSALS, WorkflowError, invoice_fingerprint
 
@@ -45,7 +45,7 @@ DISCOUNT_RANK_WINDOW_DAYS = 3
 DUE_IMMINENT_DAYS = 1
 
 
-def rank_key(invoice: InvoiceRecord, today: date) -> tuple:
+def rank_key(invoice: InvoiceRecord, today: date, amount_units: int) -> tuple:
     """The fast, explainable ordering. Highest sorts first.
 
     A tuple of business facts rather than weighted magic numbers, so a reviewer can read the
@@ -56,7 +56,7 @@ def rank_key(invoice: InvoiceRecord, today: date) -> tuple:
     discount = 1 if _discount_expiring(invoice, today) else 0
     overdue = 1 if invoice.due_date < today else 0
     due_soon = 1 if invoice.due_date <= today + timedelta(days=DUE_IMMINENT_DAYS) else 0
-    return (discount, overdue, due_soon, -invoice.amount_units, invoice.due_date.isoformat(), invoice.invoice_number)
+    return (discount, overdue, due_soon, -amount_units, invoice.due_date.isoformat(), invoice.invoice_number)
 
 
 def rank_reasons(invoice: InvoiceRecord, today: date) -> list[str]:
@@ -86,7 +86,9 @@ class PlanEntry:
     invoice_id: str
     invoice_number: str
     supplier_id: str
-    amount_usdc: str
+    amount: str
+    currency: str
+    amount_usdc: str | None
     action: str
     reason: str
     reasons: tuple[str, ...] = ()
@@ -99,6 +101,8 @@ class PlanEntry:
             "invoice_id": self.invoice_id,
             "invoice_number": self.invoice_number,
             "supplier_id": self.supplier_id,
+            "amount": self.amount,
+            "currency": self.currency,
             "amount_usdc": self.amount_usdc,
             "action": self.action,
             "reason": self.reason,
@@ -152,16 +156,17 @@ def allocate(
     spent = 0
     for candidate in ranked:
         invoice: InvoiceRecord = candidate["invoice"]
-        entry = {
+        amount: int = candidate["amount_units"]
+        entry: dict[str, Any] = {
             "invoice_id": invoice.id,
             "invoice_number": invoice.invoice_number,
             "supplier_id": invoice.supplier_id,
-            "amount_usdc": units_to_usdc(invoice.amount_units),
+            **shown_amounts(invoice, amount),
             "reasons": tuple(candidate["reasons"]),
             "decision_action": candidate["decision_action"],
             "evidence_hash": candidate.get("evidence_hash"),
         }
-        if remaining - invoice.amount_units < reserve_units:
+        if remaining - amount < reserve_units:
             # The reserve code is added to the entry's own reasons rather than replacing them,
             # so the plan still shows why the invoice was a candidate in the first place.
             unaffordable = {**entry, "reasons": tuple(entry["reasons"]) + (EXCLUDED_BELOW_RESERVE,)}
@@ -174,8 +179,8 @@ def allocate(
                 )
             )
             continue
-        remaining -= invoice.amount_units
-        spent += invoice.amount_units
+        remaining -= amount
+        spent += amount
         ordered.append(
             PlanEntry(
                 **entry,
@@ -274,6 +279,10 @@ class PaymentPrioritiser:
                     }
                 )
                 continue
+            amount = self.workflow.owed_usdc(invoice)
+            if amount is None:  # The policy holds such an invoice before this.
+                blocked.append(_blocked(invoice, EXCLUDED_EVIDENCE_UNAVAILABLE, "No exchange rate is set."))
+                continue
             refusal = self._contract_refusal(invoice, context, contract_seen)
             if refusal:
                 # Still an approved payment, so it is not evaluated again. It must not take a place in the pay order,
@@ -289,6 +298,7 @@ class PaymentPrioritiser:
             eligible.append(
                 {
                     "invoice": invoice,
+                    "amount_units": amount,
                     "evidence_hash": decision.evidence_hash,
                     "decision_action": decision.action.value,
                     "reasons": (
@@ -301,7 +311,7 @@ class PaymentPrioritiser:
                     "eligible": True,
                     "sort_key": (
                         invoice.supplier_id in self.workflow.settings.critical_supplier_ids,
-                        *rank_key(invoice, today),
+                        *rank_key(invoice, today, amount),
                     ),
                 }
             )
@@ -311,7 +321,7 @@ class PaymentPrioritiser:
     def _contract_refusal(self, invoice: InvoiceRecord, context: dict, seen: dict[str, Any]) -> str | None:
         """The contract's limit that keeps this bill from being paid now. A pause stops all of them and is shown once."""
         supplier = context["accounting"].supplier
-        amount = self.workflow.policy.converter.settlement_amount_usdc(invoice.amount_units, invoice.currency)
+        amount = self.workflow.owed_usdc(invoice)
         if not supplier or not supplier.approved_wallet or amount is None:
             return None
         refusal = self.workflow.contract_refusal(supplier.approved_wallet, amount, seen)
@@ -333,7 +343,7 @@ class PaymentPrioritiser:
                 invoice_id=item["invoice"].id,
                 invoice_number=item["invoice"].invoice_number,
                 supplier_id=item["invoice"].supplier_id,
-                amount_usdc=units_to_usdc(item["invoice"].amount_units),
+                **shown_amounts(item["invoice"], self.workflow.owed_usdc(item["invoice"])),
                 action=DecisionAction.HOLD.value,
                 reason=item["reason"],
                 reasons=(item["code"], item["detail_code"]),
@@ -406,7 +416,7 @@ class PaymentPrioritiser:
                 "business_priority": "critical_supplier"
                 if item["invoice"].supplier_id in self.workflow.settings.critical_supplier_ids
                 else "standard",
-                "amount_usdc": units_to_usdc(item["invoice"].amount_units),
+                "amount_usdc": units_to_usdc(item["amount_units"]),
                 "due_date": item["invoice"].due_date.isoformat(),
                 "discount_percent": item["invoice"].discount_percent,
                 "discount_deadline": item["invoice"].discount_deadline.isoformat()

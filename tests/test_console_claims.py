@@ -258,6 +258,16 @@ answers['/plan'].planned_spend_usdc = '0';
 assert.match(await card(), /No open invoices .*Due in 30 days/);
 answers['/plan'].excluded = [{invoice_id: 'held'}];
 assert.match(await card(), /No open invoice can be paid yet .*Due in 30 days/);
+const missing = /2 invoices without an exchange rate are not counted/g;
+for (const shortfall of [false, true]) {
+  const forecast = {due_within_horizon_usdc: '0', reserve_floor_usdc: '0', shortfall, shortfall_date: '2026-10-22', shortfall_usdc: '400'};
+  answers['/forecast?days=30'] = {...forecast, not_counted_invoice_ids: ['a', 'b']};
+  assert.equal((await card()).match(missing)?.length, 2);
+  assert.doesNotMatch(await card(), /Includes invoices on hold|Everything due in the next/);
+  answers['/forecast?days=30'] = {...forecast, not_counted_invoice_ids: []};
+  assert.match(await card(), /Includes invoices on hold/);
+  assert.doesNotMatch(await card(), missing);
+}
 """,
     )
 
@@ -356,6 +366,19 @@ assert.match(text(customersPanel({inflows_read: true, inflows: [], later_inflows
 const full = text(customersPanel({inflows_read: true, inflows: [owed('LATE', -5), owed('SOON', 5)], later_inflows: [owed('LATER', 45)]}, false));
 assert.match(full, /LATE .*5 days overdue .*SOON .*in 5 days .*LATER/);
 assert.doesNotMatch(full, /Mark as received/, 'the books decide, not this page');
+""",
+    )
+
+
+def test_an_amount_without_an_exchange_rate_is_not_called_usdc(tmp_path):
+    _run(
+        tmp_path,
+        """
+const { enoughBadge, owed } = await import('./app.js');
+assert.equal(owed({amount: '9000', currency: 'EUR', amount_usdc: null}), '9,000.00 EUR');
+assert.equal(owed({amount: '100', currency: 'EUR', amount_usdc: '110'}), '110.00 USDC');
+assert.equal(text(enoughBadge({not_counted_invoice_ids: []})).trim(), 'Enough for everything due');
+assert.equal(text(enoughBadge({not_counted_invoice_ids: ['a']})).trim(), 'Enough for the invoices counted');
 """,
     )
 

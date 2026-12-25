@@ -271,7 +271,7 @@ async function renderInvoice(root, [invoiceId]) {
       h('div', { class: 'invoice-summary-title' }, h('h2', { class: 'section-title' }, supplier?.name || invoice.supplier_id), badge(stateLabel(detail.state, detail.payment), stateTone(detail.state))),
       h('p', { class: 'muted' }, `${invoice.invoice_number} · due ${formatDate(invoice.due_date)}`),
       plainWords('states', detail.state, detail.payment?.simulated)),
-    h('div', { class: 'invoice-amount' }, formatAmount(invoice.amount), h('span', { class: 'muted' }, ' USDC')),
+    h('div', { class: 'invoice-amount' }, formatAmount(invoice.amount), h('span', { class: 'muted' }, ` ${invoice.currency}`)),
   ));
   const stages = h('ol', { class: 'payment-stages', 'aria-label': 'Payment progress' },
     [['Checked', Boolean(decision)], ['Authorized', Boolean(detail.payment)], ['Paid', detail.payment?.confirmation_status === 'CONFIRMED'], ['Booked', detail.state === 'ERP_RECORDED']].map(([label, complete]) => h('li', { class: complete ? 'done' : '' }, `${complete ? '✓ ' : ''}${label}`)),

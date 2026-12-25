@@ -783,6 +783,10 @@ class APWorkflow:
             and "approver" in self.settings.oidc_subject_roles.get(actor.get("subject") or "", ())
         )
 
+    def owed_usdc(self, invoice: InvoiceRecord) -> int | None:
+        """What the invoice costs in USDC units, or None when there is no exchange rate for its currency."""
+        return self.policy.converter.settlement_amount_usdc(invoice.amount_units, invoice.currency)
+
     def _reviews(self, invoice: InvoiceRecord, decision: dict[str, Any]) -> Reviews:
         """The approvals that count towards this stored decision, by the settings in force now."""
         amount = self.policy.converter.settlement_amount_usdc(invoice.amount_units, invoice.currency)

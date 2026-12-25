@@ -1,7 +1,7 @@
 // Treasury visibility: forward coverage against what is coming, and the counterparty risk that
 // constrains it. Both are read-only except for re-screening.
 
-import { actionButton, api, badge, can, collapsible, concept, formatTimestamp, h, humanizeCode, lede, panel, plainWords, refresh, registerView, sectionHeading, statGrid, table, formatDate, formatPeriod, money } from './app.js';
+import { actionButton, api, badge, can, collapsible, concept, formatTimestamp, h, humanizeCode, lede, panel, plainWords, refresh, registerView, sectionHeading, statGrid, table, enoughBadge, formatDate, formatPeriod, money, notCounted, owed } from './app.js';
 
 // Refreshing draws the page again, which would close the section somebody is working in.
 let keepScreeningOpen = false;
@@ -66,7 +66,7 @@ async function renderTreasury(root) {
   // appears when a provider reports caps, it would disappear on any deployment without them.
   root.append(
     lede(
-      'Invoices on hold count as money you owe.',
+      ['Invoices on hold count as money you owe.', notCounted(forecast)].filter(Boolean).join(' '),
     ),
   );
 
@@ -117,7 +117,7 @@ async function renderTreasury(root) {
       `Next ${forecast.horizon_days} days`,
       forecast.shortfall
         ? h('p', { class: 'error' }, `From ${formatDate(forecast.shortfall_date)}, ${forecast.uncovered_invoice_ids.length} ${forecast.uncovered_invoice_ids.length === 1 ? 'invoice' : 'invoices'} worth ${money(forecast.shortfall_usdc)} cannot be paid without going below the reserve.`)
-        : h('p', {}, badge('Enough for everything due', 'good')),
+        : h('p', {}, enoughBadge(forecast)),
       h('p', { class: 'muted' }, forecast.rationale),
       forecast.notes.length ? h('ul', { class: 'tight' }, forecast.notes.map((note) => h('li', {}, note))) : null,
     ),
@@ -129,11 +129,11 @@ async function renderTreasury(root) {
       {},
       h('td', { class: 'ref' }, h('a', { href: `#/invoice/${item.invoice_id}` }, item.invoice_number)),
       h('td', { class: 'ref-short' }, item.supplier_id),
-      h('td', { class: 'num' }, money(item.amount_usdc)),
+      h('td', { class: 'num' }, owed(item)),
       h('td', { class: 'date', title: item.due_date || null }, formatDate(item.due_date), h('span', { class: 'muted', style: 'display: block; font-size: var(--text-sm);' }, dueIn(item.days_until_due))),
-      h('td', {}, item.coverable ? badge('Yes', 'good') : badge('No', 'bad')),
+      h('td', {}, item.coverable == null ? badge('Unknown', 'warn') : item.coverable ? badge('Yes', 'good') : badge('No', 'bad')),
       h('td', {}, item.payable_by_agent ? badge('Yes', 'good') : badge('No', 'warn')),
-      h('td', {}, item.discount_value_usdc ? `${money(item.discount_value_usdc)} by ${formatDate(item.discount_deadline)}` : '—'),
+      h('td', {}, item.discount_deadline ? `${item.discount_value_usdc ? money(item.discount_value_usdc) : `${Number(item.discount_percent)}%`} by ${formatDate(item.discount_deadline)}` : '—'),
       h('td', {}, humanizeCode(item.not_payable_reason) || (item.reasons || []).map(humanizeCode).join(', ')),
     ),
   );
@@ -187,7 +187,7 @@ async function renderTreasury(root) {
       ),
       h('td', { class: 'num' }, item.automatic_limit_usdc ? money(item.automatic_limit_usdc) : '—'),
       h('td', { class: 'num' }, String(item.open_invoices)),
-      h('td', { class: 'num' }, money(item.open_amount_usdc)),
+      h('td', { class: 'num' }, money(item.open_amount_usdc), item.open_not_counted ? h('div', { class: 'muted' }, `${item.open_not_counted} not counted, no exchange rate`) : null),
     ),
   );
   const clear = screeningIsClear(suppliers);

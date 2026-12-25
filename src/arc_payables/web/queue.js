@@ -1,4 +1,4 @@
-import { actionButton, api, apiPage, badge, can, collapsible, concept, h, humanizeCode, nextStep, orderedBy, panel, planResult, refresh, registerView, sectionHeading, stateLabel, stateTone, table, formatDate, formatTimestamp, money } from './app.js';
+import { actionButton, api, apiPage, badge, can, collapsible, concept, h, humanizeCode, nextStep, orderedBy, panel, planResult, refresh, registerView, sectionHeading, stateLabel, stateTone, table, formatDate, formatTimestamp, money, owed } from './app.js';
 import { csvImportForm } from './csvimport.js';
 
 // Two ways in. Importing adopts the accounting record, which is the normal route. Recording a document
@@ -155,7 +155,7 @@ async function renderQueue(root) {
       ),
       supplierCell(invoice.supplier_id),
       h('td', { class: 'date', title: invoice.due_date || null }, formatDate(invoice.due_date)),
-      h('td', { class: 'num' }, money(invoice.amount)),
+      h('td', { class: 'num' }, money(invoice.amount, invoice.currency)),
       h('td', {}, badge(stateLabel(state, payment), stateTone(state))),
       h(
         'td',
@@ -276,7 +276,7 @@ async function renderQueue(root) {
       'tr',
       {},
       h('td', {}, h('a', { href: `#/invoice/${encodeURIComponent(entry.invoice_id)}` }, entry.invoice_number)),
-      h('td', { class: 'num' }, money(entry.amount_usdc)),
+      h('td', { class: 'num' }, owed(entry)),
       h('td', {}, entry.decision_action ? badge(entry.decision_action, stateTone(entry.decision_action)) : '—'),
       h('td', {}, entry.reason, nextStep('decisions', entry.decision_action)),
     ),

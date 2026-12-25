@@ -1,5 +1,5 @@
 // Business questions first; operational detail remains available without dominating the landing page.
-import { api, apiPage, badge, concept, h, panel, registerView, sectionHeading, statGrid, table, workerHealth, formatDate, formatPeriod, money } from './app.js';
+import { api, apiPage, badge, concept, h, panel, registerView, sectionHeading, statGrid, table, workerHealth, enoughBadge, formatDate, formatPeriod, money, notCounted } from './app.js';
 import { demoJourney } from './journey.js';
 
 const optional = (path) => api(path).catch(() => null);
@@ -88,7 +88,7 @@ export async function renderOverview(root) {
   root.append(sectionHeading({ title: 'What you owe', trailing: h('a', { class: 'btn btn-primary', href: '#/queue' }, 'Open invoices') }));
   root.append(statGrid([
     { label: 'Can be paid', value: String(plan?.planned_spend_usdc ?? '—'), unit: 'USDC', note: payableNote(plan, attention), icon: 'check' },
-    { label: 'Due in 30 days', value: String(forecast?.due_within_horizon_usdc ?? '—'), unit: 'USDC', note: 'Includes invoices on hold', icon: 'fileText' },
+    { label: 'Due in 30 days', value: String(forecast?.due_within_horizon_usdc ?? '—'), unit: 'USDC', note: notCounted(forecast) || 'Includes invoices on hold', icon: 'fileText' },
     { label: 'Available', value: String(plan?.spendable_usdc ?? '—'), unit: 'USDC', note: forecast ? `After keeping ${money(forecast.reserve_floor_usdc)} in reserve` : 'The balance could not be read', concept: 'reserve_floor', icon: 'wallet' },
     { label: 'Needs attention', value: String(listed), tone: waiting ? 'warn' : listed ? undefined : 'good', note: attentionNote(attention.critical || 0, attention.warning || 0, notes), icon: 'alert' },
   ]));
@@ -119,12 +119,15 @@ export async function renderOverview(root) {
     rows.length ? table(['Priority', 'Problem', 'Invoice', ''], rows) : h('p', { class: 'muted' }, 'Nothing right now.'),
   );
   const coverage = panel('Cash',
-    h('p', {}, !forecast ? badge('Unknown', 'warn') : forecast.shortfall ? badge('Not enough for everything due', 'warn') : badge('Enough for everything due', 'good')),
+    h('p', {}, !forecast ? badge('Unknown', 'warn') : forecast.shortfall ? badge('Not enough for everything due', 'warn') : enoughBadge(forecast)),
     !forecast
       ? h('p', { class: 'muted' }, 'The balance could not be read, so there is no forecast.')
       : forecast.shortfall
       ? h('p', { class: 'guide-note' }, `From ${formatDate(forecast.shortfall_date)}, invoices worth ${money(forecast.shortfall_usdc)} cannot be paid without going below the reserve.`)
+      : notCounted(forecast)
+      ? null
       : h('p', { class: 'muted' }, 'Everything due in the next 30 days can be paid, and the reserve stays intact.'),
+    notCounted(forecast) ? h('p', { class: 'muted' }, `${notCounted(forecast)} The cash forecast lists what is missing.`) : null,
     h('a', { class: 'btn', href: '#/treasury' }, 'Open cash forecast'),
   );
   root.append(h('div', { class: 'split' }, exceptions, coverage));

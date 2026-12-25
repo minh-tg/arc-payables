@@ -269,6 +269,7 @@ def supplier_risk_overview(workflow) -> list[dict[str, Any]]:
     overview: list[dict[str, Any]] = []
     for supplier_id, invoices in grouped.items():
         supplier = _supplier_for(workflow, supplier_id, invoices[0])
+        owed = [workflow.owed_usdc(invoice) for invoice in invoices]
         latest = workflow.store.latest_screening(supplier_id)
         status = ScreeningStatus(latest["status"]) if latest else None
         overview.append(
@@ -286,7 +287,9 @@ def supplier_risk_overview(workflow) -> list[dict[str, Any]]:
                     units_to_usdc(effective_limit_units(workflow.settings, status)) if status else None
                 ),
                 "open_invoices": len(invoices),
-                "open_amount_usdc": units_to_usdc(sum(item.amount_units for item in invoices)),
+                "open_amount_usdc": units_to_usdc(sum(amount or 0 for amount in owed)),
+                # Open invoices in a currency without an exchange rate. The amount above leaves them out.
+                "open_not_counted": owed.count(None),
             }
         )
     return sorted(overview, key=lambda item: str(item["supplier_id"]))

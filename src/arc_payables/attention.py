@@ -14,7 +14,7 @@ from __future__ import annotations
 from typing import Any
 
 from .alerting import gas_is_low
-from .domain import WorkflowState, is_simulated, units_to_usdc
+from .domain import WorkflowState, is_simulated, shown_amounts, units_to_usdc
 from .service import BOOKING_MISMATCHES, UNDECIDED_BY_A_PERSON, fee_stays_unknown
 
 CRITICAL = "critical"
@@ -51,6 +51,7 @@ def build_attention(workflow: Any) -> dict[str, Any]:
 
     by_state: dict[str, list[dict[str, Any]]] = {}
     waiting_units: dict[str, int] = {}
+    without_rate: dict[str, int] = {}
     # Stored as payable or not due yet, but its accepted sanctions match no longer counts. get_invoice says so too.
     withdrawn = set(workflow.invoices_behind_screening_policy())
     for invoice, state in store.list_invoices():
@@ -63,13 +64,15 @@ def build_attention(workflow: Any) -> dict[str, Any]:
             if not payment or payment.get("state") != WorkflowState.FAILED.value:
                 continue
             state = WorkflowState.FAILED.value
-        waiting_units[state] = waiting_units.get(state, 0) + invoice.amount_units
+        owed = workflow.owed_usdc(invoice)
+        waiting_units[state] = waiting_units.get(state, 0) + (owed or 0)
+        without_rate[state] = without_rate.get(state, 0) + (owed is None)
         by_state.setdefault(state, []).append(
             {
                 "invoice_id": invoice.id,
                 "invoice_number": invoice.invoice_number,
                 "supplier_id": invoice.supplier_id,
-                "amount_usdc": units_to_usdc(invoice.amount_units),
+                **shown_amounts(invoice, owed),
                 "due_date": invoice.due_date.isoformat(),
             }
         )
@@ -88,6 +91,8 @@ def build_attention(workflow: Any) -> dict[str, Any]:
                 count,
                 invoices=waiting[:MAX_ITEMS],
                 total_usdc=units_to_usdc(waiting_units[state]),
+                # Invoices in a currency without an exchange rate, which the total leaves out.
+                not_counted=without_rate[state],
             )
         )
 

@@ -358,6 +358,10 @@ a release renames that section to the new version.
 - The hosted demo no longer marks its automation yellow. It runs once there, on purpose.
 - `script/erpnext-sandbox-setup.sh` treats `localhost` and `127.0.0.1` as the same sandbox, and makes new access keys
   when the ones in its settings file are not the ones in ERPNext, for example after the sandbox was deleted.
+- An invoice in another currency no longer counts as if its amount were USDC. With an exchange rate it counts with the
+  converted amount. Without one it is listed in its own currency, and the forecast and the supplier list say that it is
+  not counted. `GET /forecast`, `/plan` and `/attention` have `amount` and `currency` for every invoice, and `amount_usdc`
+  is null without a rate. The Payments page and its CSV show what was paid, also when the invoice names another amount.
 
 ## [0.2.0] - 2026-12-21
 
