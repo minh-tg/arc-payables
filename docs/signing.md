@@ -2,13 +2,13 @@
 
 The policy signer is the one key that turns a decision into an authorization. It is separate from
 the payer: `PaymentVault` executes only a transfer described by a permit this key signed, and the
-guard's `policySigner` is immutable. This PR moves that key from the environment onto a PKCS#11
-token and documents key rotation, compromise recovery and historical audit verification.
+contract's `policySigner` is immutable. This page covers keeping that key on a PKCS#11 token instead of in
+the environment, changing the key, recovering from a stolen one, and checking the old audit history.
 
-It does **not** make the deployment production-ready. Arc Testnet enforcement, USDC-only settlement
-and every existing contract limit are unchanged. Independent security review, real-HSM exercises,
-production settlement assurance, restore drills and validated accounting/screening remain separate
-release gates. No live payment was executed while building this.
+A key on a token does **not** make a deployment production-ready, and it changes neither the network nor the
+contract's limits. Arc Testnet is the default. Mainnet has to be switched on separately, see
+[Running on Arc mainnet](mainnet.md). An independent security review, a test with a real HSM, production settlement
+assurance, restore drills and validated accounting and screening are still open.
 
 ## Two backends, one boundary
 
@@ -102,8 +102,8 @@ never need to open the token.
 by the factory outright. It exists to make "this is not a real HSM" explicit rather than implicit.
 
 `ENVIRONMENT=production` refuses `SIGNER_BACKEND=env` and requires `PERMIT_SIGNING_ADDRESS`. That is
-a configuration rule, not a claim of production readiness: the other production gates below still
-apply, and nothing here enables mainnet.
+a configuration rule, not a claim of production readiness: the other production gates still apply. It does
+not choose the network either. `ARC_NETWORK=mainnet` does that, with [its own conditions](mainnet.md).
 
 The same key signs the audit history. Set it before the first invoice: entries written without a key
 stay unsigned, and `GET /audit/verify` fails on them with `signature_is_missing` once a key is
