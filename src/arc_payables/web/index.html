@@ -337,6 +337,7 @@
       .invoice-summary { margin: 6px 0 20px; }
       .invoice-summary-title { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
       .crumbs { color: var(--muted); font-size: var(--text-md); }
+      .crumbs + .card { margin-top: 16px; }
       /* What has to be fixed, with the button for it on the right. */
       .next-step { display: flex; align-items: center; justify-content: space-between; gap: 12px 24px; }
       .next-step-copy { min-width: 0; }
@@ -609,6 +610,7 @@
           font-size: var(--text-sm); color: var(--muted); font-weight: 600;
           white-space: normal; overflow: visible; text-overflow: clip;
         }
+        .responsive-table td > .badge:has(+ .badge) { margin: 0 0 6px; }
         .responsive-table tr:last-child td { border-bottom: 1px solid var(--border); }
         .responsive-table tr td:last-child { border-bottom: 0; }
         .responsive-table td:first-child { padding-left: 42%; }

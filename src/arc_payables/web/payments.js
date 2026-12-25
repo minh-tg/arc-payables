@@ -143,7 +143,7 @@ function keep(row, filter) {
   return true;
 }
 
-function reportPanels(report) {
+function reportPanels(report, { found = true } = {}) {
   const panels = [];
   const settlement = report.settlement || {};
   const authorization = report.authorization || {};
@@ -154,12 +154,12 @@ function reportPanels(report) {
       'Result',
       h('p', {}, outcomeBadge(report.outcome)),
       plainWords('outcomes', report.outcome.code, settlement.simulated),
+      report.replaced ? laterAttempt(report.invoice.id) : null,
       report.outcome.reason ? h('p', { class: 'muted' }, `Reason: ${report.outcome.reason}`) : null,
       h(
         'dl',
         { class: 'facts' },
-        h('dt', {}, 'Found by'),
-        h('dd', {}, `${humanizeCode(report.reference.matched_by)} · ${report.reference.value}`),
+        found ? [h('dt', {}, 'Found by'), h('dd', {}, `${humanizeCode(report.reference.matched_by)} · ${report.reference.value}`)] : null,
         h('dt', {}, 'Invoice'),
         h('dd', {}, h('a', { href: `#/invoice/${report.invoice.id}` }, report.invoice.invoice_number)),
         h('dt', {}, 'Amount'),
@@ -346,6 +346,11 @@ function reportPanels(report) {
   return panels;
 }
 
+// Without this, an old failure reads as if the supplier was never paid.
+function laterAttempt(invoiceId) {
+  return h('p', { class: 'muted' }, 'There was a later attempt. ', h('a', { href: `#/payments/${encodeURIComponent(invoiceId)}` }, 'See it'));
+}
+
 // One status per row. The wallet, the transaction and the booking are on the payment's own page. The link
 // uses the payment's id, because an attempt that was replaced shares its invoice with the later one.
 export function paymentRow(row) {
@@ -356,7 +361,7 @@ export function paymentRow(row) {
     h('td', {}, row.supplier_id),
     h('td', { class: 'num' }, money(row.amount_usdc)),
     h('td', { class: 'num' }, row.fee_usdc ? money(row.fee_usdc) : '—'),
-    h('td', {}, outcomeBadge(row.outcome), row.simulated ? badge('Simulated', 'warn') : null, outcomeWords(row.outcome.code)),
+    h('td', {}, outcomeBadge(row.outcome), row.simulated ? badge('Simulated', 'warn') : null, row.replaced ? laterAttempt(row.invoice_id) : outcomeWords(row.outcome.code)),
     h('td', {}, h('a', { class: 'btn', href: `#/payments/${encodeURIComponent(row.payment_id || row.invoice_id)}`, 'aria-label': `Details of the payment for ${row.invoice_number}` }, 'Details')),
   );
 }
@@ -365,7 +370,7 @@ async function renderPayment(root, reference) {
   const crumbs = (name) => h('p', { class: 'crumbs' }, h('a', { href: '#/payments' }, 'Payments'), ` / ${name}`);
   try {
     const report = await api(`/payments/${encodeURIComponent(reference)}`);
-    root.append(crumbs(report.invoice.invoice_number), ...reportPanels(report));
+    root.append(crumbs(report.invoice.invoice_number), ...reportPanels(report, { found: false }));
   } catch (error) {
     root.append(crumbs(reference), h('p', { class: 'error', role: 'alert' }, String(error.message)));
   }
