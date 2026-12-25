@@ -123,6 +123,8 @@ a release renames that section to the new version.
 
 - With `PAYMENT_PROVIDER=local`, a network fee the node leaves out of its answer is now unknown instead of 0. The app
   asks again later, and ERPNext books the payment once the fee is known.
+- A paid bill that isn't booked because its network fee stays unknown is now listed under **Needs attention** and
+  raises the `payments_not_in_ledger` alert. Before, nobody was told.
 - After a failed payment, an invoice could be linked to another bill while that payment could still go through. The first
   bill could then be imported and paid again. The link now waits until the failed payment is certain to be dead.
 - **A bill could be paid twice with a local key.** It took two network faults in a row and a person who paid the

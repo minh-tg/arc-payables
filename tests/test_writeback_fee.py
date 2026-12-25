@@ -161,6 +161,28 @@ def test_a_fee_that_stays_unreadable_is_deferred_not_abandoned(tmp_path):
     assert runtime["store"].get_state(runtime["invoice_id"]) == WorkflowState.ERP_PENDING.value
 
 
+def test_someone_is_told_when_the_fee_stays_unknown(tmp_path):
+    """The bill is paid and still open in the books. Asking again quietly forever would hide that."""
+    from arc_payables.attention import build_attention
+    from arc_payables.metrics import collect
+
+    def told() -> tuple[int, list[str]]:
+        items = {item["code"]: item for item in build_attention(runtime["workflow"])["items"]}
+        listed = items.get("payments_not_in_ledger", {"detail": {"payments": []}})["detail"]["payments"]
+        return collect(runtime["workflow"])["payments_awaiting_ledger"], [row["invoice_id"] for row in listed]
+
+    runtime = _runtime(tmp_path)
+    _settle(runtime)
+    assert told() == (0, []), "right after the payment the fee is often not there yet"
+
+    worker.run_pass(runtime["workflow"], now=lambda: utcnow() + timedelta(minutes=5))
+    assert told() == (1, [runtime["invoice_id"]])
+
+    runtime["payment"].deferred_fee = False
+    worker.run_pass(runtime["workflow"], now=lambda: utcnow() + timedelta(hours=2))
+    assert told() == (0, [])
+
+
 def test_a_writeback_disabled_by_configuration_is_never_retried(tmp_path):
     """A mapping problem cannot be retried into working, and every attempt writes an event."""
     runtime = _runtime(tmp_path, accounting_ready=False)

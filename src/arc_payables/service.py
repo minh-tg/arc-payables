@@ -76,6 +76,21 @@ WITHHELD_STOPPED = "WITHHELD_STOPPED"
 PAID_FOR_ANOTHER_BILL = "PAID_FOR_ANOTHER_BILL"
 PAID_ANOTHER_AMOUNT = "PAID_ANOTHER_AMOUNT"
 BOOKING_MISMATCHES = {PAID_FOR_ANOTHER_BILL, PAID_ANOTHER_AMOUNT}
+
+
+def fee_stays_unknown(payment: dict) -> bool:
+    """A payment that is not booked because its fee could not be read, also when asked again.
+
+    Right after a payment the fee is often not there yet, so the first miss is not worth telling anyone.
+    """
+    return (
+        payment.get("confirmation_status") == "CONFIRMED"
+        and payment.get("erp_status") == "DISABLED"
+        and payment.get("erp_error_code") == "NETWORK_FEE_UNAVAILABLE"
+        and int(payment.get("erp_attempts") or 0) >= 2
+    )
+
+
 #: Checks an unsent payment does not have to pass again. When to pay was settled when it was authorized,
 #: and so were the reserve and the limits on a supplier and a day, with this payment's amount counted.
 RECENT_LIMITS = {"supplier_week_limit", "day_limit"}

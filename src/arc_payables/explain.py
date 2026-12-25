@@ -303,7 +303,8 @@ STEPS: dict[str, dict[str, Any]] = {
 WRITEBACK: dict[str, dict[str, Any]] = {
     "NETWORK_FEE_UNAVAILABLE": _row(
         "The network fee is not known yet, so it could not be booked.",
-        "Nothing to do. The next automatic run tries again.",
+        "The next automatic run tries again. If it stays like this and you pay with a local key, your node leaves the "
+        "fee out: set LOCAL_PAYMENT_RPC_URL to another node.",
     ),
     "ACCOUNTING_MAPPING_INCOMPLETE": _row(
         "Some accounting settings are missing.", "Complete them in the settings, then book the payment again."
