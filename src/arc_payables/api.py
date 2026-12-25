@@ -574,6 +574,10 @@ def create_app(
                 payment["simulated"] = simulated
         return result
 
+    def signed_in(request: Request) -> dict[str, Any] | None:
+        """Who sent this request, for the history. A shared token names nobody."""
+        return request.state.identity.record() if oidc else None
+
     def person(actor: dict[str, Any]) -> str:
         return str((actor.get("reviewer_identity") or {}).get("subject") or actor["reviewer"])
 
@@ -732,12 +736,13 @@ def create_app(
         "/invoices", status_code=status.HTTP_201_CREATED, tags=["invoices"], dependencies=[Depends(require_api_key)]
     )
     def create_invoice(
+        request: Request,
         body: InvoiceCreateInput,
         idempotency_key: Annotated[str, Header(alias="Idempotency-Key")],
     ) -> dict[str, Any]:
         key = validate_idempotency_key(idempotency_key)
         invoice = _domain_invoice(body)
-        created, is_new = workflow.create_invoice(invoice, key)
+        created, is_new = workflow.create_invoice(invoice, key, uploaded_by=signed_in(request))
         response = workflow.get_invoice(created.id)
         response["created"] = is_new
         return response
@@ -749,11 +754,16 @@ def create_app(
         dependencies=[Depends(require_api_key)],
     )
     def import_invoice(
+        request: Request,
         body: InvoiceImportInput,
         idempotency_key: Annotated[str, Header(alias="Idempotency-Key")],
     ) -> dict[str, Any]:
         key = validate_idempotency_key(idempotency_key)
         invoice, is_new = workflow.import_invoice(body.external_invoice_id, key)
+        actor = signed_in(request)
+        if actor:
+            # The path names no invoice, so require_api_key() could not record who asked.
+            store.record_identity_action(invoice.id, "import_invoice", actor)
         response = workflow.get_invoice(invoice.id)
         response["created"] = is_new
         return response
@@ -803,6 +813,7 @@ def create_app(
         dependencies=[Depends(require_api_key)],
     )
     def upload_invoice(
+        request: Request,
         body: InvoiceUploadInput,
         idempotency_key: Annotated[str, Header(alias="Idempotency-Key")],
     ) -> dict[str, Any]:
@@ -832,7 +843,7 @@ def create_app(
             untrusted_text=body.document_content,
         )
         invoice = _domain_invoice(create_body)
-        created, is_new = workflow.create_invoice(invoice, key)
+        created, is_new = workflow.create_invoice(invoice, key, uploaded_by=signed_in(request))
         response = workflow.get_invoice(created.id)
         response["created"] = is_new
         response["document_hash"] = doc_hash

@@ -495,6 +495,32 @@ def test_an_operator_can_upload_an_invoice_and_a_reader_cannot(desk):
     assert signed(desk, "reader").post("/invoices/upload", json=body, headers=key).status_code == 403
     uploaded = signed(desk, "operator").post("/invoices/upload", json=body, headers=key)
     assert uploaded.status_code == 201, uploaded.text
+    assert _who_added(desk, uploaded) == "operator"
+
+
+def _who_added(desk, response) -> str | None:
+    payloads = [event["payload"] for event in desk[0].state.workflow.store.events(response.json()["invoice"]["id"])]
+    actors = [payload.get("uploaded_by") or payload.get("identity") for payload in payloads]
+    return next((actor["subject"] for actor in actors if actor), None)
+
+
+def test_the_history_names_who_created_or_imported_an_invoice(desk):
+    body = {"supplier_id": "SUP-ACME-001", "invoice_number": "UP-2", "invoice_date": "2026-12-01"}
+    body |= {"due_date": "2026-12-31", "amount": "10", "lines": [{"item_code": "A", "quantity": "1", "amount": "10"}]}
+    operator = signed(desk, "operator")
+    created = operator.post("/invoices", json=body, headers={"Idempotency-Key": str(uuid.uuid4())})
+    assert created.status_code == 201, created.text
+    assert _who_added(desk, created) == "operator"
+
+    store = desk[0].state.workflow.store
+    seed_demo(store)
+    payable = store.get_fixture("erp_payable", "PINV-ACME-2026-001")
+    bill = "PINV-NEW"
+    store.seed_fixture("erp_payable", bill, {**payable, "invoice_id": bill, "invoice_number": "NEW-1"})
+    key = {"Idempotency-Key": str(uuid.uuid4())}
+    imported = operator.post("/invoices/import", json={"external_invoice_id": bill}, headers=key)
+    assert imported.status_code == 201, imported.text
+    assert _who_added(desk, imported) == "operator"
 
 
 def test_every_route_that_changes_something_has_a_permission(desk):

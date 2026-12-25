@@ -182,6 +182,8 @@ a release renames that section to the new version.
   pages say when they don't show everything. `GET /payments` has the same order and a new count, `totals.in_flight`.
 - With two approvers needed to allow payments again, the agreement of someone who is no longer an approver still counted,
   so one person was enough. It no longer counts, and Setup no longer shows it.
+- With single sign-on the history didn't say who added an invoice through `POST /invoices`, `/invoices/upload` or
+  `/invoices/import`. It does now.
 - With single sign-on nobody could use `POST /invoices/upload`, not even an operator. Operators can now.
 - A payment that the provider confirmed without a transaction hash was shown as failed, which invites paying it again.
   It is now shown as unclear, and the text says not to send it again.
