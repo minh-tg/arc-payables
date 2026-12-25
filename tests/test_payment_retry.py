@@ -602,6 +602,33 @@ def test_a_payment_booked_by_hand_is_finished_once_a_person_says_so(runtime, mon
     assert store.get_payment(invoice_id)["erp_entry_id"] == "PAY-7"
 
 
+def test_a_payment_booked_by_hand_waits_for_a_fee_that_is_not_known_yet(runtime, monkeypatch):
+    from arc_payables.domain import PaymentStatus, PaymentSubmission
+
+    store, workflow = runtime["store"], runtime["workflow"]
+    invoice_id = _settles_after_linking_another_bill(runtime, extra_units=0)
+    workflow.submit_payment(invoice_id)
+    monkeypatch.setattr(runtime["accounting"], "requires_measured_fee", True, raising=False)
+    store.update_payment(invoice_id, {"fee_units": None}, store.get_payment(invoice_id)["state"], "TEST_SETUP")
+    fee = {"units": None}
+    monkeypatch.setattr(
+        runtime["payment"],
+        "inspect_payment",
+        lambda _payment: PaymentSubmission(PaymentStatus.CONFIRMED, "0x" + "ab" * 32, "op", fee_units=fee["units"]),
+    )
+
+    waiting = workflow.booked_by_hand(invoice_id, "PAY-7")
+
+    assert waiting["state"] == WorkflowState.ERP_PENDING.value
+    payment = store.get_payment(invoice_id)
+    assert (payment["erp_entry_id"], payment["erp_error_code"]) == ("PAY-7", "NETWORK_FEE_UNAVAILABLE")
+    assert worker._needs_writeback(payment, waiting["state"])
+    fee["units"] = 20_000
+    assert workflow.retry_erp_writeback(invoice_id)["state"] == WorkflowState.ERP_RECORDED.value
+    payment = store.get_payment(invoice_id)
+    assert (payment["erp_entry_id"], payment["fee_units"], payment["erp_fee_status"]) == ("PAY-7", 20_000, "RECORDED")
+
+
 def test_linking_while_another_request_confirms_the_payment_is_refused(runtime, monkeypatch):
     from arc_payables.service import WorkflowError
     from arc_payables.store import PaymentAlreadySettled

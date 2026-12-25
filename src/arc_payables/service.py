@@ -1753,7 +1753,8 @@ class APWorkflow:
             payment = self._reread_settlement_fee(invoice, payment) or payment
         fee_units = int(payment.get("fee_units") or 0)
         fee_outstanding = fee_units > 0 and payment.get("erp_fee_status") != "RECORDED"
-        if payment.get("erp_entry_id") and not fee_outstanding:
+        fee_unknown = requires_fee and payment.get("fee_units") is None
+        if payment.get("erp_entry_id") and not fee_outstanding and not fee_unknown:
             self._update_payment(
                 invoice.id,
                 payment,
@@ -1812,7 +1813,7 @@ class APWorkflow:
                 {},
             )
             payment = self.store.get_payment(invoice.id) or payment
-        if requires_fee and payment.get("fee_units") is None:
+        if fee_unknown:
             # A fee the provider cannot name is a deferral, not a failure. Back off like a failed
             # writeback rather than re-reading the provider on every pass and writing an event each
             # time, and leave it retryable so the payment is not stranded in the ledger's debt.
