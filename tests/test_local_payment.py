@@ -131,8 +131,40 @@ def test_a_fee_the_node_does_not_name_is_unknown_and_not_zero(chain, monkeypatch
     provider = _provider(chain)
     try:
         monkeypatch.setattr(provider, "_wait_receipt", lambda tx_hash: receipt)
+        monkeypatch.setattr(provider, "_price_from_transaction", lambda tx_hash: None)
         found = provider._status_from_receipt("0x" + "ab" * 32)
         assert (found.status.value, found.fee_units) == ("CONFIRMED", fee)
+    finally:
+        provider.close()
+
+
+def test_a_price_missing_in_the_receipt_is_read_from_the_mined_transaction(tmp_path, chain, monkeypatch):
+    _settings_, store, provider, workflow, invoice_id = _workflow(tmp_path, chain)
+    try:
+        workflow.evaluate(invoice_id)
+        workflow.submit_payment(invoice_id)
+        paid = store.get_payment(invoice_id)
+        ask, change = provider._rpc, {}
+
+        def rpc(method, params, **options):
+            answer = ask(method, params, **options)
+            if method == "eth_getTransactionReceipt":
+                answer = {k: v for k, v in answer.items() if k not in {"effectiveGasPrice", "gasPrice"}}
+            if method == "eth_getTransactionByHash":
+                if change.get("fails"):
+                    raise LocalPaymentError("the node is down")
+                answer = {**answer, **change}
+            return answer
+
+        monkeypatch.setattr(provider, "_rpc", rpc)
+        assert paid["fee_units"] > 1
+        assert provider._status_from_receipt(paid["transaction_hash"]).fee_units == paid["fee_units"]
+        # A node that is behind still shows the highest price the sender allowed, which is not what was paid.
+        for case in ({"blockNumber": None}, {"fails": True}):
+            change.clear()
+            change.update(case)
+            found = provider._status_from_receipt(paid["transaction_hash"])
+            assert (found.status.value, found.fee_units) == ("CONFIRMED", None)
     finally:
         provider.close()
 
