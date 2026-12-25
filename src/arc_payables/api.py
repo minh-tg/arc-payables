@@ -217,6 +217,15 @@ class ApprovalInput(StrictModel):
     )
 
 
+class PaymentInput(StrictModel):
+    review_hash: str | None = Field(
+        default=None,
+        max_length=66,
+        description="`decision.review_hash` of the result you looked at. If the amount, the supplier or the wallet "
+        "changed since, the answer is 409 `result_changed` and nothing is paid. Without it, the newest result is paid.",
+    )
+
+
 class ReopenInput(StrictModel):
     reviewer: str | None = Field(default=None, min_length=1, max_length=120)
     note: str = Field(min_length=1, max_length=1000)
@@ -872,9 +881,10 @@ def create_app(
         return workflow.reopen(invoice_id, record)
 
     @app.post("/invoices/{invoice_id}/payment", tags=["payments"], dependencies=[Depends(require_api_key)])
-    def submit_payment(request: Request, invoice_id: str) -> dict[str, Any]:
+    def submit_payment(request: Request, invoice_id: str, body: PaymentInput | None = None) -> dict[str, Any]:
         return workflow.submit_payment(
             invoice_id,
+            review_hash=body.review_hash if body else None,
             authorization_identity=request.state.identity.record() if oidc else None,
             authorization_session_hash=request.state.session_hash if oidc else None,
             authorized_by=None if oidc else {"kind": settings.auth_mode},

@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 import shutil
 import subprocess
+from dataclasses import replace
 from decimal import Decimal
 from pathlib import Path
 
@@ -108,6 +109,43 @@ def test_a_rejection_of_an_older_result_is_refused_too(client, waiting):
     assert client.get(f"/invoices/{invoice_id}").json()["rejected"] is False
 
 
+@pytest.fixture
+def payable(client):
+    """A supplier that was never paid, so a new wallet needs no reviewer. The payer still sees wallet B."""
+    flow = _flow(client)
+    invoice_id = _payable(flow, "PINV-PAY", 100)
+    flow.store.update_invoice_record(replace(flow.store.get_invoice(invoice_id), invoice_payee_address=None), "TEST")
+    _change_wallet(flow, WALLET_B)
+    shown = client.post(f"/invoices/{invoice_id}/evaluate").json()
+    _change_wallet(flow, WALLET_C)
+    now = client.post(f"/invoices/{invoice_id}/evaluate").json()
+    assert (shown["state"], now["state"]) == ("ELIGIBLE", "ELIGIBLE")
+    return invoice_id, shown, now
+
+
+def test_a_payment_of_an_older_result_is_refused(client, payable):
+    invoice_id, shown, now = payable
+    url = f"/invoices/{invoice_id}/payment"
+    refused = client.post(url, json={"review_hash": shown["decision"]["review_hash"]})
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["error"]["code"] == "result_changed"
+    assert client.get(f"/invoices/{invoice_id}").json()["payment"] is None
+
+    body = {"review_hash": now["decision"]["review_hash"]}
+    paid = client.post(url, json=body)
+    assert (paid.status_code, paid.json()["payment"]["recipient"]) == (200, WALLET_C)
+    # Asking again is still harmless, whatever result it names.
+    again = client.post(url, json={"review_hash": shown["decision"]["review_hash"]})
+    assert (again.status_code, again.json()["payment"]["payment_id"]) == (200, paid.json()["payment"]["payment_id"])
+
+
+@pytest.mark.parametrize("request_body", [{}, {"json": {}}, {"json": None}])
+def test_a_payment_without_the_field_works_as_before(client, payable, request_body):
+    invoice_id, _shown, _now = payable
+    paid = client.post(f"/invoices/{invoice_id}/payment", **request_body)
+    assert (paid.status_code, paid.json()["state"]) == (200, "ERP_RECORDED")
+
+
 def test_only_accepting_the_reserve_depends_on_the_balance(client):
     flow = _flow(client)
     big, other = _payable(flow, "PINV-BIG", 3_100), _payable(flow, "PINV-SMALL", 100)
@@ -142,6 +180,15 @@ assert.deepEqual(shownResult({evidence_hash: '0xe'}), {evidence_hash: '0xe'}, 'a
     )
     result = subprocess.run([NODE, str(script)], capture_output=True, text=True, timeout=15)
     assert result.returncode == 0, result.stderr
+
+
+def test_the_payment_dialog_shows_and_sends_the_checked_result():
+    source = (WEB / "invoice.js").read_text()
+    assert "{ ...supplier, wallet: snapshot?.approved_wallet || supplier.wallet }" in source
+    assert (
+        "if (await confirmPayment(invoice, checked, deployment)) "
+        "await mutate(`${base}/payment`, { body: shownResult(decision) });"
+    ) in source
 
 
 def test_the_approval_form_sends_it():

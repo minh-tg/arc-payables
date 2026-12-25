@@ -230,7 +230,10 @@ export function shownResult(decision, accepted = []) {
 }
 
 // Answers that mean this page is out of date. It loads again and says why on top of the new result.
-const OUT_OF_DATE = new Set(['result_changed', 'not_escalated', 'blocked_by_evidence', 'incomplete_review', 'invalid_review_scope']);
+const OUT_OF_DATE = new Set([
+  'result_changed', 'not_escalated', 'blocked_by_evidence', 'incomplete_review', 'invalid_review_scope',
+  'evidence_changed_after_evaluation', 'invoice_changed_after_evaluation', 'payment_not_eligible',
+]);
 let notice = null;
 
 async function renderInvoice(root, [invoiceId]) {
@@ -348,7 +351,9 @@ async function renderInvoice(root, [invoiceId]) {
     // Re-read the mode at the moment of confirmation. Unknown/missing metadata must fail closed.
     const deployment = await deploymentContext();
     if (!supplier?.wallet || !supplier.wallet_verified) throw new Error('The supplier wallet has to be verified first.');
-    if (await confirmPayment(invoice, supplier, deployment)) await mutate(`${base}/payment`);
+    // The wallet the checks ran on, because that is the one shownResult() stands for.
+    const checked = { ...supplier, wallet: snapshot?.approved_wallet || supplier.wallet };
+    if (await confirmPayment(invoice, checked, deployment)) await mutate(`${base}/payment`, { body: shownResult(decision) });
   }, feedback, { class: 'btn-primary', disabled: !supplier?.wallet_verified, 'data-action': 'review-payment' }));
   if (actions.writeback && can('operate')) controls.append(actionButton('Book the payment again', () => mutate(`${base}/payment/erp-writeback`), feedback, { class: 'btn-primary' }));
   if (actions.byHand && can('operate')) {

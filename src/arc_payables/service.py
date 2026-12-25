@@ -997,7 +997,13 @@ class APWorkflow:
         authorization_identity: dict | None = None,
         authorization_session_hash: str | None = None,
         authorized_by: dict | None = None,
+        review_hash: str | None = None,
     ) -> dict[str, Any]:
+        """Pay an invoice that passed its checks, or carry on with the payment it already has.
+
+        `review_hash` names the result the payer looked at. A newer one is refused, unless a payment exists: that
+        one was authorized before and is only finished here.
+        """
         invoice = self._invoice_or_404(invoice_id)
         existing = self.store.get_payment(invoice_id)
         replaces = None
@@ -1021,6 +1027,7 @@ class APWorkflow:
         prior_snapshot = self.store.get_evidence_snapshot(invoice_id)
         if not prior_decision or not prior_snapshot:
             raise WorkflowError(409, "evaluation_required", "Run the checks before you pay.")
+        self._refuse_another_result(prior_decision, review_hash=review_hash)
         if prior_decision.get("action") != DecisionAction.PAY_NOW.value:
             raise WorkflowError(409, "payment_not_eligible", "This invoice cannot be paid now.")
 

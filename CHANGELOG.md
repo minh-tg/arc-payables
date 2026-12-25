@@ -162,6 +162,9 @@ a release renames that section to the new version.
   showed. If there is a newer one, nothing is approved, and the page shows the new result and says so. Scripts can send
   `review_hash` or `evidence_hash` from the decision to `POST /invoices/{id}/approval` and get 409 `result_changed`.
   Both are optional, and without them an approval works as before.
+- The payment dialog had the same problem: it could show one wallet or amount and pay another. It now pays only what it
+  shows. Scripts can send `review_hash` to `POST /invoices/{id}/payment`, and without it nothing changes for them.
+  That request used to ignore its body. Now it refuses fields it doesn't know with 422.
 - The Overview ended in "Internal Server Error" when the balance could not be read. It opens now, and **Needs attention**
   names the reason if the payment contract is the wrong one.
 - After a change to another payment contract, a payment still open on the old one was looked up on the new one and
