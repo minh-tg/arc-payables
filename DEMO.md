@@ -192,14 +192,13 @@ uv run pytest tests/test_prioritisation.py -q                     # two invoices
 ## Stopping payments
 
 If something is wrong, the guard can be paused instead of redeployed. The pauser address was set at
-deployment and can only stop and resume payments, so this is not a way for anyone to take money, it
-is a way to stop it:
+deployment and can only stop payments. Starting them again takes the treasurer key:
 
 ```bash
 cast send $GUARD "pause()" --private-key $PAUSER_KEY --rpc-url $RPC
 uv run arc-payables-verify-arc      # reports the guard as paused, and therefore not ready
 uv run arc-payables-live-run --invoice <invoice-id>   # refuses before signing anything
-cast send $GUARD "unpause()" --private-key $PAUSER_KEY --rpc-url $RPC
+cast send $GUARD "unpause()" --private-key $TREASURER_KEY --rpc-url $RPC
 ```
 
 ## What not to claim
