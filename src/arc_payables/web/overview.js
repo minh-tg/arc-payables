@@ -1,5 +1,5 @@
 // Business questions first; operational detail remains available without dominating the landing page.
-import { api, apiPage, badge, concept, h, panel, registerView, sectionHeading, statGrid, table, formatDate, formatPeriod, money } from './app.js';
+import { api, apiPage, badge, concept, h, panel, registerView, sectionHeading, statGrid, table, workerHealth, formatDate, formatPeriod, money } from './app.js';
 import { demoJourney } from './journey.js';
 
 const optional = (path) => api(path).catch(() => null);
@@ -53,9 +53,17 @@ function contractLimits(caps, deployment) {
   );
 }
 
+// The menu shows the last run, but a phone keeps the menu closed. Failed and missing runs are already in the
+// list below, so this is for automation that went quiet. The hosted demo runs it once, on purpose.
+export function quietAutomation(status, deployment) {
+  const health = workerHealth(status);
+  if (deployment?.hosted || health.tone !== 'warn' || (status && !status.last)) return null;
+  return h('p', { class: 'warn-text' }, `Automation: ${health.label}. `, h('a', { href: '#/worker' }, 'See the runs'));
+}
+
 export async function renderOverview(root) {
-  const [forecast, attention, setup, plan] = await Promise.all([
-    optional('/forecast?days=30'), api('/attention'), optional('/setup'), optional('/plan'),
+  const [forecast, attention, worker, setup, plan] = await Promise.all([
+    optional('/forecast?days=30'), api('/attention'), optional('/worker/status'), optional('/setup'), optional('/plan'),
   ]);
   // The guided demo needs only its two invoices, so the overview reads those, and only in the demo,
   // rather than the whole invoice list.
@@ -85,6 +93,8 @@ export async function renderOverview(root) {
     { label: 'Needs attention', value: String(listed), tone: waiting ? 'warn' : listed ? undefined : 'good', note: attentionNote(attention.critical || 0, attention.warning || 0, notes), icon: 'alert' },
   ]));
   root.append(contractLimits(forecast?.guard_caps_usdc, setup?.deployment));
+  const quiet = quietAutomation(worker, setup?.deployment);
+  if (quiet) root.append(quiet);
   if (!setup) root.append(h('p', { class: 'warn-text', role: 'status' }, 'Could not tell whether payments are real or simulated. Refresh before you pay anything.'));
   const journey = demoJourney(invoices, setup?.deployment, invoiceCount);
   if (journey) root.append(journey);

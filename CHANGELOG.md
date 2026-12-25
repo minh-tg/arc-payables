@@ -87,15 +87,17 @@ a release renames that section to the new version.
 
 ### Changed
 
-- **Cash and suppliers** has one list of what customers owe you instead of two. It is closed while it is empty, and
-  supplier screening is closed while every supplier is clear. **Mark as received** only shows with simulated
-  accounting: with ERPNext the forecast follows the booked payment, so the button changed nothing.
-- `GET /forecast` has `inflows_read`. It is false when the invoices to your customers could not be read, and the
-  forecast and the page say so. Before, that looked the same as having none.
-- Overview no longer repeats the last automatic run. The menu shows it, and **Automation** has the steps. The notice on
-  the hosted demo is one line.
+- **Cash and suppliers** has one list of what customers owe you instead of two, always read from the accounting system.
+  It is hidden while nobody owes you anything. **Load from accounting** is gone, and **Mark as received** only shows
+  with simulated accounting: with ERPNext the list follows the booked payment, so the button changed nothing.
+- Supplier screening is closed while every supplier is clear, and says when a supplier needs a new check.
+- `GET /forecast` has `later_inflows`, what customers owe after the forecast's period, and `inflows_read`, which is
+  false when their invoices could not be read. Before, that looked the same as having none. `GET /suppliers` has
+  `screening_current`, and `GET /payments/{reference}` has `replaced`.
+- Overview no longer repeats the last automatic run. The menu shows it, **Automation** has the steps, and Overview only
+  mentions it when the automation went quiet. The notice on the hosted demo is one line.
 - The table on **Payments** shows one status per payment. **Details** opens a payment on its own page, with the wallet,
-  the transaction and the booking. A failed attempt that was paid again opens its own details.
+  the transaction and the booking. A failed attempt opens its own details and says when there was a later one.
 - In the demo, **Setup** keeps every complete group closed. Elsewhere a group with an example value still starts open.
   Its accounting group is called simulated, like everywhere else.
 - The ERPNext sandbox uses ERPNext 15.129.2. On an existing sandbox, `script/erpnext-sandbox-setup.sh` backs up the site

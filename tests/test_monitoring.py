@@ -7,6 +7,7 @@ screening is unclear) is untouched unless the operator explicitly opts into redu
 
 from __future__ import annotations
 
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 from test_prioritisation import _add_invoice, _workspace
@@ -183,6 +184,25 @@ def test_the_risk_overview_reports_tier_limit_and_open_exposure(tmp_path):
     assert Decimal(entry["automatic_limit_usdc"]) == Decimal("1000")
     assert entry["open_invoices"] >= 1
     assert Decimal(entry["open_amount_usdc"]) > 0
+
+
+def test_an_old_screening_or_one_of_another_wallet_is_not_current(tmp_path):
+    _, store, workflow, _ = _workspace(tmp_path, balance_units=10_000 * USDC_SCALE, reserve=Decimal("0"))
+    _set_fixture(store, ScreeningStatus.CLEAR)
+
+    def current() -> bool:
+        return next(i for i in supplier_risk_overview(workflow) if i["supplier_id"] == SUPPLIER)["screening_current"]
+
+    assert current() is False, "never screened"
+    rescreen_suppliers(workflow, source="test")
+    assert current() is True
+
+    latest = store.latest_screening(SUPPLIER)
+    store.record_screening({**latest, "wallet": "0x" + "9" * 40})
+    assert current() is False, "another wallet was checked"
+    old = datetime.now(UTC) - timedelta(hours=workflow.settings.rescreen_interval_hours, minutes=1)
+    store.record_screening({**latest, "checked_at": old.isoformat()})
+    assert current() is False, "the check is too old"
 
 
 def test_the_endpoints_require_a_key_and_report_risk(tmp_path):

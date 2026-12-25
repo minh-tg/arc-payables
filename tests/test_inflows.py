@@ -72,6 +72,7 @@ def test_inflows_beyond_the_horizon_are_excluded(tmp_path):
 
     assert forecast.inflow_total_units == 0
     assert forecast.inflows == ()
+    assert [item["external_id"] for item in forecast.to_dict()["later_inflows"]] == ["SINV-003"], "still owed"
 
 
 def test_reingestion_replaces_rather_than_duplicates_a_receivable(tmp_path):
@@ -110,6 +111,13 @@ def test_a_broken_connector_does_not_break_the_forecast(tmp_path, monkeypatch):
     assert forecast.inflow_total_units == 0
     assert forecast.to_dict()["inflows_read"] is False
     assert any("could not be read" in note for note in forecast.notes)
+
+
+def test_a_connector_without_credentials_does_not_look_like_no_open_invoices(tmp_path, monkeypatch):
+    _, _store, workflow, _ = _workspace(tmp_path, balance_units=10_000 * USDC_SCALE, reserve=Decimal("0"))
+    monkeypatch.setattr(type(workflow.accounting), "configured", False, raising=False)
+
+    assert build_forecast(workflow, days=30).to_dict()["inflows_read"] is False
 
 
 def test_the_forecast_endpoint_reports_inflows(tmp_path):

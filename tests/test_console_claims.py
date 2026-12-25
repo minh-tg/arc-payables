@@ -244,7 +244,6 @@ const shown = text(root);
 assert.match(shown, /Can be paid .*Would pass the checks/);
 assert.doesNotMatch(shown, /Passed all checks|Ready to pay/);
 assert.match(shown, /Needs attention .*Nothing to do/);
-assert.doesNotMatch(shown, /Last run|Last automatic run/, 'the menu already shows it');
 assert.doesNotMatch(shown, /0 critical/);
 const card = async () => {
   const page = new El('main');
@@ -344,38 +343,36 @@ assert.equal(text(plainWords('states', 'HELD', true)), 'On hold.');
     assert "plainWords('confirmations', settlement.confirmation_status, settlement.simulated)" in payments
 
 
-def test_the_customer_list_joins_the_forecast_with_the_saved_later_invoices(tmp_path):
+def test_the_customer_list_is_hidden_only_when_nobody_owes_anything(tmp_path):
     _run(
         tmp_path,
         """
 El.prototype.querySelectorAll = () => [];
-const { customerInvoices, customersPanel } = await import('./treasury.js');
-const forecast = {as_of: '2026-12-25', horizon_days: 30, inflows_read: true, inflows: [
-  {external_id: 'COUNTED', expected_date: '2026-12-30', days_until_expected: 5, amount_usdc: 10},
-  {external_id: 'LATE', expected_date: '2026-12-20', days_until_expected: -5, amount_usdc: 10},
-]};
-const saved = [
-  {external_id: 'COUNTED', expected_date: '2026-12-30', amount_usdc: 10},
-  {external_id: 'PAID-SINCE', expected_date: '2026-12-28', amount_usdc: 10},
-  {external_id: 'LAST-DAY', expected_date: '2027-01-24', amount_usdc: 10},
-  {external_id: 'LATER', expected_date: '2027-01-25', amount_usdc: 10},
-];
-const ids = (list) => list.map((item) => item.external_id);
-assert.deepEqual(ids(customerInvoices(forecast, saved)), ['LATE', 'COUNTED', 'LATER']);
-const unread = customerInvoices({...forecast, inflows: [], inflows_read: false}, saved);
-assert.deepEqual(ids(unread), ['PAID-SINCE', 'COUNTED', 'LAST-DAY', 'LATER'], 'an outage hid what customers owe');
+const { customersPanel } = await import('./treasury.js');
+const owed = (external_id, days_until_expected) => ({external_id, days_until_expected, expected_date: '2026-12-30', amount_usdc: '10'});
+assert.equal(customersPanel({inflows_read: true, inflows: [], later_inflows: []}, true), null);
+assert.match(text(customersPanel({inflows_read: false, inflows: [], later_inflows: []}, false)), /could not be read/);
+assert.match(text(customersPanel({inflows_read: true, inflows: [], later_inflows: [owed('LATER', 45)]}, false)), /LATER .*in 45 days/);
+const full = text(customersPanel({inflows_read: true, inflows: [owed('LATE', -5), owed('SOON', 5)], later_inflows: [owed('LATER', 45)]}, false));
+assert.match(full, /LATE .*5 days overdue .*SOON .*in 5 days .*LATER/);
+assert.doesNotMatch(full, /Mark as received/, 'the books decide, not this page');
+""",
+    )
 
-const empty = customersPanel([], {simulated: true});
-assert.equal(empty.tag, 'details');
-assert.match(text(empty), /No open sales invoices/);
-const failed = customersPanel([], {read: false});
-assert.equal(failed.tag, 'section', 'a failed read is not folded away');
-assert.match(text(failed), /could not be read/);
-assert.doesNotMatch(text(failed), /No open sales invoices/);
-const full = customersPanel(customerInvoices(forecast, saved), {simulated: false});
-assert.equal(full.tag, 'section');
-assert.match(text(full), /LATE .*5 days overdue .*COUNTED .*in 5 days/);
-assert.doesNotMatch(text(full), /Mark as received/, 'the books decide, not this page');
+
+def test_the_overview_says_when_the_automation_went_quiet(tmp_path):
+    _run(
+        tmp_path,
+        """
+const { quietAutomation } = await import('./overview.js');
+const run = (minutes, outcome = 'ok') => ({last: {outcome, finished_at: new Date(Date.now() - minutes * 60000).toISOString()}});
+const said = (status, deployment = {}) => { const made = quietAutomation(status, deployment); return made && text(made); };
+assert.match(said(run(1440)), /Last run · 1440m ago/);
+assert.match(said(null), /unavailable/);
+assert.equal(said(run(1)), null);
+assert.equal(said(run(1440), {hosted: true}), null, 'the hosted demo runs it once');
+assert.equal(said({last: null}), null, 'already in the list');
+assert.equal(said(run(1440, 'failed')), null, 'already in the list');
 """,
     )
 
@@ -385,10 +382,10 @@ def test_supplier_screening_is_folded_only_while_every_supplier_is_clear(tmp_pat
         tmp_path,
         """
 const { screeningIsClear } = await import('./treasury.js');
-const clear = {risk_tier: 'low', wallet_verified: true};
+const clear = {risk_tier: 'low', wallet_verified: true, screening_current: true};
 assert.equal(screeningIsClear([]), true);
 assert.equal(screeningIsClear([clear, clear]), true);
-for (const problem of [{risk_tier: 'medium'}, {risk_tier: 'high'}, {risk_tier: null}, {wallet_verified: false}]) {
+for (const problem of [{risk_tier: 'medium'}, {risk_tier: 'high'}, {risk_tier: null}, {wallet_verified: false}, {screening_current: false}]) {
   assert.equal(screeningIsClear([clear, {...clear, ...problem}]), false, JSON.stringify(problem));
 }
 """,
@@ -409,7 +406,8 @@ assert.equal(badges(paymentRow(row)), 1);
 assert.deepEqual(links(paymentRow(row)), ['#/invoice/inv-1', '#/payments/pay%2F2']);
 assert.deepEqual(links(paymentRow({...row, payment_id: null})), ['#/invoice/inv-1', '#/payments/inv-1']);
 assert.match(text(paymentRow({...row, simulated: true})), /Simulated/, 'a simulated payment must not look real');
-assert.doesNotMatch(text(paymentRow(row)), /Simulated/);
+assert.doesNotMatch(text(paymentRow(row)), /Simulated|later attempt/);
+assert.match(text(paymentRow({...row, replaced: true, outcome: {code: 'failed'}})), /later attempt/);
 """,
     )
 

@@ -3,38 +3,19 @@
 
 import { actionButton, api, badge, can, collapsible, concept, formatTimestamp, h, humanizeCode, lede, panel, plainWords, refresh, registerView, sectionHeading, statGrid, table, formatDate, formatPeriod, money } from './app.js';
 
-// Refreshing draws the page again, which would erase the message and close the section. Both are kept once.
-let syncFlash = null;
+// Refreshing draws the page again, which would close the section somebody is working in.
 let keepScreeningOpen = false;
 
-const DAY = 86_400_000;
-
-// One list from two sources. The forecast reads the accounting system now and stops after its period.
-// The saved list also has the later ones. A saved invoice inside the period that the forecast does not
-// count is no longer owed, so it is left out, unless the accounting system could not be read.
-export function customerInvoices(forecast, saved) {
-  const today = Date.parse(forecast.as_of);
-  const counted = (forecast.inflows || []).map((item) => ({ ...item, days: item.days_until_expected }));
-  const known = new Set(counted.map((item) => item.external_id));
-  const later = saved
-    .map((item) => ({ ...item, days: Math.round((Date.parse(item.expected_date) - today) / DAY) }))
-    .filter((item) => !known.has(item.external_id)
-      && (item.days > forecast.horizon_days || forecast.inflows_read === false));
-  return [...counted, ...later].sort((a, b) => a.days - b.days);
-}
-
-export function customersPanel(invoices, { simulated = false, read = true } = {}) {
+// Read from the accounting system together with the forecast, which counts only its own period.
+// Nothing is shown while nobody owes anything. A failed read is not the same as that, so it says so.
+export function customersPanel(forecast, simulated) {
+  if (forecast.inflows_read === false) {
+    return panel('What customers owe you',
+      h('p', { class: 'warn-text' }, 'The invoices to your customers could not be read, so the forecast counts no money from them.'));
+  }
+  const invoices = [...(forecast.inflows || []), ...(forecast.later_inflows || [])];
+  if (!invoices.length) return null;
   const feedback = h('div', { role: 'status', 'aria-live': 'polite' });
-  const flash = syncFlash;
-  syncFlash = null;
-  if (flash) feedback.append(h('p', {}, flash));
-  const load = can('operate')
-    ? actionButton('Load from accounting', async () => {
-        const outcome = await api('/receivables/sync', { method: 'POST' });
-        syncFlash = `${outcome.recorded} open sales ${outcome.recorded === 1 ? 'invoice' : 'invoices'} loaded.`;
-        await refresh();
-      }, feedback)
-    : h('p', { class: 'muted' }, 'Only operators can load them.');
   // With a real accounting system the money is booked there, and the forecast follows the books.
   const markable = simulated && can('operate');
   const rows = invoices.map((item) =>
@@ -45,7 +26,7 @@ export function customersPanel(invoices, { simulated = false, read = true } = {}
       h('td', {}, item.customer || '—'),
       h('td', {}, item.reference || '—'),
       h('td', { class: 'num' }, money(item.amount_usdc)),
-      h('td', { class: 'date', title: item.expected_date }, formatDate(item.expected_date), h('span', { class: 'muted', style: 'display: block; font-size: var(--text-sm);' }, dueIn(item.days))),
+      h('td', { class: 'date', title: item.expected_date }, formatDate(item.expected_date), h('span', { class: 'muted', style: 'display: block; font-size: var(--text-sm);' }, dueIn(item.days_until_expected))),
       markable
         ? h('td', {}, actionButton('Mark as received', async () => {
             await api(`/receivables/${encodeURIComponent(item.external_id)}/collect`, { method: 'POST' });
@@ -54,26 +35,19 @@ export function customersPanel(invoices, { simulated = false, read = true } = {}
         : null,
     ),
   );
-  const content = [
-    read ? null : h('p', { class: 'warn-text' }, 'The accounting system could not be read. This is what was loaded last, and the forecast does not count it.'),
-    !read && !rows.length ? null : h('p', { class: 'muted' }, !rows.length
-      ? 'No open sales invoices.'
-      : simulated
-        ? 'Sorted by the date you expect the money. Mark an invoice as received once the money is there.'
-        : 'Sorted by the date you expect the money. An invoice leaves this list after its payment is booked in your accounting system.'),
-    h('div', { class: 'credentials' }, load),
+  return panel(
+    'What customers owe you',
+    h('p', { class: 'muted' }, simulated
+      ? 'Sorted by the date you expect the money. Mark an invoice as received once the money is there.'
+      : 'Sorted by the date you expect the money. An invoice leaves this list after its payment is booked in your accounting system.'),
     feedback,
-    rows.length ? table(['Sales invoice', 'Customer', 'Reference', 'Amount', 'Expected', ...(markable ? [''] : [])], rows) : null,
-  ];
-  if (rows.length || !read) return panel('What customers owe you', ...content);
-  const closed = collapsible('What customers owe you', ...content);
-  if (flash) closed.setAttribute('open', '');
-  return closed;
+    table(['Sales invoice', 'Customer', 'Reference', 'Amount', 'Expected', ...(markable ? [''] : [])], rows),
+  );
 }
 
 // Nothing to do here while every supplier is clear, so the section starts closed then.
 export function screeningIsClear(suppliers) {
-  return suppliers.every((item) => item.risk_tier === 'low' && item.wallet_verified);
+  return suppliers.every((item) => item.risk_tier === 'low' && item.wallet_verified && item.screening_current);
 }
 
 function dueIn(days) {
@@ -83,8 +57,8 @@ function dueIn(days) {
 }
 
 async function renderTreasury(root) {
-  const [forecast, suppliers, receivables, setup] = await Promise.all([
-    api('/forecast?days=30'), api('/suppliers'), api('/receivables'), api('/setup').catch(() => null),
+  const [forecast, suppliers, setup] = await Promise.all([
+    api('/forecast?days=30'), api('/suppliers'), api('/setup').catch(() => null),
   ]);
   root.append(sectionHeading({ title: 'Cash and suppliers' }));
 
@@ -171,10 +145,8 @@ async function renderTreasury(root) {
     ),
   );
 
-  root.append(customersPanel(
-    customerInvoices(forecast, receivables.receivables),
-    { simulated: setup?.deployment?.accounting_provider === 'mock', read: forecast.inflows_read !== false },
-  ));
+  const customers = customersPanel(forecast, setup?.deployment?.accounting_provider === 'mock');
+  if (customers) root.append(customers);
 
   const rescreen = h(
     'button',
@@ -210,6 +182,7 @@ async function renderTreasury(root) {
         'td',
         {},
         item.latest_screening ? `${humanizeCode(item.latest_screening.status)} · ${formatTimestamp(item.latest_screening.checked_at)}` : 'Never',
+        item.latest_screening && !item.screening_current ? h('div', {}, badge('Needs a new check', 'warn')) : null,
         plainWords('screening', item.latest_screening && item.latest_screening.status),
       ),
       h('td', { class: 'num' }, item.automatic_limit_usdc ? money(item.automatic_limit_usdc) : '—'),
