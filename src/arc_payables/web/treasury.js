@@ -141,7 +141,7 @@ async function renderTreasury(root) {
     panel(
       'What you owe',
       h('p', { class: 'muted' }, 'Sorted by due date. Includes invoices that cannot be paid yet.'),
-      table(['Invoice', 'Supplier', 'Amount', 'Due', 'Enough money', 'Can be paid', 'Discount', 'Why not'], obligationRows),
+      table(['Invoice', 'Supplier', 'Amount', 'Due', 'Enough money', 'Can be paid', 'Discount', 'Reason'], obligationRows),
     ),
   );
 

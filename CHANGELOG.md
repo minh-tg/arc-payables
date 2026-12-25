@@ -87,6 +87,14 @@ a release renames that section to the new version.
 
 ### Changed
 
+- Overview no longer says that invoices passed all checks when nobody has run them yet. The amount is now called
+  **Can be paid now**.
+- The demo guide stays open until all four steps are done. Before, it closed after the first payment and hid the second
+  invoice.
+- Automation and the past pay plans say in words why a plan was made again, instead of showing codes such as
+  `replan_before_next_payment`.
+- Setup marks only the groups that still need something.
+- The browser tab has an icon.
 - **Check before you upgrade:** mainnet and `ENVIRONMENT=production` no longer start with the simulated sanctions
   check (`SCREENING_PROVIDER=fixture`, the default). Set `opensanctions`, or `unavailable` to have a person review
   every invoice. Production also refuses simulated payments and accounting.
