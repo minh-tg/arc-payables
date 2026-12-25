@@ -339,6 +339,14 @@ def test_the_amount_of_a_payment_is_what_was_paid(runtime):
     assert (report["settlement"]["amount_usdc"], report["invoice"]["amount"]) == ("250", "7")
 
 
+@pytest.mark.parametrize(("currency", "amount"), [("USDC", "250"), ("EUR", None)])
+def test_the_report_of_an_unpaid_invoice_does_not_call_euros_usdc(runtime, currency, amount):
+    with closing(sqlite3.connect(runtime["settings"].database_path)) as connection, connection:
+        connection.execute("UPDATE invoices SET data_json=json_set(data_json,'$.currency',?)", (currency,))
+    report = payment_report(runtime["workflow"], runtime["legitimate_id"])
+    assert (report["settlement"]["amount_usdc"], report["invoice"]["currency"]) == (amount, currency)
+
+
 def test_the_currency_of_a_payment_is_the_one_that_was_paid(runtime):
     _settle(runtime, runtime["legitimate_id"])
     with closing(sqlite3.connect(runtime["settings"].database_path)) as connection, connection:

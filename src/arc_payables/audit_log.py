@@ -303,7 +303,8 @@ def payment_report(workflow: Any, reference: str) -> dict[str, Any]:
             "signer_address": getattr(workflow.signer, "address", None),
         }
 
-    paid_units, currency = _paid(invoice, payment)
+    # Without a payment it is what the invoice is worth in USDC, which is not known without an exchange rate.
+    units, currency = _paid(invoice, payment) if payment else (workflow.owed_usdc(invoice), "USDC")
     fee_units = (payment or {}).get("fee_units")
     ledger = {
         "status": (payment or {}).get("erp_status"),
@@ -323,7 +324,7 @@ def payment_report(workflow: Any, reference: str) -> dict[str, Any]:
         "invoice": detail["invoice"],
         "state": state,
         "settlement": {
-            "amount_usdc": units_to_usdc(paid_units),
+            "amount_usdc": None if units is None else units_to_usdc(units),
             "currency": currency,
             "recipient": authorization.get("recipient"),
             "payer": authorization.get("payer"),
