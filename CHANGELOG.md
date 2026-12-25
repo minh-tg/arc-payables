@@ -121,6 +121,9 @@ a release renames that section to the new version.
 
 ### Fixed
 
+- **Compare now** and the other reads gave up when the public Arc node limited requests with "rate limit exceeded" inside
+  a normal answer. They now wait and ask again, as they already did after an HTTP 429.
+- A paid invoice still said "The invoice is not approved or paid yet." in the box about solved problems.
 - The Overview ended in "Internal Server Error" when the balance could not be read. It opens now, and **Needs attention**
   names the reason if the payment contract is the wrong one.
 - After a change to another payment contract, a payment still open on the old one was looked up on the new one and

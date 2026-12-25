@@ -179,7 +179,7 @@ assert.ok(text(true, 'off').endsWith('has to reopen it first.'));
 
 
 @pytest.mark.skipif(NODE is None, reason="node is required for console behavior tests")
-def test_a_cleared_case_is_neutral_and_says_it_is_not_an_approval(tmp_path):
+def test_a_cleared_case_is_neutral_and_claims_nothing_about_approval_or_payment(tmp_path):
     _run(
         tmp_path,
         _case_card_harness("""
@@ -187,7 +187,8 @@ const card = caseCard({invoice_id: 'inv-1', status: 'cleared', last_checked_at: 
 const { texts } = collect(card);
 assert.equal(card.attrs.class, 'card');
 assert.ok(texts.includes('Solved'));
-assert.ok(texts.some((text) => String(text).includes('not approved or paid yet')));
+assert.ok(texts.includes('The last check found no problems.'));
+assert.ok(!/approved|paid/.test(texts.join(' ')), 'the case does not know, and stays there after the payment');
 assert.ok(texts.some((text) => String(text).startsWith('Checked again ')));
 """),
     )

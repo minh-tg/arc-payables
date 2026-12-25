@@ -77,7 +77,7 @@ function caseCard(caseFile, blocked, approvalOn = true, approvable = true, fixes
         ? 'Still on hold. Fix these first. The invoice is checked again on the next automatic run.'
         : 'Fix these first. The invoice is checked again on the next automatic run.'
     : caseFile.status === 'cleared'
-      ? 'The last check found no problems. The invoice is not approved or paid yet.'
+      ? 'The last check found no problems.'
       : null;
   const events = caseFile.events || [];
   const history = h(

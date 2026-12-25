@@ -121,13 +121,25 @@ def provider_view(settings: Settings) -> ProviderView:
     return view
 
 
-#: Seconds to wait before asking again when the node answers 429. The public Arc node refuses after about
+#: Seconds to wait before asking again when the node limits requests. The public Arc node refuses after about
 #: four quick log searches and does not say how long to wait.
 RATE_LIMIT_WAITS = (0.5, 1.0, 2.0, 4.0)
 
 
+def _limits_requests(response: httpx.Response) -> bool:
+    """Whether the node asks to come back later. The public Arc node also says so in the error of a 200 answer."""
+    if response.status_code == 429:
+        return True
+    try:
+        error = response.json().get("error")
+    except (ValueError, AttributeError):
+        return False
+    message = str(error.get("message") if isinstance(error, dict) else error or "").lower()
+    return "rate limit" in message or "too many requests" in message
+
+
 class RpcClient:
-    """A JSON-RPC client. ``patience`` is how many seconds it may wait in total after 429 answers.
+    """A JSON-RPC client. ``patience`` is how many seconds it may wait in total for a node that limits requests.
 
     The default is not to wait, because several callers have their own retries or deadlines.
     """
@@ -142,7 +154,7 @@ class RpcClient:
         response = self.client.post(self.url, json=body)
         # Only reads are repeated. Whether to send a transaction again is the caller's decision.
         for wait in () if method.startswith("eth_send") else RATE_LIMIT_WAITS:
-            if response.status_code != 429 or wait > self.patience:
+            if wait > self.patience or not _limits_requests(response):
                 break
             self.patience -= wait
             time.sleep(wait)

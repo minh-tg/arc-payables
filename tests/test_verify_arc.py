@@ -392,6 +392,30 @@ def test_a_read_the_node_refuses_for_now_is_asked_again(monkeypatch):
     assert waits == [0.5, 1.0]
 
 
+@pytest.mark.parametrize(
+    ("method", "message", "asked"),
+    [
+        ("eth_getCode", "rate limit exceeded", 2),
+        ("eth_getCode", "Too Many Requests", 2),
+        ("eth_getCode", "execution reverted", 1),
+        ("eth_sendRawTransaction", "rate limit exceeded", 1),
+    ],
+)
+def test_a_limit_the_node_names_inside_a_normal_answer_is_waited_for_too(monkeypatch, method, message, asked):
+    waits, answers = [], [{"error": {"code": -32000, "message": message}}, {"result": "0x1"}]
+    monkeypatch.setattr("arc_payables.verify_arc.time.sleep", waits.append)
+    transport = httpx.MockTransport(lambda _: httpx.Response(200, json=answers.pop(0)))
+    rpc = RpcClient("https://rpc.invalid", httpx.Client(transport=transport), patience=30.0)
+    if asked == 2:
+        assert rpc.call(method, []) == "0x1"
+        assert waits == [0.5]
+    else:
+        with pytest.raises(RuntimeError, match=message):
+            rpc.call(method, [])
+        assert waits == []
+    assert len(answers) == 2 - asked
+
+
 def test_a_node_that_keeps_refusing_is_still_an_error(monkeypatch):
     rpc, seen, waits = _limited_node(monkeypatch, refusals=99)
     with pytest.raises(httpx.HTTPStatusError):
