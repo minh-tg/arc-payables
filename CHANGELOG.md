@@ -121,6 +121,13 @@ a release renames that section to the new version.
 
 ### Fixed
 
+- **A bill could be paid twice with a local key.** It took two network faults in a row and a person who paid the
+  "failed" bill again. The app now asks the contract before it calls any payment failed, and finds the transaction that paid.
+- A paid bill was marked as failed when Circle or the node didn't answer one question after the sending. It now stays
+  open until the result is known.
+- When Circle's answer to a payment got lost, the payment stayed unclear for good and held up all others. The app now
+  asks Circle for it by its own number.
+- A stop pressed while a payment was being prepared didn't always hold it.
 - **Compare now** and the other reads gave up when the public Arc node limited requests with "rate limit exceeded" inside
   a normal answer. They now wait and ask again, as they already did after an HTTP 429.
 - A paid invoice still said "The invoice is not approved or paid yet." in the box about solved problems.

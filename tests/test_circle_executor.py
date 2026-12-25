@@ -395,7 +395,7 @@ def test_lost_submission_response_never_double_pays_and_reconciles(tmp_path, cha
         assert second["state"] == WorkflowState.NEEDS_RECONCILIATION.value
 
 
-def test_circle_api_outage_is_uncertain_and_does_not_duplicate(tmp_path, chain, circle):
+def test_a_payment_whose_answer_from_circle_got_lost_is_found_and_not_sent_again(tmp_path, chain, circle):
     circle.state.fail_first_submission_with = 503
     settings, store, provider, workflow, invoice_id, _ = _workflow(tmp_path, chain, api=circle)
     workflow.evaluate(invoice_id)
@@ -404,9 +404,11 @@ def test_circle_api_outage_is_uncertain_and_does_not_duplicate(tmp_path, chain, 
     assert result["state"] == WorkflowState.NEEDS_RECONCILIATION.value
     assert result["payment"]["confirmation_status"] == "UNCERTAIN"
     assert result["payment"]["failure_code"]
-    # Circle did send it, only its answer was lost. Nothing may be sent again, whoever asks.
+    # Circle did send it, only its answer was lost. It knows the payment by our number, so nothing is sent again.
     assert chain.erc20_balance(SUPPLIER) - before == 250 * USDC_SCALE
-    assert workflow.reconcile_payment(invoice_id)["state"] == WorkflowState.NEEDS_RECONCILIATION.value
+    found = workflow.reconcile_payment(invoice_id)
+    assert found["state"] == WorkflowState.ERP_RECORDED.value
+    assert found["payment"]["provider_transaction_id"] and found["payment"]["fee_units"] == circle.state.fee_units
     workflow.submit_payment(invoice_id)
     assert chain.erc20_balance(SUPPLIER) - before == 250 * USDC_SCALE
     assert len(circle.state.submitted_calls) == 1

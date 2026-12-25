@@ -144,9 +144,9 @@ def _refuse_on_replaced_attempt(method):
     import functools
 
     @functools.wraps(method)
-    def guarded(self, *args, **kwargs):
+    def guarded(self, invoice_id, *args, **kwargs):
         try:
-            return method(self, *args, **kwargs)
+            return method(self, invoice_id, *args, **kwargs)
         except PaymentAttemptChanged as exc:
             raise WorkflowError(
                 409, "payment_attempt_changed", "Someone else changed this payment. Reload the page."
@@ -1085,7 +1085,7 @@ class APWorkflow:
             "PAYMENT_SUBMITTED",
             {"payment_id": payment_id},
         )
-        return self._send_existing_permit(invoice, payment)
+        return self._send_existing_permit(invoice, self.store.get_payment(invoice_id) or payment, first=True)
 
     @_refuse_on_replaced_attempt
     def reconcile_payment(self, invoice_id: str) -> dict[str, Any]:
@@ -1114,7 +1114,12 @@ class APWorkflow:
         """
         updates = {"withheld_reason": None, **updates}
         self.store.update_payment(
-            invoice_id, updates, state, event_type, payload, expected_payment_id=payment["payment_id"]
+            invoice_id,
+            updates,
+            state,
+            event_type,
+            payload,
+            expected_payment_id=payment["payment_id"],
         )
 
     def _raced_payment(self, invoice: InvoiceRecord, replaces: str | None = None) -> dict[str, Any] | None:
@@ -1437,8 +1442,13 @@ class APWorkflow:
             )
         return self.get_invoice(invoice.id)
 
-    def _send_existing_permit(self, invoice: InvoiceRecord, payment: dict) -> dict[str, Any]:
+    def _send_existing_permit(self, invoice: InvoiceRecord, payment: dict, *, first: bool = False) -> dict[str, Any]:
+        """Send the permit and record the answer. `first` says that nothing was sent with this permit before."""
+        sent = False
+
         def record_transaction(stage: str, provider_tx_id: str) -> None:
+            nonlocal sent
+            sent = True
             self._update_payment(
                 invoice.id,
                 payment,
@@ -1459,7 +1469,10 @@ class APWorkflow:
                 payment, on_transaction=record_transaction, may_send=self._may_send
             )
         except Exception as exc:
-            state = WorkflowState.NEEDS_RECONCILIATION if getattr(exc, "uncertain", True) else WorkflowState.FAILED
+            # Failed means that no money can have moved. Once a request for this permit may have left, an error proves
+            # nothing: the payment stays open until the provider or the blockchain names its outcome.
+            uncertain = sent or not first or getattr(exc, "uncertain", True)
+            state = WorkflowState.NEEDS_RECONCILIATION if uncertain else WorkflowState.FAILED
             self._update_payment(
                 invoice.id,
                 payment,

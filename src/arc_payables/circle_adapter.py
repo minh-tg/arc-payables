@@ -9,7 +9,7 @@ from collections.abc import Callable
 from dataclasses import replace
 from decimal import ROUND_CEILING, Decimal
 from typing import Any
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 
 import httpx
 from cryptography.hazmat.primitives import hashes, serialization
@@ -42,6 +42,7 @@ from .settings import Settings
 
 CIRCLE_API_BASE = "https://api.circle.com/v1/w3s"
 CONTRACT_EXECUTION_PATH = "/developer/transactions/contractExecution"
+FAILED_STATES = {"FAILED", "DENIED", "CANCELLED"}
 
 
 def _decimal_or_none(value: Any) -> Decimal | None:
@@ -229,24 +230,60 @@ class CircleDeveloperControlledWalletProvider(PaymentProvider):
         self._assert_network()
         self._verify_wallet()
         self._verify_guard()
+        permit = PaymentPermit(**payment["permit"])
         tx_id = payment.get("provider_transaction_id")
         stage = payment.get("provider_stage")
-        if tx_id and stage == "guard":
-            return self._circle_status(str(tx_id))
         if tx_id and stage in {"approve_reset", "approve"}:
             status = self._circle_status(str(tx_id))
             if status.status in {PaymentStatus.FAILED, PaymentStatus.UNCERTAIN, PaymentStatus.PENDING}:
                 return status
             # Only payments from before PaymentVault have these steps. They are not the supplier payment.
-        permit = PaymentPermit(**payment["permit"])
-        # Asked of the contract this permit was signed for. After a change to a new contract, the new one does not know
-        # an older payment, and "not found" would let it be paid a second time.
-        already_used = self._guard_used(permit.payment_id, permit.guard_address)
-        if already_used:
-            return PaymentSubmission(
-                PaymentStatus.UNCERTAIN, failure_code="ONCHAIN_PAYMENT_USED_HASH_REQUIRES_RECONCILIATION"
-            )
-        return PaymentSubmission(PaymentStatus.NOT_FOUND)
+        return self._outcome(permit, str(tx_id) if tx_id and stage == "guard" else None)
+
+    def _outcome(self, permit: PaymentPermit, tx_id: str | None = None) -> PaymentSubmission:
+        """What became of this permit, by Circle's own record and by the contract it was signed for.
+
+        Circle's answer to a payment can get lost, so without its ID the payment is looked up by our own number.
+        A failed operation proves nothing while the contract says that the permit was paid. The contract asked is the
+        one in the permit: after a change to a new contract, the new one does not know an older payment, and
+        "not found" would let it be paid a second time.
+        """
+        tx_id = tx_id or self._find_operation(permit)
+        found = self._circle_status(tx_id) if tx_id else PaymentSubmission(PaymentStatus.NOT_FOUND)
+        if found.status not in {PaymentStatus.FAILED, PaymentStatus.NOT_FOUND}:
+            return found
+        if not self._guard_used(permit.payment_id, permit.guard_address):
+            return found
+        paid_by = self._find_operation(permit)
+        if paid_by and paid_by != tx_id:
+            return self._circle_status(paid_by)
+        return PaymentSubmission(
+            PaymentStatus.UNCERTAIN,
+            provider_transaction_id=tx_id,
+            failure_code="ONCHAIN_PAYMENT_USED_HASH_REQUIRES_RECONCILIATION",
+        )
+
+    def _find_operation(self, permit: PaymentPermit) -> str | None:
+        """Circle's ID for the payment we sent under this number. One that did not fail comes first."""
+        query = urlencode({"refId": permit.payment_id, "walletIds": self.settings.circle_wallet_id, "pageSize": 50})
+        listed = (self._api_request("GET", f"/transactions?{query}").get("data") or {}).get("transactions") or []
+        # Compared here again, because Circle does not say whether its filter matches exactly.
+        ours = [
+            item
+            for item in listed
+            if item.get("id")
+            and item.get("refId") == permit.payment_id
+            and str(item.get("contractAddress") or "").lower() == permit.guard_address.lower()
+        ]
+        ours.sort(key=lambda item: str(item.get("state") or "").upper() in FAILED_STATES)
+        return str(ours[0]["id"]) if ours else None
+
+    def _refused(self, permit: PaymentPermit, code: str) -> PaymentSubmission:
+        """A refusal before sending, unless an earlier try with this permit went through after all."""
+        outcome = self._outcome(permit)
+        if outcome.status in {PaymentStatus.FAILED, PaymentStatus.NOT_FOUND}:
+            return PaymentSubmission(PaymentStatus.FAILED, failure_code=code)
+        return outcome
 
     def submit_authorized(
         self,
@@ -263,32 +300,53 @@ class CircleDeveloperControlledWalletProvider(PaymentProvider):
         # Every attempt first checks the contract nonce. A reused Circle UUID makes an
         # uncertain Circle API retry return the same operation rather than enqueue a new one.
         if self._guard_used(permit.payment_id):
-            return PaymentSubmission(PaymentStatus.UNCERTAIN, failure_code="ONCHAIN_PAYMENT_ALREADY_USED")
+            return self._outcome(permit)
         balance = self.get_balance()
         if balance.balance_units < permit.amount_units:
-            return PaymentSubmission(PaymentStatus.FAILED, failure_code="INSUFFICIENT_USDC_BALANCE")
+            return self._refused(permit, "INSUFFICIENT_USDC_BALANCE")
         # No check of the wallet's own gas: Circle can pay it, and refuses the call if neither can.
         call_data = encode_permit_call(permit, payment["signature"])
+        # Circle requires a fresh RSA-OAEP ciphertext for every mutating W3S request. It can take a request of its own,
+        # so it is made before the last look at the stop switch: nothing may run between that look and the sending.
+        ciphertext = self._fresh_entity_secret_ciphertext()
         if may_send and not may_send():
             return PaymentSubmission(PaymentStatus.NOT_FOUND, failure_code=PAYMENTS_STOPPED)
-        tx_id = self._create_contract_execution(
-            contract=self.guard_address,
-            call_data=call_data,
-            idempotency_key=payment["payment_idempotency_key"],
-            payment_id=permit.payment_id,
-        )
+        try:
+            tx_id = self._create_contract_execution(
+                contract=self.guard_address,
+                call_data=call_data,
+                idempotency_key=payment["payment_idempotency_key"],
+                payment_id=permit.payment_id,
+                ciphertext=ciphertext,
+            )
+        except CircleAdapterError as exc:
+            if exc.uncertain:
+                raise
+            # Circle refused this request. An earlier one for the same payment can still have been accepted.
+            try:
+                earlier = self._outcome(permit)
+            except CircleAdapterError as unclear:
+                raise CircleAdapterError(exc.code, uncertain=True) from unclear
+            if earlier.status in {PaymentStatus.FAILED, PaymentStatus.NOT_FOUND}:
+                raise
+            return earlier
         if on_transaction:
             on_transaction("guard", tx_id)
         settled = self._wait_transaction(tx_id)
+        if settled.status == PaymentStatus.FAILED:
+            try:
+                settled = self._outcome(permit, tx_id)
+            except CircleAdapterError as exc:
+                settled = replace(settled, status=PaymentStatus.UNCERTAIN, failure_code=exc.code)
         fees = add_operation_fee({}, "guard", settled.fee_units)
         return replace(settled, fee_units=sum(fees.values()), fee_breakdown=fees)
 
-    def _create_contract_execution(self, contract: str, call_data: str, idempotency_key: str, payment_id: str) -> str:
-        # Circle requires a fresh RSA-OAEP ciphertext for every mutating W3S request.
-        ciphertext = self._fresh_entity_secret_ciphertext()
+    def _create_contract_execution(
+        self, contract: str, call_data: str, idempotency_key: str, payment_id: str, ciphertext: str | None = None
+    ) -> str:
         body = {
             "idempotencyKey": idempotency_key,
-            "entitySecretCiphertext": ciphertext,
+            "entitySecretCiphertext": ciphertext or self._fresh_entity_secret_ciphertext(),
             "walletId": self.settings.circle_wallet_id,
             "contractAddress": contract,
             "callData": call_data,
@@ -306,23 +364,22 @@ class CircleDeveloperControlledWalletProvider(PaymentProvider):
         deadline = time.monotonic() + self.settings.circle_confirmation_timeout_seconds
         last_state = "UNKNOWN"
         while time.monotonic() < deadline:
-            result = self._circle_status(tx_id)
-            if result.status in {PaymentStatus.CONFIRMED, PaymentStatus.FAILED, PaymentStatus.UNCERTAIN}:
-                return result
-            last_state = result.failure_code or "PENDING"
+            try:
+                result = self._circle_status(tx_id)
+            except CircleAdapterError as exc:
+                # The payment is with Circle. A status that cannot be read says nothing about it.
+                last_state = exc.code
+            else:
+                if result.status in {PaymentStatus.CONFIRMED, PaymentStatus.FAILED, PaymentStatus.UNCERTAIN}:
+                    return result
+                last_state = result.failure_code or "PENDING"
             time.sleep(max(0.05, self.settings.circle_poll_interval_seconds))
         return PaymentSubmission(
             PaymentStatus.PENDING, provider_transaction_id=tx_id, failure_code=f"CONFIRMATION_PENDING:{last_state}"
         )
 
     def _circle_status(self, tx_id: str) -> PaymentSubmission:
-        try:
-            payload = self._api_request("GET", f"/transactions/{tx_id}")
-        except CircleAdapterError as exc:
-            if exc.uncertain:
-                return PaymentSubmission(PaymentStatus.UNCERTAIN, provider_transaction_id=tx_id, failure_code=exc.code)
-            raise
-        data = payload.get("data", {})
+        data = self._api_request("GET", f"/transactions/{tx_id}").get("data", {})
         transaction = data.get("transaction", data)
         state = str(transaction.get("state") or "UNKNOWN").upper()
         tx_hash = transaction.get("txHash") or transaction.get("transactionHash")
@@ -336,7 +393,7 @@ class CircleDeveloperControlledWalletProvider(PaymentProvider):
                     failure_code="COMPLETE_WITHOUT_TX_HASH",
                 )
             return PaymentSubmission(PaymentStatus.CONFIRMED, str(tx_hash), tx_id, fee_units)
-        if state in {"FAILED", "DENIED", "CANCELLED"}:
+        if state in FAILED_STATES:
             return PaymentSubmission(
                 PaymentStatus.FAILED, str(tx_hash) if tx_hash else None, tx_id, fee_units, f"CIRCLE_{state}"
             )

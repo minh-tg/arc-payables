@@ -74,6 +74,9 @@ GUARD_ERROR_CODES = {
 ERROR_BY_SELECTOR = {selector(signature).hex(): code for signature, code in GUARD_ERROR_CODES.items()}
 PAYMENT_EXECUTED_TOPIC = "0x" + keccak(text="PaymentExecuted(bytes32,bytes32,address,address,address,uint256)").hex()
 
+#: Blocks asked for in one search. The public node refuses more than this.
+LOG_CHUNK_BLOCKS = 10_000
+
 
 class LocalPaymentError(RuntimeError):
     def __init__(self, message: str, *, uncertain: bool = False, code: str | None = None):
@@ -213,25 +216,45 @@ class LocalKeyPaymentProvider:
         permit = PaymentPermit(**payment["permit"])
         tx_hash = payment.get("provider_transaction_id")
         stage = payment.get("provider_stage")
-        if tx_hash and stage == "guard":
-            return self._status_from_receipt(str(tx_hash))
         if tx_hash and stage == "approve":
             # Only payments from before PaymentVault have this step. It is not the supplier payment; continue below.
             status = self._status_from_receipt(str(tx_hash))
             if status.status in {PaymentStatus.FAILED, PaymentStatus.UNCERTAIN}:
                 return status
-        # Asked of the contract this permit was signed for. After a change to a new contract, the new one does not know
-        # an older payment, and "not found" would let it be paid a second time.
-        if self._guard_used(permit.payment_id, permit.guard_address):
-            recovered = self._find_payment_transaction(permit.payment_id, permit.guard_address)
-            if recovered:
-                return PaymentSubmission(PaymentStatus.CONFIRMED, recovered)
-            # The money moved but the transaction is not visible in the search window: this
-            # must be reconciled by a human, never retried.
-            return PaymentSubmission(
-                PaymentStatus.UNCERTAIN, failure_code="ONCHAIN_PAYMENT_USED_HASH_REQUIRES_RECONCILIATION"
+        return self._outcome(permit, str(tx_hash) if tx_hash and stage == "guard" else None)
+
+    def _outcome(self, permit: PaymentPermit, tx_hash: str | None = None) -> PaymentSubmission:
+        """What became of this permit, by the transaction we know and by the contract it was signed for.
+
+        The same permit can be in two transactions, when the answer to the first one got lost. The second one then
+        reverts because the first one paid, so a reverted transaction proves nothing until the contract is asked. The
+        contract asked is the one in the permit: after a change to a new contract, the new one does not know an older
+        payment, and "not found" would let it be paid a second time.
+        """
+        found = self._status_from_receipt(tx_hash) if tx_hash else PaymentSubmission(PaymentStatus.NOT_FOUND)
+        if found.status == PaymentStatus.CONFIRMED or not self._guard_used(permit.payment_id, permit.guard_address):
+            return found
+        paid_by = self._find_payment_transaction(permit)
+        if paid_by:
+            settled = self._status_from_receipt(paid_by)
+            # The contract's own log names this transaction, so it paid, whether or not its fee can be read now.
+            return (
+                settled
+                if settled.status == PaymentStatus.CONFIRMED
+                else replace(settled, status=PaymentStatus.CONFIRMED, transaction_hash=paid_by, failure_code=None)
             )
-        return PaymentSubmission(PaymentStatus.NOT_FOUND)
+        # The money moved but the transaction is not visible in the search window: this
+        # must be reconciled by a human, never retried.
+        return PaymentSubmission(
+            PaymentStatus.UNCERTAIN, failure_code="ONCHAIN_PAYMENT_USED_HASH_REQUIRES_RECONCILIATION"
+        )
+
+    def _refused(self, permit: PaymentPermit, code: str) -> PaymentSubmission:
+        """A refusal before sending, unless an earlier try with this permit went through after all."""
+        outcome = self._outcome(permit)
+        if outcome.status == PaymentStatus.NOT_FOUND:
+            return PaymentSubmission(PaymentStatus.FAILED, failure_code=code)
+        return outcome
 
     def submit_authorized(
         self,
@@ -244,30 +267,28 @@ class LocalKeyPaymentProvider:
         self._validate_payment(payment, permit)
 
         if self._guard_used(permit.payment_id):
-            return PaymentSubmission(PaymentStatus.UNCERTAIN, failure_code="ONCHAIN_PAYMENT_ALREADY_USED")
+            return self._outcome(permit)
 
         balance = self.get_balance()
         if balance.balance_units < permit.amount_units:
-            return PaymentSubmission(PaymentStatus.FAILED, failure_code="INSUFFICIENT_USDC_BALANCE")
+            return self._refused(permit, "INSUFFICIENT_USDC_BALANCE")
         if self.native_gas_balance() <= 0:
-            return PaymentSubmission(PaymentStatus.FAILED, failure_code="INSUFFICIENT_ARC_NATIVE_USDC_FOR_GAS")
+            return self._refused(permit, "INSUFFICIENT_ARC_NATIVE_USDC_FOR_GAS")
 
         # Pre-flight from on-chain state, so a payment that cannot succeed is refused without
         # spending gas and is reported with the guard's own reason. The contract remains the
         # authority; these reads only describe what it would decide.
         guard_code = self.guard_precondition_failure(permit)
         if guard_code:
-            return PaymentSubmission(PaymentStatus.FAILED, failure_code=guard_code)
+            return self._refused(permit, guard_code)
 
         # Simulate the exact call, so anything unforeseen is caught before gas is spent.
         call_data = encode_permit_call(permit, str(payment["signature"]))
         revert_code = self._simulate(call_data)
         if revert_code:
-            return PaymentSubmission(PaymentStatus.FAILED, failure_code=revert_code)
+            return self._refused(permit, revert_code)
 
-        if may_send and not may_send():
-            return PaymentSubmission(PaymentStatus.NOT_FOUND, failure_code=PAYMENTS_STOPPED)
-        settled = self._send_and_wait(self.guard_address, call_data, on_transaction, stage="guard")
+        settled = self._send_and_wait(permit, call_data, on_transaction, may_send)
         fees = add_operation_fee({}, "guard", settled.fee_units)
         return replace(settled, fee_units=sum(fees.values()), fee_breakdown=fees)
 
@@ -384,7 +405,8 @@ class LocalKeyPaymentProvider:
     def _nonce(self) -> int:
         return int(self._rpc("eth_getTransactionCount", [self.payer_address, "pending"]), 16)
 
-    def _send_and_wait(self, to: str, data: str, on_transaction, *, stage: str) -> PaymentSubmission:
+    def _send_and_wait(self, permit: PaymentPermit, data: str, on_transaction, may_send) -> PaymentSubmission:
+        to = self.guard_address
         try:
             estimated = int(self._rpc("eth_estimateGas", [{"from": self.payer_address, "to": to, "data": data}]), 16)
             gas = estimated * 2
@@ -403,12 +425,24 @@ class LocalKeyPaymentProvider:
         }
         signed = self._account.sign_transaction(transaction)
         raw = getattr(signed, "raw_transaction", None) or signed.rawTransaction
-        tx_hash = str(self._rpc("eth_sendRawTransaction", ["0x" + raw.hex()]))
+        # Asked last: nothing may run between this look at the stop switch and the sending.
+        if may_send and not may_send():
+            return PaymentSubmission(PaymentStatus.NOT_FOUND, failure_code=PAYMENTS_STOPPED)
+        try:
+            tx_hash = str(self._rpc("eth_sendRawTransaction", ["0x" + raw.hex()]))
+        except LocalPaymentError as exc:
+            # A node or a proxy in front of it can pass the transaction on and still answer with an error. If it was
+            # really refused, the permit stays unused, and the next look sends it again or closes it after its expiry.
+            raise LocalPaymentError(str(exc), uncertain=True, code=exc.code) from exc
         # Persist the hash before waiting: a crash from here on is recoverable, and a second
         # submission is never the answer.
         if on_transaction is not None:
-            on_transaction(stage, tx_hash)
-        return self._status_from_receipt(tx_hash)
+            on_transaction("guard", tx_hash)
+        try:
+            return self._outcome(permit, tx_hash)
+        except LocalPaymentError as exc:
+            # The transaction is out. A node that cannot be read now says nothing about it.
+            raise LocalPaymentError(str(exc), uncertain=True, code=exc.code) from exc
 
     def _status_from_receipt(self, tx_hash: str) -> PaymentSubmission:
         receipt = self._wait_receipt(tx_hash)
@@ -437,27 +471,54 @@ class LocalKeyPaymentProvider:
     def _wait_receipt(self, tx_hash: str) -> dict | None:
         deadline = time.monotonic() + self.receipt_timeout
         while time.monotonic() < deadline:
-            receipt = self._rpc("eth_getTransactionReceipt", [tx_hash])
+            try:
+                receipt = self._rpc("eth_getTransactionReceipt", [tx_hash])
+            except LocalPaymentError:
+                receipt = None  # One refused or lost read is not an answer. It is asked again until the time is up.
             if receipt:
                 return receipt
             time.sleep(0.5)
         return None
 
-    def _find_payment_transaction(self, payment_id: str, guard: str) -> str | None:
+    def _find_payment_transaction(self, permit: PaymentPermit) -> str | None:
+        """The transaction that paid this permit, from the contract's log.
+
+        The newest blocks are searched first. The contract refuses a permit after its expiry, so if the payment is not
+        there, it is in the blocks before that moment, however long ago that was.
+        """
         latest = int(self._rpc("eth_blockNumber", []), 16)
-        from_block = max(0, latest - self.lookback)
-        logs = (
-            self._rpc(
+        return self._search_payment(permit, latest) or self._search_payment(
+            permit, self._block_at(permit.expiry, latest)
+        )
+
+    def _search_payment(self, permit: PaymentPermit, last: int) -> str | None:
+        oldest = max(0, last - self.lookback)
+        while last >= oldest:
+            first = max(oldest, last - LOG_CHUNK_BLOCKS + 1)
+            logs = self._rpc(
                 "eth_getLogs",
                 [
                     {
-                        "address": guard,
-                        "topics": [PAYMENT_EXECUTED_TOPIC, "0x" + payment_id.removeprefix("0x")],
-                        "fromBlock": hex(from_block),
-                        "toBlock": "latest",
+                        "address": permit.guard_address,
+                        "topics": [PAYMENT_EXECUTED_TOPIC, "0x" + permit.payment_id.removeprefix("0x")],
+                        "fromBlock": hex(first),
+                        "toBlock": hex(last),
                     }
                 ],
             )
-            or []
-        )
-        return str(logs[0]["transactionHash"]) if logs else None
+            if logs:
+                return str(logs[0]["transactionHash"])
+            last = first - 1
+        return None
+
+    def _block_at(self, moment: int, latest: int) -> int:
+        """The first block at or after this time, or the latest one. Takes about 27 requests."""
+        first, last = 0, latest
+        while first < last:
+            middle = (first + last) // 2
+            block = self._rpc("eth_getBlockByNumber", [hex(middle), False]) or {}
+            if int(block.get("timestamp", "0x0"), 16) < moment:
+                first = middle + 1
+            else:
+                last = middle
+        return first
