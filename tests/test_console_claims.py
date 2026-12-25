@@ -291,3 +291,8 @@ assert.equal(planResult('deferred', 'action_budget_exhausted').why, 'The rest wa
 assert.equal(orderedBy('heuristics'), 'Fixed rules');
 """.replace("CODES", json.dumps(codes)),
     )
+
+
+def test_the_console_has_an_icon():
+    link = re.search(r'<link rel="icon" href="([^"]+)"', (WEB / "index.html").read_text())
+    assert link and (WEB / link[1]).read_text().startswith("<svg")
