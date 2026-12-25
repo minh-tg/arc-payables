@@ -87,6 +87,11 @@ a release renames that section to the new version.
 
 ### Changed
 
+- **Cash and suppliers** has one list of what customers owe you instead of two. It is closed while it is empty, and
+  supplier screening is closed while every supplier is clear. **Mark as received** only shows with simulated
+  accounting: with ERPNext the forecast follows the booked payment, so the button changed nothing.
+- `GET /forecast` has `inflows_read`. It is false when the invoices to your customers could not be read, and the
+  forecast and the page say so. Before, that looked the same as having none.
 - The ERPNext sandbox uses ERPNext 15.129.2. On an existing sandbox, `script/erpnext-sandbox-setup.sh` backs up the site
   and updates its database. `deploy/erpnext/README.md` has the steps.
 - Overview no longer says that invoices passed all checks when nobody has run them yet. The amount is now called

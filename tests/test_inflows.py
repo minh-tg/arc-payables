@@ -83,6 +83,7 @@ def test_reingestion_replaces_rather_than_duplicates_a_receivable(tmp_path):
     forecast = build_forecast(workflow, days=30)
 
     assert forecast.inflow_total_units == 300 * USDC_SCALE
+    assert forecast.to_dict()["inflows_read"] is True
     assert [item.external_id for item in forecast.inflows] == ["SINV-004"]
 
 
@@ -107,6 +108,8 @@ def test_a_broken_connector_does_not_break_the_forecast(tmp_path, monkeypatch):
 
     assert forecast.inflows == ()
     assert forecast.inflow_total_units == 0
+    assert forecast.to_dict()["inflows_read"] is False
+    assert any("could not be read" in note for note in forecast.notes)
 
 
 def test_the_forecast_endpoint_reports_inflows(tmp_path):

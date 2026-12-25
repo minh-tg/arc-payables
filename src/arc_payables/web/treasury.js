@@ -1,29 +1,43 @@
 // Treasury visibility: forward coverage against what is coming, and the counterparty risk that
 // constrains it. Both are read-only except for re-screening.
 
-import { actionButton, api, badge, can, concept, formatTimestamp, h, humanizeCode, lede, panel, plainWords, refresh, registerView, sectionHeading, statGrid, table, formatDate, formatPeriod, money } from './app.js';
+import { actionButton, api, badge, can, collapsible, concept, formatTimestamp, h, humanizeCode, lede, panel, plainWords, refresh, registerView, sectionHeading, statGrid, table, formatDate, formatPeriod, money } from './app.js';
 
-// Expected inflows as the forecast counts them. Syncing reads open sales invoices from the accounting
-// system; marking one collected stops counting it. Neither authorizes or moves anything.
-// A sync re-renders the view, which would erase its own confirmation, so the message is carried across
-// the re-render once and shown by the panel that draws next.
+// Refreshing draws the page again, which would erase the message and close the section. Both are kept once.
 let syncFlash = null;
+let keepScreeningOpen = false;
 
-async function receivablesPanel() {
-  const listing = await api('/receivables');
+const DAY = 86_400_000;
+
+// One list from two sources. The forecast reads the accounting system now and stops after its period.
+// The saved list also has the later ones. A saved invoice inside the period that the forecast does not
+// count is no longer owed, so it is left out, unless the accounting system could not be read.
+export function customerInvoices(forecast, saved) {
+  const today = Date.parse(forecast.as_of);
+  const counted = (forecast.inflows || []).map((item) => ({ ...item, days: item.days_until_expected }));
+  const known = new Set(counted.map((item) => item.external_id));
+  const later = saved
+    .map((item) => ({ ...item, days: Math.round((Date.parse(item.expected_date) - today) / DAY) }))
+    .filter((item) => !known.has(item.external_id)
+      && (item.days > forecast.horizon_days || forecast.inflows_read === false));
+  return [...counted, ...later].sort((a, b) => a.days - b.days);
+}
+
+export function customersPanel(invoices, { simulated = false, read = true } = {}) {
   const feedback = h('div', { role: 'status', 'aria-live': 'polite' });
-  if (syncFlash) {
-    feedback.append(h('p', { role: 'status' }, syncFlash));
-    syncFlash = null;
-  }
-  const sync = can('operate')
+  const flash = syncFlash;
+  syncFlash = null;
+  if (flash) feedback.append(h('p', {}, flash));
+  const load = can('operate')
     ? actionButton('Load from accounting', async () => {
         const outcome = await api('/receivables/sync', { method: 'POST' });
         syncFlash = `${outcome.recorded} open sales ${outcome.recorded === 1 ? 'invoice' : 'invoices'} loaded.`;
         await refresh();
-      }, feedback, { class: 'btn-primary' })
+      }, feedback)
     : h('p', { class: 'muted' }, 'Only operators can load them.');
-  const rows = listing.receivables.map((item) =>
+  // With a real accounting system the money is booked there, and the forecast follows the books.
+  const markable = simulated && can('operate');
+  const rows = invoices.map((item) =>
     h(
       'tr',
       {},
@@ -31,24 +45,35 @@ async function receivablesPanel() {
       h('td', {}, item.customer || '—'),
       h('td', {}, item.reference || '—'),
       h('td', { class: 'num' }, money(item.amount_usdc)),
-      h('td', { class: 'mono' }, item.expected_date),
-      h('td', {}, can('operate')
-        ? actionButton('Mark as received', async () => {
+      h('td', { class: 'date', title: item.expected_date }, formatDate(item.expected_date), h('span', { class: 'muted', style: 'display: block; font-size: var(--text-sm);' }, dueIn(item.days))),
+      markable
+        ? h('td', {}, actionButton('Mark as received', async () => {
             await api(`/receivables/${encodeURIComponent(item.external_id)}/collect`, { method: 'POST' });
             await refresh();
-          }, feedback)
-        : '—'),
+          }, feedback))
+        : null,
     ),
   );
-  return panel(
-    'Sales invoices',
-    lede(
-      'Money your customers still owe you. Mark an invoice as received once the money is there.',
-    ),
-    h('div', { class: 'credentials' }, sync),
+  const content = [
+    read ? null : h('p', { class: 'warn-text' }, 'The accounting system could not be read. This is what was loaded last, and the forecast does not count it.'),
+    !read && !rows.length ? null : h('p', { class: 'muted' }, !rows.length
+      ? 'No open sales invoices.'
+      : simulated
+        ? 'Sorted by the date you expect the money. Mark an invoice as received once the money is there.'
+        : 'Sorted by the date you expect the money. An invoice leaves this list after its payment is booked in your accounting system.'),
+    h('div', { class: 'credentials' }, load),
     feedback,
-    table(['Sales invoice', 'Customer', 'Reference', 'Amount', 'Expected', ''], rows),
-  );
+    rows.length ? table(['Sales invoice', 'Customer', 'Reference', 'Amount', 'Expected', ...(markable ? [''] : [])], rows) : null,
+  ];
+  if (rows.length || !read) return panel('What customers owe you', ...content);
+  const closed = collapsible('What customers owe you', ...content);
+  if (flash) closed.setAttribute('open', '');
+  return closed;
+}
+
+// Nothing to do here while every supplier is clear, so the section starts closed then.
+export function screeningIsClear(suppliers) {
+  return suppliers.every((item) => item.risk_tier === 'low' && item.wallet_verified);
 }
 
 function dueIn(days) {
@@ -58,8 +83,9 @@ function dueIn(days) {
 }
 
 async function renderTreasury(root) {
-  const forecast = await api('/forecast?days=30');
-  const suppliers = await api('/suppliers');
+  const [forecast, suppliers, receivables, setup] = await Promise.all([
+    api('/forecast?days=30'), api('/suppliers'), api('/receivables'), api('/setup').catch(() => null),
+  ]);
   root.append(sectionHeading({ title: 'Cash and suppliers' }));
 
   // A view-level lede, rendered whatever the deployment publishes. Placed inside a panel that only
@@ -145,27 +171,10 @@ async function renderTreasury(root) {
     ),
   );
 
-  const inflowRows = (forecast.inflows || []).map((item) =>
-    h(
-      'tr',
-      {},
-      h('td', {}, item.external_id),
-      h('td', {}, item.customer || '—'),
-      h('td', {}, item.reference || '—'),
-      h('td', { class: 'num' }, money(item.amount_usdc)),
-      h('td', { class: 'mono' }, item.expected_date),
-      h('td', { class: 'num' }, String(item.days_until_expected)),
-    ),
-  );
-  root.append(
-    panel(
-      'What customers owe you',
-      h('p', { class: 'muted' }, 'Sorted by the date you expect the money.'),
-      table(['Sales invoice', 'Customer', 'Reference', 'Amount', 'Expected', 'Days'], inflowRows),
-    ),
-  );
-
-  root.append(await receivablesPanel());
+  root.append(customersPanel(
+    customerInvoices(forecast, receivables.receivables),
+    { simulated: setup?.deployment?.accounting_provider === 'mock', read: forecast.inflows_read !== false },
+  ));
 
   const rescreen = h(
     'button',
@@ -174,6 +183,7 @@ async function renderTreasury(root) {
         event.target.disabled = true;
         try {
           await api('/monitoring/rescreen?force=true', { method: 'POST' });
+          keepScreeningOpen = true;
           await refresh();
         } catch (error) {
           alert(String(error.message));
@@ -207,26 +217,28 @@ async function renderTreasury(root) {
       h('td', { class: 'num' }, money(item.open_amount_usdc)),
     ),
   );
-  root.append(
-    panel(
-      'Supplier screening',
-      h('p', { class: 'muted' }, 'Suppliers are checked against sanctions and risk lists. The result decides how much can be paid without a review.'),
-      h('div', { class: 'credentials' }, rescreen),
-      table(
-        [
-          'Supplier',
-          'Name',
-          concept('wallet', 'Wallet'),
-          concept('tier', 'Risk'),
-          concept('screening', 'Last screening'),
-          'Automatic limit',
-          'Open invoices',
-          'Amount',
-        ],
-        riskRows,
-      ),
+  const clear = screeningIsClear(suppliers);
+  const screening = (clear ? collapsible : panel)(
+    clear && suppliers.length ? 'Supplier screening (all clear)' : 'Supplier screening',
+    h('p', { class: 'muted' }, 'Suppliers are checked against sanctions and risk lists. The result decides how much can be paid without a review.'),
+    h('div', { class: 'credentials' }, rescreen),
+    table(
+      [
+        'Supplier',
+        'Name',
+        concept('wallet', 'Wallet'),
+        concept('tier', 'Risk'),
+        concept('screening', 'Last screening'),
+        'Automatic limit',
+        'Open invoices',
+        'Amount',
+      ],
+      riskRows,
     ),
   );
+  if (clear && keepScreeningOpen) screening.setAttribute('open', '');
+  keepScreeningOpen = false;
+  root.append(screening);
 }
 
 registerView('treasury', renderTreasury);

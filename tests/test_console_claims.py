@@ -341,3 +341,54 @@ assert.equal(text(plainWords('states', 'HELD', true)), 'On hold.');
     assert "plainWords('states', detail.state, detail.payment?.simulated)" in invoice
     assert "plainWords('outcomes', report.outcome.code, settlement.simulated)" in payments
     assert "plainWords('confirmations', settlement.confirmation_status, settlement.simulated)" in payments
+
+
+def test_the_customer_list_joins_the_forecast_with_the_saved_later_invoices(tmp_path):
+    _run(
+        tmp_path,
+        """
+El.prototype.querySelectorAll = () => [];
+const { customerInvoices, customersPanel } = await import('./treasury.js');
+const forecast = {as_of: '2026-12-25', horizon_days: 30, inflows_read: true, inflows: [
+  {external_id: 'COUNTED', expected_date: '2026-12-30', days_until_expected: 5, amount_usdc: 10},
+  {external_id: 'LATE', expected_date: '2026-12-20', days_until_expected: -5, amount_usdc: 10},
+]};
+const saved = [
+  {external_id: 'COUNTED', expected_date: '2026-12-30', amount_usdc: 10},
+  {external_id: 'PAID-SINCE', expected_date: '2026-12-28', amount_usdc: 10},
+  {external_id: 'LAST-DAY', expected_date: '2027-01-24', amount_usdc: 10},
+  {external_id: 'LATER', expected_date: '2027-01-25', amount_usdc: 10},
+];
+const ids = (list) => list.map((item) => item.external_id);
+assert.deepEqual(ids(customerInvoices(forecast, saved)), ['LATE', 'COUNTED', 'LATER']);
+const unread = customerInvoices({...forecast, inflows: [], inflows_read: false}, saved);
+assert.deepEqual(ids(unread), ['PAID-SINCE', 'COUNTED', 'LAST-DAY', 'LATER'], 'an outage hid what customers owe');
+
+const empty = customersPanel([], {simulated: true});
+assert.equal(empty.tag, 'details');
+assert.match(text(empty), /No open sales invoices/);
+const failed = customersPanel([], {read: false});
+assert.equal(failed.tag, 'section', 'a failed read is not folded away');
+assert.match(text(failed), /could not be read/);
+assert.doesNotMatch(text(failed), /No open sales invoices/);
+const full = customersPanel(customerInvoices(forecast, saved), {simulated: false});
+assert.equal(full.tag, 'section');
+assert.match(text(full), /LATE .*5 days overdue .*COUNTED .*in 5 days/);
+assert.doesNotMatch(text(full), /Mark as received/, 'the books decide, not this page');
+""",
+    )
+
+
+def test_supplier_screening_is_folded_only_while_every_supplier_is_clear(tmp_path):
+    _run(
+        tmp_path,
+        """
+const { screeningIsClear } = await import('./treasury.js');
+const clear = {risk_tier: 'low', wallet_verified: true};
+assert.equal(screeningIsClear([]), true);
+assert.equal(screeningIsClear([clear, clear]), true);
+for (const problem of [{risk_tier: 'medium'}, {risk_tier: 'high'}, {risk_tier: null}, {wallet_verified: false}]) {
+  assert.equal(screeningIsClear([clear, {...clear, ...problem}]), false, JSON.stringify(problem));
+}
+""",
+    )
