@@ -135,6 +135,9 @@ a release renames that section to the new version.
 - **Compare now** and the other reads gave up when the public Arc node limited requests with "rate limit exceeded" inside
   a normal answer. They now wait and ask again, as they already did after an HTTP 429.
 - A paid invoice still said "The invoice is not approved or paid yet." in the box about solved problems.
+- **Compare now** and `arc-payables-reconcile` said that everything matches when a payment had gone through but the app
+  still counted it as open. They also said nothing when the app named another transaction than the one that paid. Both
+  are reported now.
 - A payment could be booked on the wrong bill and with the wrong amount. That happened when a payment counted as
   failed, someone linked the invoice to another bill, and the payment turned out to be paid after all. The app now
   books nothing in that case. **Needs attention** lists the payment, and the invoice says what to book by hand. For

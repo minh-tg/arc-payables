@@ -55,6 +55,8 @@ SHARED_TRANSACTION_HASH = "shared_transaction_hash"
 RECORDED_TRANSACTION_LACKS_EVENT = "recorded_transaction_lacks_event"
 SETTLEMENT_WITHOUT_EVIDENCE = "settlement_without_evidence"
 SETTLED_BUT_RECORDED_FAILED = "settled_but_recorded_failed"
+SETTLED_BUT_RECORDED_OPEN = "settled_but_recorded_open"
+TRANSACTION_HASH_MISMATCH = "transaction_hash_mismatch"
 UNRESOLVED_UNCERTAINTY = "unresolved_uncertainty"
 NOT_SETTLED_PROVEN = "not_settled_proven"
 PROVIDER_RESOLUTION_REQUIRED = "provider_resolution_required"
@@ -791,7 +793,7 @@ def reconcile(
 
 
 def _compare_settled(record: dict[str, Any], observed: Observation) -> list[Finding]:
-    """The record against its settlement, including a record that says the payment failed."""
+    """The record against its settlement, including a record that says the payment failed or is still open."""
     findings = _compare(record, observed)
     if str(record["state"]).upper() in FAILED_STATES:
         findings.append(
@@ -800,6 +802,33 @@ def _compare_settled(record: dict[str, Any], observed: Observation) -> list[Find
                 BLOCKING,
                 f"the record says {record['state']} but the guard settled {observed.payment_id} in "
                 f"{observed.transaction_hash}; the payment moved money that the books say did not happen",
+                invoice_id=record["invoice_id"],
+                payment_id=observed.payment_id,
+                transaction_hash=observed.transaction_hash,
+            )
+        )
+    elif not _claimed_settled(record):
+        # Not blocking: right after sending, this is normal for a moment, and the worker finds it by itself.
+        findings.append(
+            Finding(
+                SETTLED_BUT_RECORDED_OPEN,
+                REVIEW,
+                f"this payment went through in {observed.transaction_hash}, but the app still counts it as open "
+                f"({record['state']}). The next automatic run corrects that. Do not pay it another way",
+                invoice_id=record["invoice_id"],
+                payment_id=observed.payment_id,
+                transaction_hash=observed.transaction_hash,
+            )
+        )
+    elif (
+        record.get("transaction_hash") and str(record["transaction_hash"]).lower() != observed.transaction_hash.lower()
+    ):
+        findings.append(
+            Finding(
+                TRANSACTION_HASH_MISMATCH,
+                BLOCKING,
+                f"the app says this was paid in transaction {record['transaction_hash']}, but it was paid in "
+                f"{observed.transaction_hash}. The booking in the accounting system may name the wrong one too",
                 invoice_id=record["invoice_id"],
                 payment_id=observed.payment_id,
                 transaction_hash=observed.transaction_hash,
