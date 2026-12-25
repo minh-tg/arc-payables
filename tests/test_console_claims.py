@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -215,5 +216,37 @@ assert.match(nextActionText(detail(2, ['dana']), actions, false, 'oidc'), /^dana
 assert.equal(reviewProgress(detail(2, ['dana']), 'dana').mine, true);
 assert.equal(reviewProgress(detail(2, ['dana']), 'kim').mine, false);
 assert.equal(reviewProgress(detail(2, ['dana'])).mine, false, 'shared keys do not say who is at the screen');
+""",
+    )
+
+
+def test_the_overview_does_not_say_that_unchecked_invoices_passed(tmp_path):
+    """The amount comes from a trial run of the checks. The invoice list still shows those invoices as new."""
+    _run(
+        tmp_path,
+        """
+globalThis.document.getElementById = () => null;
+globalThis.document.createElementNS = (_, tag) => new El(tag);
+globalThis.document.body = new El('body');
+const answers = {
+  '/attention': {items: [], critical: 0, warning: 0},
+  '/plan': {planned_spend_usdc: '250', spendable_usdc: '3000'},
+};
+globalThis.fetch = async (url) => {
+  const body = Object.entries(answers).find(([path]) => String(url).endsWith(path));
+  return {ok: Boolean(body), status: body ? 200 : 404, headers: {get: () => null}, text: async () => JSON.stringify(body?.[1] ?? {})};
+};
+const { renderOverview } = await import('./overview.js');
+const root = new El('main');
+await renderOverview(root);
+const shown = text(root);
+assert.match(shown, /Can be paid now .*Would pass the checks/);
+assert.doesNotMatch(shown, /Passed all checks|Ready to pay/);
+assert.match(shown, /Needs attention .*Nothing to do/);
+assert.doesNotMatch(shown, /0 critical/);
+answers['/plan'].planned_spend_usdc = '0';
+const empty = new El('main');
+await renderOverview(empty);
+assert.match(text(empty), /Can be paid now .*Nothing to pay right now/);
 """,
     )

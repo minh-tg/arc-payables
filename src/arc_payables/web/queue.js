@@ -297,7 +297,7 @@ async function renderQueue(root) {
     h(
       'p',
       { class: 'muted' },
-      'The balance minus the reserve. Only invoices that passed their checks are planned.',
+      'The balance minus the reserve. Only invoices that would pass the checks are planned.',
     ),
       h(
         'dl',

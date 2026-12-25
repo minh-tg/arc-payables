@@ -15,6 +15,15 @@ export function hostedBanner(deployment) {
   );
 }
 
+// Only what there is. A row of zeros says nothing.
+function attentionNote(critical, warnings, notes) {
+  return [
+    critical ? `${critical} critical` : null,
+    warnings ? `${warnings} ${warnings === 1 ? 'warning' : 'warnings'}` : null,
+    notes ? `${notes} ${notes === 1 ? 'note' : 'notes'}` : null,
+  ].filter(Boolean).join(' · ') || 'Nothing to do';
+}
+
 function activityLines(status) {
   if (!status) return [{ level: 'warn', message: 'The automation status could not be read. Refresh to try again.' }];
   if (!status.last) return [{ level: 'warn', message: 'The automation has not run yet. You can still pay invoices by hand.' }];
@@ -53,7 +62,7 @@ function contractLimits(caps, deployment) {
   );
 }
 
-async function renderOverview(root) {
+export async function renderOverview(root) {
   const [forecast, attention, worker, setup, plan] = await Promise.all([
     optional('/forecast?days=30'), api('/attention'), optional('/worker/status'), optional('/setup'), optional('/plan'),
   ]);
@@ -79,10 +88,10 @@ async function renderOverview(root) {
   if (banner) root.append(banner);
   root.append(sectionHeading({ title: 'What you owe', trailing: h('a', { class: 'btn btn-primary', href: '#/queue' }, 'Open invoices') }));
   root.append(statGrid([
-    { label: 'Ready to pay', value: String(plan?.planned_spend_usdc ?? '—'), unit: 'USDC', note: 'Passed all checks', icon: 'check' },
+    { label: 'Can be paid now', value: String(plan?.planned_spend_usdc ?? '—'), unit: 'USDC', note: !plan ? 'Could not be read' : Number(plan.planned_spend_usdc) ? 'Would pass the checks' : 'Nothing to pay right now', icon: 'check' },
     { label: 'Due in 30 days', value: String(forecast?.due_within_horizon_usdc ?? '—'), unit: 'USDC', note: 'Includes invoices on hold', icon: 'fileText' },
     { label: 'Available', value: String(plan?.spendable_usdc ?? '—'), unit: 'USDC', note: forecast ? `After keeping ${money(forecast.reserve_floor_usdc)} in reserve` : 'The balance could not be read', concept: 'reserve_floor', icon: 'wallet' },
-    { label: 'Needs attention', value: String(listed), tone: waiting ? 'warn' : listed ? undefined : 'good', note: `${attention.critical || 0} critical · ${attention.warning || 0} ${attention.warning === 1 ? 'warning' : 'warnings'} · ${notes} ${notes === 1 ? 'note' : 'notes'}`, icon: 'alert' },
+    { label: 'Needs attention', value: String(listed), tone: waiting ? 'warn' : listed ? undefined : 'good', note: attentionNote(attention.critical || 0, attention.warning || 0, notes), icon: 'alert' },
   ]));
   root.append(contractLimits(forecast?.guard_caps_usdc, setup?.deployment));
   if (!setup) root.append(h('p', { class: 'warn-text', role: 'status' }, 'Could not tell whether payments are real or simulated. Refresh before you pay anything.'));
