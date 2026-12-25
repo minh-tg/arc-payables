@@ -412,6 +412,27 @@ assert.match(text(paymentRow({...row, replaced: true, outcome: {code: 'failed'}}
     )
 
 
+def test_a_number_two_suppliers_use_shows_both_invoices(tmp_path):
+    _run(
+        tmp_path,
+        """
+El.prototype.querySelectorAll = () => [];
+const { ApiError } = await import('./app.js');
+const { lookupProblem } = await import('./payments.js');
+const match = (invoice_id, supplier_id) => ({invoice_id, supplier_id, amount: '5', currency: 'EUR', outcome: {code: 'failed'}});
+const root = new El('div');
+root.append(...lookupProblem(new ApiError(409, {message: '2 invoices have the number 7.', matches: [match('a/1', 'ACME'), match('b', 'Bolt')]})));
+assert.match(text(root), /2 invoices have the number 7\\. .*ACME .*5\\.00 EUR .*Bolt/);
+const links = (node) => [node.attributes?.href, ...(node.children || []).flatMap(links)].filter(Boolean);
+assert.deepEqual(links(root), ['#/payments/a%2F1', '#/payments/b']);
+const plain = new El('div');
+plain.append(...lookupProblem(new ApiError(404, {message: 'no payment matches'})));
+assert.match(text(plain), /no payment matches/);
+assert.deepEqual(links(plain), []);
+""",
+    )
+
+
 def test_setup_folds_example_values_only_in_the_demo(tmp_path):
     _run(
         tmp_path,

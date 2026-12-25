@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import socket
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -124,6 +125,33 @@ def test_export_refuses_an_invoice_with_no_payment(tmp_path):
     assert code == 2
     assert lines[0] == "REFUSED  no settled payment is recorded for this invoice, nothing written"
     assert not (tmp_path / "dossier.json").exists()
+
+
+def test_export_refuses_a_number_two_invoices_have_and_names_their_ids(tmp_path, monkeypatch):
+    _, store, invoice_id = _settled(tmp_path)
+    invoice = store.get_invoice(invoice_id)
+    monkeypatch.setattr(store, "list_invoices", lambda: [(invoice, "X"), (replace(invoice, id="other-id"), "X")])
+    out = tmp_path / "dossier.json"
+    lines, code = dossier.export(store, invoice.invoice_number, out=out)
+    assert code == 2 and not out.exists()
+    assert invoice_id in " ".join(lines) and "other-id" in " ".join(lines)
+
+
+@pytest.mark.parametrize(
+    ("numbers", "name"),
+    [(("RE/7",), "dossier-RE-7-inv-0.json"), (("7", "7"), "dossier-7-inv-0.json"), (("7", "8"), "dossier-7.json")],
+)
+def test_no_invoice_writes_over_the_file_of_another_one(tmp_path, monkeypatch, numbers, name):
+    _, store, invoice_id = _settled(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    invoice = store.get_invoice(invoice_id)
+    known = [replace(invoice, id=f"inv-{index}", invoice_number=number) for index, number in enumerate(numbers)]
+    monkeypatch.setattr(store, "list_invoices", lambda: [(item, "X") for item in known])
+    monkeypatch.setattr(store, "get_invoice", lambda wanted: next((item for item in known if item.id == wanted), None))
+    monkeypatch.setattr(dossier, "build_document", lambda *_: {"any": "document"})
+    monkeypatch.setattr(dossier, "render_export", lambda _document, written, *_args, **_kwargs: [written])
+    assert dossier.export(store, "inv-0") == ([name], 0)
+    assert (tmp_path / name).is_file()
 
 
 def test_export_refuses_an_unsettled_payment(tmp_path):

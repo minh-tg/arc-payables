@@ -4,7 +4,7 @@
 // why. A row links to the invoice for the deep evidence, and the lookup accepts whatever an operator
 // is holding, which is usually a transaction hash from a block explorer.
 
-import { actionButton, api, apiKey, badge, can, concept, explain, h, humanizeCode, lede, nextStep, panel, plainWords, registerView, sectionHeading, statGrid, stateTone, table, formatTimestamp, money } from './app.js';
+import { actionButton, api, apiKey, badge, can, concept, explain, formatAmount, h, humanizeCode, lede, nextStep, panel, plainWords, registerView, sectionHeading, statGrid, stateTone, table, formatTimestamp, money } from './app.js';
 
 // Every recorded payment compared with the guard's own settlement log. Reads the chain and signs or
 // sends nothing. Absence is only proof when the search began at block 0, so the coverage is shown.
@@ -366,13 +366,30 @@ export function paymentRow(row) {
   );
 }
 
+// Two suppliers can use the same invoice number. Then the reader picks the invoice instead of getting the first one.
+export function lookupProblem(error) {
+  const matches = error.detail?.matches;
+  if (!matches) return [h('p', { class: 'error', role: 'alert' }, String(error.message))];
+  return [
+    h('p', { role: 'status' }, String(error.message)),
+    table(['Supplier', 'Amount', 'Status', ''], matches.map((match) => h(
+      'tr',
+      {},
+      h('td', {}, match.supplier_id),
+      h('td', { class: 'num' }, `${formatAmount(match.amount)} ${match.currency}`),
+      h('td', {}, outcomeBadge(match.outcome)),
+      h('td', {}, h('a', { class: 'btn', href: `#/payments/${encodeURIComponent(match.invoice_id)}`, 'aria-label': `Details of the payment to ${match.supplier_id}` }, 'Details')),
+    ))),
+  ];
+}
+
 async function renderPayment(root, reference) {
   const crumbs = (name) => h('p', { class: 'crumbs' }, h('a', { href: '#/payments' }, 'Payments'), ` / ${name}`);
   try {
     const report = await api(`/payments/${encodeURIComponent(reference)}`);
     root.append(crumbs(report.invoice.invoice_number), ...reportPanels(report, { found: false }));
   } catch (error) {
-    root.append(crumbs(reference), h('p', { class: 'error', role: 'alert' }, String(error.message)));
+    root.append(crumbs(reference), ...lookupProblem(error));
   }
 }
 
@@ -437,7 +454,7 @@ async function renderPayments(root, [reference] = []) {
           const report = await api(`/payments/${encodeURIComponent(reference)}`);
           reportHost.replaceChildren(...reportPanels(report));
         } catch (error) {
-          reportHost.replaceChildren(h('p', { class: 'error' }, String(error.message)));
+          reportHost.replaceChildren(...lookupProblem(error));
         } finally {
           event.target.disabled = false;
         }
