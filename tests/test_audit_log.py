@@ -8,8 +8,11 @@ material that could re-authorize a payment.
 
 from __future__ import annotations
 
+import csv
+import io
 import sqlite3
 from contextlib import closing
+from dataclasses import replace
 from decimal import Decimal
 
 import pytest
@@ -18,6 +21,7 @@ from test_worker import _extra_eligible_invoice
 
 from arc_payables.audit_log import (
     FAILED,
+    MAX_ROWS,
     NOT_ATTEMPTED,
     SETTLED,
     SETTLED_NOT_RECORDED,
@@ -448,3 +452,28 @@ def test_the_audit_endpoints_need_the_key_and_are_documented(runtime):
     assert report["outcome"]["code"] == SETTLED
     spec = client.get("/openapi.json").json()
     assert "/payments" in spec["paths"] and "/payments/{reference}/verify" in spec["paths"]
+
+
+def _copy_payment(runtime, number: int, **invoice_fields) -> None:
+    store = runtime["store"]
+    payment = store.get_payment(runtime["legitimate_id"])
+    fields = {"id": f"copy-{number}", "invoice_number": f"COPY-{number}", "purchase_invoice_id": f"PINV-COPY-{number}"}
+    copy = replace(store.get_invoice(runtime["legitimate_id"]), **{**fields, **invoice_fields})
+    store.create_invoice(copy, f"copy-key-{number}")
+    own = {"payment_id": f"0x{number:064x}", "invoice_id": copy.id, "idempotency_key": f"copy-pay-{number}"}
+    store.create_payment(copy.id, {**payment, **own})
+
+
+def _export(runtime) -> list[dict[str, str]]:
+    return list(csv.DictReader(io.StringIO(runtime["client"].get("/payments/export").text)))
+
+
+def test_the_export_has_every_payment_and_the_page_says_how_many_it_shows(runtime):
+    _settle(runtime, runtime["legitimate_id"])
+    for number in range(MAX_ROWS + 5):
+        _copy_payment(runtime, number)
+
+    listed = runtime["client"].get("/payments").json()
+
+    assert (listed["count"], listed["shown"], len(listed["payments"])) == (MAX_ROWS + 6, MAX_ROWS, MAX_ROWS)
+    assert len({row["invoice_number"] for row in _export(runtime)}) == MAX_ROWS + 6

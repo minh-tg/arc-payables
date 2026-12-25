@@ -124,9 +124,9 @@ def list_payments(
     *,
     confirmation: str | None = None,
     ledger: str | None = None,
-    limit: int = MAX_ROWS,
+    limit: int | None = MAX_ROWS,
 ) -> dict[str, Any]:
-    """Every payment the agent has authorized, newest first, with what became of it."""
+    """Every payment the agent has authorized, newest first, with what became of it. No limit gives all rows."""
     simulated = workflow.settings.payment_provider == "mock"
     rows: list[dict[str, Any]] = []
 
@@ -153,7 +153,7 @@ def list_payments(
     # total silently works for 250 USDC and raises for 0.01 of one.
     return {
         "count": len(rows),
-        "shown": min(len(rows), limit),
+        "shown": len(rows[:limit]),
         "totals": {
             "settled": sum(1 for row in rows if row["outcome"]["code"] == SETTLED),
             "settled_not_recorded": sum(1 for row in rows if row["outcome"]["code"] == SETTLED_NOT_RECORDED),

@@ -969,14 +969,14 @@ def create_app(
     def export_payments(confirmation: str | None = None, ledger: str | None = None) -> Response:
         """The settlement log as a CSV an accountant can open.
 
-        Same rows as GET /payments, flattened one per line. Amounts are plain decimals, the recipient
+        Every payment GET /payments counts, also the ones it leaves out of a long list, one per line. Amounts are plain decimals, the recipient
         and transaction hash are included for reconciliation against the chain, and the outcome
         column says in one word whether this payment succeeded. Read-only; it never invents a row.
         """
         import csv
         import io
 
-        log = list_payments(workflow, confirmation=confirmation, ledger=ledger)
+        log = list_payments(workflow, confirmation=confirmation, ledger=ledger, limit=None)
         buffer = io.StringIO()
         writer = csv.writer(buffer)
         writer.writerow(

@@ -135,6 +135,7 @@ a release renames that section to the new version.
 - **Compare now** and the other reads gave up when the public Arc node limited requests with "rate limit exceeded" inside
   a normal answer. They now wait and ask again, as they already did after an HTTP 429.
 - A paid invoice still said "The invoice is not approved or paid yet." in the box about solved problems.
+- The CSV export of the payments stopped after 200 rows and didn't say so. It now has every payment.
 - The cash forecast counted customer invoices from ERPNext with their full amount, also when a part was already paid or
   credited. It now counts only what the customer still owes.
 - A bill corrected in ERPNext with **Cancel** and **Amend** could not be paid, because the cancelled original counted as
