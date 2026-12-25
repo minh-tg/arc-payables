@@ -224,8 +224,8 @@ Its limits and keys can't be changed, so a new limit means a new contract.
 
 1. Press **Stop all payments** and wait until the Payments page shows no open payment. An open one can only be paid
    by the contract it was signed for.
-2. Press **Compare now** a last time. Afterwards the comparison reads the new contract only, and reports payments of
-   the old one as `guard_mismatch`.
+2. Press **Compare now** a last time, so that the whole history of the old contract is saved. Later comparisons check
+   older payments against it and list them as `guard_mismatch` for review.
 3. Deploy the new contract, set `CIRCLE_GUARD_ADDRESS` or `LOCAL_PAYMENT_GUARD_ADDRESS`, and restart the API and
    the worker.
 4. Withdraw from the old contract with the treasurer key and send the money to the new one. The first kind of contract,

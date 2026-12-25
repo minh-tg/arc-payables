@@ -55,7 +55,9 @@ guard's event for this payment or it does not, so that path needs no window at a
 | `settlement_without_evidence` | blocking | Record claims settled; complete-coverage search finds nothing. | Ledger and chain disagree about whether money moved. Reconcile by hand before any further payment. |
 | `settled_but_recorded_failed` | blocking | Record says FAILED; the guard settled it. | The books say no money moved and it did. Correct the ledger; do not pay again. |
 | `amount_mismatch`, `recipient_mismatch`, `token_mismatch`, `evidence_mismatch`, `payer_mismatch` | blocking | The permit on file is not the permit that was paid. | The decision that was paid is not the decision on file. Treat as an incident. |
-| `guard_mismatch`, `chain_id_mismatch` | blocking | The record belongs to a different deployment or chain. | Reconcile it against the deployment that authorized it. |
+| `guard_mismatch` | review | The payment was made with the contract used before, and it was found there. | Nothing, after a planned change of contracts. Otherwise find out who changed it. |
+| `guard_mismatch` | blocking | The payment was authorized for the contract used before, and it is unclear whether it was paid. | Press **Check or finish payment** on the invoice. It asks that contract. Don't pay it another way before that. |
+| `chain_id_mismatch` | blocking | The record belongs to a different chain. | Reconcile it against the deployment that authorized it. |
 | `malformed_event` | blocking | A log from the guard address cannot be decoded. | Settlement history is not fully accounted for; inspect the raw logs. |
 | `unresolved_uncertainty` | review | Absence within a partial range, or a receipt that could not be read. | Re-run without a range, or resolve from the recorded transaction, the guard's `used()` mapping, or the provider. **Never resend on this evidence alone.** |
 | `provider_resolution_required` | review | A custodial submission is not visible on chain. | Only the provider can resolve its outcome. |

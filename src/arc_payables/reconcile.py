@@ -680,11 +680,17 @@ def reconcile(
             16,
         )
 
+    earlier_payments: dict[str, dict[str, Observation]] = {}
     for record in records:
         payment_id = str(record.get("payment_id") or "")
-        findings.extend(_check_deployment(record, guard, settings.network.chain_id))
-
         group = by_payment_id.get(payment_id, [])
+        deployment = _check_deployment(record, guard, settings.network.chain_id)
+        if not group and any(finding.kind == GUARD_MISMATCH for finding in deployment):
+            # Authorized for the contract used before. That this contract knows nothing about it proves nothing.
+            findings.extend(finding for finding in deployment if finding.kind != GUARD_MISMATCH)
+            findings.extend(_check_earlier_contract(rpc, store, chain_id, record, earlier_payments))
+            continue
+        findings.extend(deployment)
         observed: Observation | None = group[0] if group else None
 
         if observed is None and record.get("transaction_hash"):
@@ -696,19 +702,7 @@ def reconcile(
                 continue
 
         if observed is not None:
-            findings.extend(_compare(record, observed))
-            if str(record["state"]).upper() in FAILED_STATES:
-                findings.append(
-                    Finding(
-                        SETTLED_BUT_RECORDED_FAILED,
-                        BLOCKING,
-                        f"the record says {record['state']} but the guard settled {payment_id} in "
-                        f"{observed.transaction_hash}; the payment moved money that the books say did not happen",
-                        invoice_id=record["invoice_id"],
-                        payment_id=payment_id,
-                        transaction_hash=observed.transaction_hash,
-                    )
-                )
+            findings.extend(_compare_settled(record, observed))
             continue
 
         # Until its permit expires, a payment that is not on the chain can still get there. The chain's own clock
@@ -794,6 +788,70 @@ def reconcile(
 
     ok = not any(finding.severity == BLOCKING for finding in findings)
     return Report(ok=ok, coverage=coverage, findings=findings, observations=len(observations), records=len(records))
+
+
+def _compare_settled(record: dict[str, Any], observed: Observation) -> list[Finding]:
+    """The record against its settlement, including a record that says the payment failed."""
+    findings = _compare(record, observed)
+    if str(record["state"]).upper() in FAILED_STATES:
+        findings.append(
+            Finding(
+                SETTLED_BUT_RECORDED_FAILED,
+                BLOCKING,
+                f"the record says {record['state']} but the guard settled {observed.payment_id} in "
+                f"{observed.transaction_hash}; the payment moved money that the books say did not happen",
+                invoice_id=record["invoice_id"],
+                payment_id=observed.payment_id,
+                transaction_hash=observed.transaction_hash,
+            )
+        )
+    return findings
+
+
+def _check_earlier_contract(
+    rpc: Any, store: Any, chain_id: int, record: dict[str, Any], known: dict[str, dict[str, Observation]]
+) -> list[Finding]:
+    """A payment authorized for the contract used before, checked against that contract.
+
+    Its history as far as it was saved comes first, then the recorded transaction. That history is no longer
+    continued, so a payment missing there is an open question and never proof that nothing was paid.
+    """
+    findings: list[Finding] = []
+    contract = str(record["permit"]["guard_address"])
+    payment_id = str(record.get("payment_id") or "")
+    identity = {"invoice_id": record["invoice_id"], "payment_id": payment_id}
+    if contract not in known:
+        decoded = (_decode_payment_log(log) for log in store.contract_logs(chain_id, contract))
+        known[contract] = {observation.payment_id: observation for observation in decoded if observation}
+    observed = known[contract].get(payment_id)
+    severity = BLOCKING
+    if observed is None and record.get("transaction_hash"):
+        observed, concluded = _observation_from_receipt(rpc, record["transaction_hash"], findings, record, contract)
+        # A node that did not answer is no fault of the record.
+        severity = BLOCKING if concluded else REVIEW
+    if observed is not None:
+        return [
+            *_compare_settled(record, observed),
+            Finding(
+                GUARD_MISMATCH,
+                REVIEW,
+                f"paid by {contract}, the contract used before. The payment was found there",
+                transaction_hash=observed.transaction_hash,
+                **identity,
+            ),
+        ]
+    if _claimed_settled(record) or str(record["state"]).upper() in ATTEMPTED_UNCERTAIN_STATES:
+        findings.append(
+            Finding(
+                GUARD_MISMATCH,
+                severity,
+                f"the record was authorized for {contract}, the contract used before, and this comparison can't tell "
+                "whether it was paid there. Open the payment and press Check or finish payment, which asks that "
+                "contract. Do not pay it another way before that",
+                **identity,
+            )
+        )
+    return findings
 
 
 def _observation_from_receipt(
