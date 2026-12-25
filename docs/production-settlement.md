@@ -4,7 +4,7 @@ This document has two jobs, and they are deliberately kept apart:
 
 1. **What the code does now**: `arc-payables-reconcile` compares every recorded payment with the
    guard's own `PaymentExecuted` log, and reports the disagreements it can prove.
-2. **What engineering cannot assert**: the settlement path is still Arc Testnet only, and a
+2. **What engineering cannot assert**: real payments have only been made on Arc Testnet, and a
    production settlement deployment needs evidence this repository cannot produce — an independent
    review, a staged live validation, and a provider exercise. Those are listed as gates below.
 

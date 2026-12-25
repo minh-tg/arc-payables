@@ -17,7 +17,7 @@ from .backup import backup_status
 from .domain import USDC_SCALE, utcnow
 from .evm import contract_problem
 from .reconcile import unknown_payments
-from .service import BOOKING_MISMATCHES, APWorkflow
+from .service import BOOKING_MISMATCHES, APWorkflow, fee_stays_unknown
 
 STUCK_CONFIRMATION_STATES = {"UNCERTAIN", "PENDING"}
 """A settled payment we have not confirmed. It needs reconciliation, and nothing else will do it."""
@@ -65,7 +65,7 @@ def collect(workflow: APWorkflow, *, now: datetime | None = None) -> dict[str, A
         erp_status = str(payment.get("erp_status") or "NONE")
         erp_statuses[erp_status] = erp_statuses.get(erp_status, 0) + 1
         by_hand = erp_status == "DISABLED" and payment.get("erp_error_code") in BOOKING_MISMATCHES
-        if confirmation == "CONFIRMED" and (erp_status in STUCK_ERP_STATES or by_hand):
+        if confirmation == "CONFIRMED" and (erp_status in STUCK_ERP_STATES or by_hand or fee_stays_unknown(payment)):
             stuck_erp += 1
         if payment.get("fee_units") is not None:
             fee_units_total += int(payment["fee_units"])

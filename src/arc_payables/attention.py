@@ -15,7 +15,7 @@ from typing import Any
 
 from .alerting import gas_is_low
 from .domain import WorkflowState, units_to_usdc
-from .service import BOOKING_MISMATCHES, UNDECIDED_BY_A_PERSON
+from .service import BOOKING_MISMATCHES, UNDECIDED_BY_A_PERSON, fee_stays_unknown
 
 CRITICAL = "critical"
 WARNING = "warning"
@@ -110,10 +110,8 @@ def build_attention(workflow: Any) -> dict[str, Any]:
         }
         if str(payment.get("confirmation_status") or "") in {"UNCERTAIN", "PENDING"}:
             uncertain.append(record)
-        if payment.get("confirmation_status") == "CONFIRMED" and str(payment.get("erp_status") or "") in {
-            "PENDING",
-            "UNKNOWN",
-        }:
+        not_booked = str(payment.get("erp_status") or "") in {"PENDING", "UNKNOWN"}
+        if (payment.get("confirmation_status") == "CONFIRMED" and not_booked) or fee_stays_unknown(payment):
             unrecorded.append(record)
         if payment.get("erp_status") == "DISABLED" and payment.get("erp_error_code") in BOOKING_MISMATCHES:
             by_hand.append(record)
