@@ -99,24 +99,24 @@ def _outcome(payment: dict | None, state: str | None) -> dict[str, Any]:
     }
 
 
-def _paid_units(invoice: Any, payment: dict | None) -> int:
-    """What the payment is about, in USDC units. The invoice can name another amount or currency."""
+def _paid(invoice: Any, payment: dict | None) -> tuple[int, str]:
+    """What was signed for payment, and its currency. The invoice can name another amount or currency."""
     signed = ((payment or {}).get("permit") or {}).get("amount_units")
-    return int(signed) if signed is not None else invoice.amount_units
+    return (int(signed), "USDC") if signed is not None else (invoice.amount_units, invoice.currency.upper())
 
 
 def _row(invoice: Any, state: str, payment: dict | None) -> dict[str, Any]:
     simulated = is_simulated(payment)
     permit = (payment or {}).get("permit") or {}
     transaction_hash = (payment or {}).get("transaction_hash")
-    paid_units = _paid_units(invoice, payment)
+    paid_units, currency = _paid(invoice, payment)
     return {
         "invoice_id": invoice.id,
         "invoice_number": invoice.invoice_number,
         "supplier_id": invoice.supplier_id,
         "amount_units": paid_units,
         "amount_usdc": units_to_usdc(paid_units),
-        "currency": invoice.currency,
+        "currency": currency,
         "recipient": permit.get("recipient"),
         "payer": permit.get("payer"),
         "state": state,
@@ -303,6 +303,7 @@ def payment_report(workflow: Any, reference: str) -> dict[str, Any]:
             "signer_address": getattr(workflow.signer, "address", None),
         }
 
+    paid_units, currency = _paid(invoice, payment)
     fee_units = (payment or {}).get("fee_units")
     ledger = {
         "status": (payment or {}).get("erp_status"),
@@ -322,8 +323,8 @@ def payment_report(workflow: Any, reference: str) -> dict[str, Any]:
         "invoice": detail["invoice"],
         "state": state,
         "settlement": {
-            "amount_usdc": units_to_usdc(_paid_units(invoice, payment)),
-            "currency": detail["invoice"]["currency"],
+            "amount_usdc": units_to_usdc(paid_units),
+            "currency": currency,
             "recipient": authorization.get("recipient"),
             "payer": authorization.get("payer"),
             "transaction_hash": (payment or {}).get("transaction_hash"),

@@ -97,6 +97,7 @@ class Obligation:
             "coverable": self.coverable,
             "reasons": list(self.reasons),
             "discount_value_usdc": units_to_usdc(self.discount_value_units) if self.discount_value_units else None,
+            "discount_percent": self.invoice.discount_percent if self.discount_deadline else None,
             "discount_deadline": self.discount_deadline.isoformat() if self.discount_deadline else None,
             "projected_balance_usdc": (
                 units_to_usdc(self.projected_balance_units) if self.projected_balance_units is not None else None
@@ -156,8 +157,11 @@ class Forecast:
 
 
 def _discount_value(invoice: InvoiceRecord, amount_units: int | None, today: date) -> tuple[int, date | None]:
-    """What paying before the discount deadline is worth, in USDC units."""
-    if amount_units is None or not invoice.discount_percent or not invoice.discount_deadline:
+    """What paying before the discount deadline is worth, in USDC units, and that deadline.
+
+    Without an exchange rate the worth is not known and 0, but the deadline still counts.
+    """
+    if not invoice.discount_percent or not invoice.discount_deadline:
         return 0, None
     try:
         percent = float(invoice.discount_percent)
@@ -165,7 +169,7 @@ def _discount_value(invoice: InvoiceRecord, amount_units: int | None, today: dat
         return 0, None
     if percent <= 0 or invoice.discount_deadline < today:
         return 0, None
-    value = int(round(amount_units * percent / 100))
+    value = int(round((amount_units or 0) * percent / 100))
     return value, invoice.discount_deadline
 
 
@@ -204,7 +208,7 @@ def build_forecast(workflow, *, days: int = DEFAULT_HORIZON_DAYS, today: date | 
             reasons.append("due_today")
         else:
             reasons.append(f"due_in_{(invoice.due_date - today).days}_days")
-        if discount_value:
+        if discount_deadline:
             reasons.append("early_payment_discount_expiring")
         obligations.append(
             Obligation(
@@ -304,7 +308,7 @@ def build_forecast(workflow, *, days: int = DEFAULT_HORIZON_DAYS, today: date | 
         notes.append("The invoices to your customers could not be read, so no money from customers is counted.")
     if inflow_total:
         notes.append(f"{units_to_usdc(inflow_total)} USDC from customers is counted on the days it is expected.")
-    if not any(item.discount_value_units for item in resolved):
+    if not any(item.discount_deadline for item in resolved):
         notes.append("No discounts for paying early in this period.")
 
     return Forecast(

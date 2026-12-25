@@ -14,6 +14,7 @@ from decimal import Decimal
 
 from test_prioritisation import _add_invoice, _workspace
 
+from arc_payables.attention import build_attention
 from arc_payables.currency import MultiCurrencyConverter
 from arc_payables.domain import USDC_SCALE
 from arc_payables.forecast import build_forecast
@@ -101,6 +102,45 @@ def test_an_invoice_without_an_exchange_rate_is_listed_but_in_no_total(tmp_path)
     supplier = supplier_risk_overview(workflow)
     assert sum(item["open_not_counted"] for item in supplier) == 2
     assert sum(Decimal(item["open_amount_usdc"]) for item in supplier) == 100
+
+
+def test_a_discount_without_an_exchange_rate_still_has_its_deadline(tmp_path):
+    _, store, workflow, _ = _workspace(tmp_path, balance_units=300 * USDC_SCALE, reserve=Decimal("0"))
+    _settle_seed(store)
+    euros = _add_invoice(
+        workflow,
+        store,
+        amount=9_000 * USDC_SCALE,
+        due_in_days=5,
+        number="FC-EUR",
+        discount_percent="2.00",
+        discount_in_days=1,
+    )
+    _in_currency(store, euros.id, "EUR")
+
+    forecast = build_forecast(workflow, days=30).to_dict()
+
+    row = next(item for item in forecast["obligations"] if item["invoice_id"] == euros.id)
+    assert (row["discount_value_usdc"], row["discount_percent"]) == (None, "2.00")
+    assert row["discount_deadline"] == (date.today() + timedelta(days=1)).isoformat()
+    assert "early_payment_discount_expiring" in row["reasons"]
+    assert not any("No discounts" in note for note in forecast["notes"])
+
+
+def test_the_attention_total_says_how_many_invoices_it_leaves_out(tmp_path):
+    _, store, workflow, _ = _workspace(tmp_path, balance_units=300 * USDC_SCALE, reserve=Decimal("0"))
+    _settle_seed(store)
+    held = [
+        _add_invoice(workflow, store, amount=units * USDC_SCALE, due_in_days=1, number=number)
+        for units, number in ((100, "FC-USDC"), (9_000, "FC-EUR"))
+    ]
+    _in_currency(store, held[1].id, "EUR")
+    for invoice in held:
+        store.set_state(invoice.id, "HELD", "TEST_STATE_SET")
+
+    item = next(entry for entry in build_attention(workflow)["items"] if entry["code"] == "invoice_held")
+
+    assert (item["count"], item["detail"]["total_usdc"], item["detail"]["not_counted"]) == (2, "100", 1)
 
 
 def test_an_exchange_rate_decides_what_is_due_and_what_the_balance_covers(tmp_path):

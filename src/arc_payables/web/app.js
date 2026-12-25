@@ -242,6 +242,13 @@ export function enoughBadge(forecast) {
   return forecast.not_counted_invoice_ids?.length ? badge('Enough for the invoices counted', 'warn') : badge('Enough for everything due', 'good');
 }
 
+// Says what a total leaves out, or null when it is complete.
+export function notCounted(forecast) {
+  const count = forecast?.not_counted_invoice_ids?.length || 0;
+  if (!count) return null;
+  return count === 1 ? '1 invoice without an exchange rate is not counted.' : `${count} invoices without an exchange rate are not counted.`;
+}
+
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 // A date written 2026-10-22 reads as 22 Oct 2026, so day and month cannot be swapped by a reader.

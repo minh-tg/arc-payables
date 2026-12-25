@@ -339,6 +339,16 @@ def test_the_amount_of_a_payment_is_what_was_paid(runtime):
     assert (report["settlement"]["amount_usdc"], report["invoice"]["amount"]) == ("250", "7")
 
 
+def test_the_currency_of_a_payment_is_the_one_that_was_paid(runtime):
+    _settle(runtime, runtime["legitimate_id"])
+    with closing(sqlite3.connect(runtime["settings"].database_path)) as connection, connection:
+        connection.execute("UPDATE invoices SET data_json=json_set(data_json,'$.currency','EUR')")
+    row = list_payments(runtime["workflow"])["payments"][0]
+    assert (row["amount_units"], row["currency"]) == (250_000_000, "USDC")
+    report = payment_report(runtime["workflow"], runtime["legitimate_id"])
+    assert (report["settlement"]["currency"], report["invoice"]["currency"]) == ("USDC", "EUR")
+
+
 def test_the_transaction_hash_is_not_the_payment_id(runtime):
     """The double used to derive one from the other, which made a lookup bug invisible."""
     _settle(runtime, runtime["legitimate_id"])

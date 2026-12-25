@@ -51,6 +51,7 @@ def build_attention(workflow: Any) -> dict[str, Any]:
 
     by_state: dict[str, list[dict[str, Any]]] = {}
     waiting_units: dict[str, int] = {}
+    without_rate: dict[str, int] = {}
     # Stored as payable or not due yet, but its accepted sanctions match no longer counts. get_invoice says so too.
     withdrawn = set(workflow.invoices_behind_screening_policy())
     for invoice, state in store.list_invoices():
@@ -65,6 +66,7 @@ def build_attention(workflow: Any) -> dict[str, Any]:
             state = WorkflowState.FAILED.value
         owed = workflow.owed_usdc(invoice)
         waiting_units[state] = waiting_units.get(state, 0) + (owed or 0)
+        without_rate[state] = without_rate.get(state, 0) + (owed is None)
         by_state.setdefault(state, []).append(
             {
                 "invoice_id": invoice.id,
@@ -89,6 +91,8 @@ def build_attention(workflow: Any) -> dict[str, Any]:
                 count,
                 invoices=waiting[:MAX_ITEMS],
                 total_usdc=units_to_usdc(waiting_units[state]),
+                # Invoices in a currency without an exchange rate, which the total leaves out.
+                not_counted=without_rate[state],
             )
         )
 

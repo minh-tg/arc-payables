@@ -258,6 +258,16 @@ answers['/plan'].planned_spend_usdc = '0';
 assert.match(await card(), /No open invoices .*Due in 30 days/);
 answers['/plan'].excluded = [{invoice_id: 'held'}];
 assert.match(await card(), /No open invoice can be paid yet .*Due in 30 days/);
+const missing = /2 invoices without an exchange rate are not counted/g;
+for (const shortfall of [false, true]) {
+  const forecast = {due_within_horizon_usdc: '0', reserve_floor_usdc: '0', shortfall, shortfall_date: '2026-10-22', shortfall_usdc: '400'};
+  answers['/forecast?days=30'] = {...forecast, not_counted_invoice_ids: ['a', 'b']};
+  assert.equal((await card()).match(missing)?.length, 2);
+  assert.doesNotMatch(await card(), /Includes invoices on hold|Everything due in the next/);
+  answers['/forecast?days=30'] = {...forecast, not_counted_invoice_ids: []};
+  assert.match(await card(), /Includes invoices on hold/);
+  assert.doesNotMatch(await card(), missing);
+}
 """,
     )
 
