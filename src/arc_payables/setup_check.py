@@ -149,7 +149,7 @@ def _accounting_group(settings: Any) -> Group:
         )
     if settings.accounting_provider == "mock":
         return Group(
-            "Accounting (mock)",
+            "Accounting (simulated)",
             "Example data. Nothing to set up.",
             (Requirement("ACCOUNTING_PROVIDER", "accounting_provider", "Invoices would be read from ERPNext."),),
         )

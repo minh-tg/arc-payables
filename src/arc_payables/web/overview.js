@@ -1,5 +1,5 @@
 // Business questions first; operational detail remains available without dominating the landing page.
-import { api, apiPage, badge, concept, h, logPanel, panel, registerView, sectionHeading, statGrid, table, workerHealth, formatDate, formatPeriod, formatTimestamp, humanizeCode, money } from './app.js';
+import { api, apiPage, badge, concept, h, panel, registerView, sectionHeading, statGrid, table, workerHealth, formatDate, formatPeriod, money } from './app.js';
 import { demoJourney } from './journey.js';
 
 const optional = (path) => api(path).catch(() => null);
@@ -8,10 +8,9 @@ const optional = (path) => api(path).catch(() => null);
 // is the hosted demo, because the text makes a claim about how the process was started.
 export function hostedBanner(deployment) {
   if (!deployment?.hosted) return null;
-  return h('section', { class: 'card finding warning', 'aria-labelledby': 'hosted-demo-title' },
-    h('h2', { id: 'hosted-demo-title' }, 'This is a demo'),
-    h('p', {}, 'Payments and bookings are simulated. No money moves.'),
-    h('p', { class: 'muted' }, 'Everyone uses the same data, and it may reset at any time. ', h('a', { href: '#/setup' }, 'See the setup')),
+  return h('p', { class: 'demo-notice' },
+    h('strong', {}, 'This is a demo. '),
+    'No money moves. Everyone uses the same data, and it may reset at any time.',
   );
 }
 
@@ -30,20 +29,6 @@ function attentionNote(critical, warnings, notes) {
     warnings ? `${warnings} ${warnings === 1 ? 'warning' : 'warnings'}` : null,
     notes ? `${notes} ${notes === 1 ? 'note' : 'notes'}` : null,
   ].filter(Boolean).join(' · ') || 'Nothing to do';
-}
-
-function activityLines(status) {
-  if (!status) return [{ level: 'warn', message: 'The automation status could not be read. Refresh to try again.' }];
-  if (!status.last) return [{ level: 'warn', message: 'The automation has not run yet. You can still pay invoices by hand.' }];
-  const last = status.last;
-  return [
-    { level: 'info', message: `Last run started ${formatTimestamp(last.started_at)}.` },
-    ...(last.detail?.steps || []).map((step) => ({
-      level: step.failed || step.error ? 'error' : 'info',
-      message: `${humanizeCode(step.name)}: ${step.acted} of ${step.examined} done, ${step.skipped || 0} skipped, ${step.failed || 0} failed${step.error ? ` · ${step.error}` : ''}`,
-    })),
-    { level: last.outcome === 'ok' ? 'info' : 'error', message: last.outcome === 'ok' ? 'Run finished.' : last.outcome === 'degraded' ? 'Run finished with problems.' : 'Run stopped early.' },
-  ];
 }
 
 // The limits themselves, on the first screen. A cap of 0 is switched off in the contract, so it is not listed.
@@ -66,6 +51,14 @@ function contractLimits(caps, deployment) {
     text,
     caps?.paused ? [' ', badge('Payments paused', 'bad')] : null,
   );
+}
+
+// The menu shows the last run, but a phone keeps the menu closed. Failed and missing runs are already in the
+// list below, so this is for automation that went quiet. The hosted demo runs it once, on purpose.
+export function quietAutomation(status, deployment) {
+  const health = workerHealth(status);
+  if (deployment?.hosted || health.tone !== 'warn' || (status && !status.last)) return null;
+  return h('p', { class: 'warn-text' }, `Automation: ${health.label}. `, h('a', { href: '#/worker' }, 'See the runs'));
 }
 
 export async function renderOverview(root) {
@@ -100,6 +93,8 @@ export async function renderOverview(root) {
     { label: 'Needs attention', value: String(listed), tone: waiting ? 'warn' : listed ? undefined : 'good', note: attentionNote(attention.critical || 0, attention.warning || 0, notes), icon: 'alert' },
   ]));
   root.append(contractLimits(forecast?.guard_caps_usdc, setup?.deployment));
+  const quiet = quietAutomation(worker, setup?.deployment);
+  if (quiet) root.append(quiet);
   if (!setup) root.append(h('p', { class: 'warn-text', role: 'status' }, 'Could not tell whether payments are real or simulated. Refresh before you pay anything.'));
   const journey = demoJourney(invoices, setup?.deployment, invoiceCount);
   if (journey) root.append(journey);
@@ -123,7 +118,6 @@ export async function renderOverview(root) {
     sectionHeading({ title: 'Needs attention', trailing: h('a', { class: 'btn', href: '#/attention' }, 'Show all') }),
     rows.length ? table(['Priority', 'Problem', 'Invoice', ''], rows) : h('p', { class: 'muted' }, 'Nothing right now.'),
   );
-  const health = workerHealth(worker);
   const coverage = panel('Cash',
     h('p', {}, !forecast ? badge('Unknown', 'warn') : forecast.shortfall ? badge('Not enough for everything due', 'warn') : badge('Enough for everything due', 'good')),
     !forecast
@@ -132,14 +126,8 @@ export async function renderOverview(root) {
       ? h('p', { class: 'guide-note' }, `From ${formatDate(forecast.shortfall_date)}, invoices worth ${money(forecast.shortfall_usdc)} cannot be paid without going below the reserve.`)
       : h('p', { class: 'muted' }, 'Everything due in the next 30 days can be paid, and the reserve stays intact.'),
     h('a', { class: 'btn', href: '#/treasury' }, 'Open cash forecast'),
-    h('div', { class: 'health-summary' }, badge(health.label, health.tone === 'ok' ? 'good' : health.tone), h('a', { href: '#/worker' }, 'Automation')),
   );
   root.append(h('div', { class: 'split' }, exceptions, coverage));
-
-  root.append(h('details', { class: 'card' },
-    h('summary', {}, 'Last automatic run'),
-    logPanel(activityLines(worker)),
-  ));
 }
 
 registerView('overview', renderOverview);

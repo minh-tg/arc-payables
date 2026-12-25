@@ -52,10 +52,6 @@
         --text-xl: 18px;
         --text-2xl: 20px;
         --text-3xl: 24px;
-        /* The activity log is a dark panel in both themes, so its level colours do not change. */
-        --log-info: oklch(75% 0.15 200);
-        --log-warn: oklch(80% 0.15 80);
-        --log-error: oklch(70% 0.15 25);
         --backdrop: rgba(10, 15, 30, 0.55);
         --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
         --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
@@ -102,9 +98,6 @@
         --card-top: var(--surface);
         --card-bottom: var(--surface);
         --timeline-line: #cbd2d9;
-        --log-bg: oklch(15% 0.01 240);
-        --log-fg: oklch(85% 0.01 240);
-        --log-muted: oklch(60% 0.01 240);
         --shadow: 0 8px 24px -12px oklch(30% 0.03 240 / 0.4);
         --neutral-soft: #eef1f4;
         --neutral-ink: #465362;
@@ -145,9 +138,6 @@
         --card-top: var(--surface);
         --card-bottom: var(--surface);
         --timeline-line: #414c59;
-        --log-bg: #0c1113;
-        --log-fg: #cbd5d2;
-        --log-muted: #75837f;
         --shadow: 0 12px 28px -20px rgba(0, 0, 0, 0.95);
         --neutral-soft: #2b333d;
         --neutral-ink: #c3ccd6;
@@ -333,7 +323,6 @@
         .table-wrapper td .badge { max-width: 100%; white-space: normal; }
       }
       .action-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 14px; }
-      .health-summary { margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--border); display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
       .demo-guide { margin-bottom: 20px; }
       .demo-guide > summary { color: var(--accent-ink); font-weight: 600; padding: 8px 0; }
       .demo-guide > .card { padding: 20px; border: 1px solid var(--border); border-radius: var(--radius); }
@@ -348,6 +337,7 @@
       .invoice-summary { margin: 6px 0 20px; }
       .invoice-summary-title { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
       .crumbs { color: var(--muted); font-size: var(--text-md); }
+      .crumbs + .card { margin-top: 16px; }
       /* What has to be fixed, with the button for it on the right. */
       .next-step { display: flex; align-items: center; justify-content: space-between; gap: 12px 24px; }
       .next-step-copy { min-width: 0; }
@@ -446,28 +436,12 @@
 
       .truncate { max-width: 170px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: inline-block; vertical-align: bottom; }
 
-      /* The activity log. Dark in both themes, the way a terminal is, with the level printed as a
-         word so the colour is reinforcement rather than the only signal. */
-      .log-container {
-        background: var(--log-bg); color: var(--log-fg);
-        font-family: var(--font-mono);
-        font-size: var(--text-sm); padding: 14px; border-radius: var(--radius-sm);
-        overflow-y: auto; max-height: 340px;
-      }
-      .log-line { display: grid; grid-template-columns: 68px 58px minmax(0, 1fr); gap: 12px; align-items: baseline; margin-bottom: 4px; }
-      .log-time { color: var(--log-muted); font-variant-numeric: tabular-nums; }
-      .log-level-info { color: var(--log-info); }
-      .log-level-warn { color: var(--log-warn); }
-      .log-level-error { color: var(--log-error); }
-      .log-msg { word-break: break-word; }
-      .log-prompt { color: var(--log-fg); }
-      .log-cursor { color: var(--log-fg); animation: pulse-opacity 1.5s cubic-bezier(0.4, 0, 0.6, 1) infinite; }
-
       /* Guided view. A term carries a dotted underline because that is the oldest signal for "there
          is a definition here", and the popover is one shared element on the document, so it is never
          clipped by the table that raised it. */
       .contract-limits { margin: 14px 0; font-size: var(--text-md); color: var(--muted); }
       .contract-limits strong { color: var(--fg); font-weight: 600; }
+      .demo-notice { margin: 0 0 24px; padding: 10px 14px; border: 1px solid var(--warn); border-radius: var(--radius); background: var(--warn-soft); font-size: var(--text-md); }
       .lede { color: var(--muted); font-size: var(--text-base); max-width: 78ch; margin: 0 0 14px; }
       .lede strong { color: var(--fg); font-weight: 600; }
       .guide-note { color: var(--muted); font-size: var(--text-sm); margin: 8px 0 0; }
@@ -611,7 +585,7 @@
         .responsive-table td { overflow-wrap: anywhere; min-width: 0; }
         button, .btn, summary { min-height: 44px; }
         .action-row .btn, .action-row button { min-height: 44px; }
-        td a, .term, .card > a, .health-summary > a { display: inline-flex; align-items: center; min-height: 44px; }
+        td a, .term, .card > a { display: inline-flex; align-items: center; min-height: 44px; }
         /* In a sentence the padding gives the tap height and the negative margin keeps the line spacing. */
         .lede .term, .stat .term { display: inline-block; min-height: 0; padding: 14px 0; margin: -14px 0; border-bottom: 0; text-decoration: underline dotted; text-underline-offset: 3px; }
         input:not([type='checkbox']) { min-height: 44px; }
@@ -636,6 +610,7 @@
           font-size: var(--text-sm); color: var(--muted); font-weight: 600;
           white-space: normal; overflow: visible; text-overflow: clip;
         }
+        .responsive-table td > .badge:has(+ .badge) { margin: 0 0 6px; }
         .responsive-table tr:last-child td { border-bottom: 1px solid var(--border); }
         .responsive-table tr td:last-child { border-bottom: 0; }
         .responsive-table td:first-child { padding-left: 42%; }
@@ -645,7 +620,6 @@
         dl.facts { grid-template-columns: 1fr; }
         dl.facts dt { border-bottom: none; padding-bottom: 0; }
         dl.facts dd { padding-left: 0; text-align: left; }
-        .log-line { grid-template-columns: 58px 50px minmax(0, 1fr); gap: 8px; }
         .audit-entry { grid-template-columns: 1fr; gap: 4px; }
         .stats { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
       }

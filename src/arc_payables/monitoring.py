@@ -253,6 +253,16 @@ def _outcome(
     )
 
 
+def _screening_is_current(workflow, latest: dict | None, wallet: str | None) -> bool:
+    """Whether the last screening is recent enough and looked at the wallet that is paid today."""
+    checked_at = _parse(latest["checked_at"]) if latest else None
+    if latest is None or checked_at is None:
+        return False
+    interval = timedelta(hours=int(getattr(workflow.settings, "rescreen_interval_hours", 24)))
+    same_wallet = str(latest.get("wallet") or "").lower() == str(wallet or "").lower()
+    return same_wallet and utcnow() - checked_at < interval
+
+
 def supplier_risk_overview(workflow) -> list[dict[str, Any]]:
     """Counterparties with their latest screening, tier, resulting limit and open invoice count."""
     grouped = open_invoices_by_supplier(workflow)
@@ -268,6 +278,9 @@ def supplier_risk_overview(workflow) -> list[dict[str, Any]]:
                 "wallet": getattr(supplier, "approved_wallet", None),
                 "wallet_verified": bool(getattr(supplier, "wallet_verified", False)),
                 "latest_screening": latest,
+                "screening_current": _screening_is_current(
+                    workflow, latest, getattr(supplier, "approved_wallet", None)
+                ),
                 "risk_tier": latest["tier"] if latest else None,
                 "automatic_limit_usdc": (
                     units_to_usdc(effective_limit_units(workflow.settings, status)) if status else None

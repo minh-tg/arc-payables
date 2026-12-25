@@ -110,6 +110,9 @@ class Forecast:
     notes: tuple[str, ...] = field(default_factory=tuple)
     inflows: tuple[ExpectedInflow, ...] = ()
     inflow_total_units: int = 0
+    #: What customers owe after the horizon. Listed, never counted.
+    later_inflows: tuple[ExpectedInflow, ...] = ()
+    inflows_read: bool = True
 
     @property
     def shortfall(self) -> bool:
@@ -130,6 +133,8 @@ class Forecast:
             "uncovered_invoice_ids": list(self.uncovered),
             "obligations": [item.to_dict() for item in self.obligations],
             "inflows": [item.to_dict() for item in self.inflows],
+            "later_inflows": [item.to_dict() for item in self.later_inflows],
+            "inflows_read": self.inflows_read,
             "inflow_within_horizon_usdc": units_to_usdc(self.inflow_total_units),
             "rationale": self.rationale,
             "notes": list(self.notes),
@@ -203,31 +208,36 @@ def build_forecast(workflow, *, days: int = DEFAULT_HORIZON_DAYS, today: date | 
     # Due-date order, with expected inflows added back on their expected date and the same
     # reserve-floor rule the payment plan applies. Inflows never authorize anything; they only
     # move the running balance the coverage walk checks against.
+    # A connector without credentials answers with an empty list instead of an error.
+    inflows_read = bool(getattr(workflow.accounting, "configured", True))
     try:
         receivables = workflow.accounting.list_receivables()
     except Exception:
         receivables = []
+        inflows_read = False
     inflows: list[ExpectedInflow] = []
+    later_inflows: list[ExpectedInflow] = []
     inflow_by_date: dict[date, int] = {}
     inflow_total = 0
     for receivable in receivables:
+        inflow = ExpectedInflow(
+            external_id=receivable.external_id,
+            customer=receivable.customer,
+            reference=receivable.reference,
+            amount_units=receivable.amount_units,
+            expected_date=receivable.expected_date,
+            days_until_expected=(receivable.expected_date - today).days,
+        )
         if receivable.expected_date > horizon_end:
+            later_inflows.append(inflow)
             continue
         inflow_by_date[receivable.expected_date] = (
             inflow_by_date.get(receivable.expected_date, 0) + receivable.amount_units
         )
         inflow_total += receivable.amount_units
-        inflows.append(
-            ExpectedInflow(
-                external_id=receivable.external_id,
-                customer=receivable.customer,
-                reference=receivable.reference,
-                amount_units=receivable.amount_units,
-                expected_date=receivable.expected_date,
-                days_until_expected=(receivable.expected_date - today).days,
-            )
-        )
-    inflows.sort(key=lambda item: (item.expected_date, item.external_id))
+        inflows.append(inflow)
+    for found in (inflows, later_inflows):
+        found.sort(key=lambda item: (item.expected_date, item.external_id))
 
     obligations.sort(key=lambda item: (item.due_date, item.invoice_number))
     running = balance.balance_units
@@ -267,6 +277,8 @@ def build_forecast(workflow, *, days: int = DEFAULT_HORIZON_DAYS, today: date | 
         notes.append(
             f"{units_to_usdc(beyond_horizon)} USDC is due later than {days} days from now and is not included."
         )
+    if not inflows_read:
+        notes.append("The invoices to your customers could not be read, so no money from customers is counted.")
     if inflow_total:
         notes.append(f"{units_to_usdc(inflow_total)} USDC from customers is counted on the days it is expected.")
     if not any(item.discount_value_units for item in resolved):
@@ -280,6 +292,8 @@ def build_forecast(workflow, *, days: int = DEFAULT_HORIZON_DAYS, today: date | 
         obligations=tuple(resolved),
         inflows=tuple(inflows),
         inflow_total_units=inflow_total,
+        later_inflows=tuple(later_inflows),
+        inflows_read=inflows_read,
         due_total_units=due_total,
         coverable_total_units=coverable_total,
         beyond_horizon_units=beyond_horizon,

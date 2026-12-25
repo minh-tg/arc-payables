@@ -341,3 +341,99 @@ assert.equal(text(plainWords('states', 'HELD', true)), 'On hold.');
     assert "plainWords('states', detail.state, detail.payment?.simulated)" in invoice
     assert "plainWords('outcomes', report.outcome.code, settlement.simulated)" in payments
     assert "plainWords('confirmations', settlement.confirmation_status, settlement.simulated)" in payments
+
+
+def test_the_customer_list_is_hidden_only_when_nobody_owes_anything(tmp_path):
+    _run(
+        tmp_path,
+        """
+El.prototype.querySelectorAll = () => [];
+const { customersPanel } = await import('./treasury.js');
+const owed = (external_id, days_until_expected) => ({external_id, days_until_expected, expected_date: '2026-12-30', amount_usdc: '10'});
+assert.equal(customersPanel({inflows_read: true, inflows: [], later_inflows: []}, true), null);
+assert.match(text(customersPanel({inflows_read: false, inflows: [], later_inflows: []}, false)), /could not be read/);
+assert.match(text(customersPanel({inflows_read: true, inflows: [], later_inflows: [owed('LATER', 45)]}, false)), /LATER .*in 45 days/);
+const full = text(customersPanel({inflows_read: true, inflows: [owed('LATE', -5), owed('SOON', 5)], later_inflows: [owed('LATER', 45)]}, false));
+assert.match(full, /LATE .*5 days overdue .*SOON .*in 5 days .*LATER/);
+assert.doesNotMatch(full, /Mark as received/, 'the books decide, not this page');
+""",
+    )
+
+
+def test_the_overview_says_when_the_automation_went_quiet(tmp_path):
+    _run(
+        tmp_path,
+        """
+const { quietAutomation } = await import('./overview.js');
+const run = (minutes, outcome = 'ok') => ({last: {outcome, finished_at: new Date(Date.now() - minutes * 60000).toISOString()}});
+const said = (status, deployment = {}) => { const made = quietAutomation(status, deployment); return made && text(made); };
+assert.match(said(run(1440)), /Last run · 1440m ago/);
+assert.match(said(null), /unavailable/);
+assert.equal(said(run(1)), null);
+assert.equal(said(run(1440), {hosted: true}), null, 'the hosted demo runs it once');
+assert.equal(said({last: null}), null, 'already in the list');
+assert.equal(said(run(1440, 'failed')), null, 'already in the list');
+""",
+    )
+
+
+def test_supplier_screening_is_folded_only_while_every_supplier_is_clear(tmp_path):
+    _run(
+        tmp_path,
+        """
+const { screeningIsClear } = await import('./treasury.js');
+const clear = {risk_tier: 'low', wallet_verified: true, screening_current: true};
+assert.equal(screeningIsClear([]), true);
+assert.equal(screeningIsClear([clear, clear]), true);
+for (const problem of [{risk_tier: 'medium'}, {risk_tier: 'high'}, {risk_tier: null}, {wallet_verified: false}, {screening_current: false}]) {
+  assert.equal(screeningIsClear([clear, {...clear, ...problem}]), false, JSON.stringify(problem));
+}
+""",
+    )
+
+
+def test_a_payment_row_has_one_status_and_opens_its_own_attempt(tmp_path):
+    _run(
+        tmp_path,
+        """
+const { paymentRow } = await import('./payments.js');
+const row = {invoice_id: 'inv-1', payment_id: 'pay/2', invoice_number: 'A-1', supplier_id: 'S', amount_usdc: 5,
+  confirmation_status: 'CONFIRMED', erp_status: 'RECORDED', recipient: '0xwallet', transaction_hash: '0xhash', simulated: false,
+  outcome: {code: 'settled_and_recorded', success: true}};
+const links = (made) => made.children.flatMap((cell) => cell.children).map((node) => node.attributes?.href).filter(Boolean);
+const badges = (made) => made.children.flatMap((cell) => cell.children).filter((node) => String(node.className).startsWith('badge')).length;
+assert.equal(badges(paymentRow(row)), 1);
+assert.deepEqual(links(paymentRow(row)), ['#/invoice/inv-1', '#/payments/pay%2F2']);
+assert.deepEqual(links(paymentRow({...row, payment_id: null})), ['#/invoice/inv-1', '#/payments/inv-1']);
+assert.match(text(paymentRow({...row, simulated: true})), /Simulated/, 'a simulated payment must not look real');
+assert.doesNotMatch(text(paymentRow(row)), /Simulated|later attempt/);
+assert.match(text(paymentRow({...row, replaced: true, outcome: {code: 'failed'}})), /later attempt/);
+""",
+    )
+
+
+def test_setup_folds_example_values_only_in_the_demo(tmp_path):
+    _run(
+        tmp_path,
+        """
+globalThis.document.getElementById = () => null;
+globalThis.document.body = new El('body');
+El.prototype.querySelectorAll = () => [];
+let mode = 'demo';
+const group = (name, state, value, complete = true) => ({name, summary: '', complete, requirements: [{env: name, state, value, breaks: ''}]});
+globalThis.fetch = async () => ({ok: true, status: 200, headers: {get: () => null}, text: async () => JSON.stringify({
+  ready: true, missing: [], demo_defaults: [], guard: {}, deployment: {mode},
+  groups: [group('LIMIT', 'demo_default', 1000), group('UNUSED', 'off', null), group('FINE', 'set', 3), group('STAND_IN', 'set', 'mock'), group('GONE', 'missing', null, false)],
+}), json: async () => ({})});
+const { renderSetup } = await import('./setup.js');
+const open = async () => {
+  const root = new El('main');
+  await renderSetup(root);
+  return root.children.filter((node) => node.tag === 'section').map((node) => text(node)).filter((said) => /Without it/.test(said))
+    .map((said) => said.match(/LIMIT|UNUSED|FINE|STAND_IN|GONE/)[0]);
+};
+assert.deepEqual(await open(), ['GONE']);
+mode = 'testnet';
+assert.deepEqual(await open(), ['LIMIT', 'UNUSED', 'STAND_IN', 'GONE']);
+""",
+    )

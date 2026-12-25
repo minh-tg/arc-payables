@@ -48,17 +48,9 @@ const { hostedBanner } = await import('./overview.js');
 assert.equal(hostedBanner(null), null);
 assert.equal(hostedBanner({hosted: false, mode: 'demo'}), null);
 const banner = hostedBanner({hosted: true, mode: 'demo'});
-assert.equal(banner.tag, 'section');
-assert.equal(banner.className, 'card finding warning');
-assert.equal(banner.attributes['aria-labelledby'], 'hosted-demo-title');
-assert.equal(banner.children.length, 3);
-assert.equal(banner.children[0].tag, 'h2');
-assert.equal(banner.children[0].attributes.id, 'hosted-demo-title');
-assert.equal(banner.children[0].children[0].text, 'This is a demo');
-assert.match(banner.children[1].children[0].text, /No money moves/);
-assert.equal(banner.children[2].children[0].text, 'Everyone uses the same data, and it may reset at any time. ');
-assert.equal(banner.children[2].children[1].tag, 'a');
-assert.equal(banner.children[2].children[1].attributes.href, '#/setup');
+assert.equal(banner.tag, 'p', 'one line, the header says it on every page');
+const said = banner.children.map((child) => child.text ?? child.children[0].text).join('');
+assert.equal(said, 'This is a demo. No money moves. Everyone uses the same data, and it may reset at any time.');
 """)
     result = subprocess.run([NODE, str(runner)], capture_output=True, text=True, timeout=30)
     assert result.returncode == 0, result.stderr

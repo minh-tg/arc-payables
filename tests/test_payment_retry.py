@@ -308,6 +308,8 @@ def test_a_replaced_attempt_can_be_opened_and_verified_by_its_payment_id(runtime
     assert report.json()["reference"]["matched_by"] == "payment_id"
     assert report.json()["state"] == WorkflowState.FAILED.value
     assert report.json()["outcome"]["code"] == "failed"
+    assert report.json()["replaced"] is True
+    assert runtime["client"].get(f"/payments/{invoice_id}").json()["replaced"] is False
     assert verified.status_code == 200
 
 

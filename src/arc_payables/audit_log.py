@@ -236,6 +236,8 @@ def payment_report(workflow: Any, reference: str) -> dict[str, Any]:
     """Everything recorded about one payment, in the order a reviewer asks for it."""
     invoice, state, payment, matched_by = _match(workflow, reference)
     simulated = is_simulated(payment)
+    current = workflow.store.get_payment(invoice.id)
+    replaced = bool(payment and current and payment.get("payment_id") != current.get("payment_id"))
     detail = workflow.get_invoice(invoice.id)
     events = workflow.store.events(invoice.id)
     audit = workflow.store.verify_audit_chain()
@@ -285,6 +287,7 @@ def payment_report(workflow: Any, reference: str) -> dict[str, Any]:
     return {
         "reference": {"matched_by": matched_by, "value": reference},
         "outcome": _outcome(payment, state),
+        "replaced": replaced,
         "invoice": detail["invoice"],
         "state": state,
         "settlement": {
