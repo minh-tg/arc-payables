@@ -177,6 +177,8 @@ jobs:
         run: forge lint
       - name: Prove invariant checks detect broken controls
         run: python3 script/check-guard-invariant-mutations.py
+      - name: Break every rule of the vault and expect a failing test
+        run: python3 script/check-vault-mutations.py
 
   image:
     name: Container image
