@@ -107,6 +107,7 @@ a release renames that section to the new version.
 
 ### Fixed
 
+- The service did not start with an unchanged copy of `.env.example`, because two empty lines in it could not be read.
 - The database file could be read by every user of the machine.
 - **Compare now** and `arc-payables-reconcile` looked at the newest 28 hours only, so an older payment without a
   record was never found. They now cover everything since the contract was created. The worker reads on with every
