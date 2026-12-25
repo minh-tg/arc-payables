@@ -9,12 +9,14 @@ import time
 import httpx
 import pytest
 from eth_account import Account
+from fastapi.testclient import TestClient
 
 from arc_payables.alerting import evaluate_alerts
+from arc_payables.api import create_app
 from arc_payables.attention import build_attention
 from arc_payables.circle_adapter import CircleAdapterError, CircleDeveloperControlledWalletProvider
 from arc_payables.domain import ARC_TESTNET_CHAIN_ID, ARC_TESTNET_USDC, USDC_SCALE, PaymentPermit, PaymentStatus
-from arc_payables.evm import encode_permit_call, selector
+from arc_payables.evm import OLD_CONTRACT, TREASURER_IS_THE_WALLET, encode_permit_call, selector
 from arc_payables.fake_circle import (
     DEFAULT_ENTITY_SECRET,
     DEFAULT_POLICY_KEY,
@@ -25,6 +27,7 @@ from arc_payables.fake_circle import (
 )
 from arc_payables.local_payment import LocalKeyPaymentProvider, LocalPaymentError
 from arc_payables.metrics import collect, render
+from arc_payables.mock_adapters import MockPaymentProvider
 from arc_payables.security import EIP712PermitSigner
 from arc_payables.settings import Settings
 
@@ -270,3 +273,40 @@ def test_the_answer_of_the_test_node_is_a_revert(chain):
         "params": [{"to": chain.guard_address, "data": data}, "latest"],
     }
     assert "revert" in json.dumps(httpx.post(chain.url, json=body).json()["error"]).lower()
+
+
+@pytest.mark.parametrize(
+    ("raised", "shown"),
+    [
+        (CircleAdapterError(OLD_CONTRACT), "old kind"),
+        (LocalPaymentError(TREASURER_IS_THE_WALLET), "another treasurer"),
+        (LocalPaymentError("no answer from https://node.example/v2/secret-token"), "Try again"),
+    ],
+)
+def test_the_console_says_why_nothing_can_be_paid(tmp_path, monkeypatch, raised, shown):
+    """After an update the old contract is still configured. The first page must open and name the reason."""
+
+    def refused(self):
+        raise raised
+
+    monkeypatch.setattr(MockPaymentProvider, "get_balance", refused)
+    settings = Settings(_env_file=None, database_path=tmp_path / "console.sqlite3")
+    with TestClient(create_app(settings=settings), raise_server_exceptions=False) as client:
+        assert client.post("/demo/start").status_code == 200
+        for path in ("/forecast", "/plan"):
+            answer = client.get(path)
+            assert answer.status_code == 503, path
+            assert answer.json()["error"]["code"] == "payment_provider_unavailable"
+            assert shown in answer.json()["error"]["message"] and "secret-token" not in answer.text
+        checked = client.post("/invoices/demo-invoice-legitimate/evaluate")
+        assert checked.status_code == 503 and "secret-token" not in checked.text
+        attention = client.get("/attention").json()
+    assert attention["treasury_usdc"] is None, "an unknown balance is not a balance of 0"
+    items = {item["code"]: item for item in attention["items"]}
+    if shown == "Try again":
+        assert "treasury_unreadable" in items and "wrong_contract" not in items
+    else:
+        reason = str(raised).split(". ")[0]
+        assert items["wrong_contract"]["severity"] == "critical"
+        assert items["wrong_contract"]["summary"] == f"Nothing can be paid: {reason}."
+        assert "treasury_unreadable" not in items

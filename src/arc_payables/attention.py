@@ -157,7 +157,11 @@ def build_attention(workflow: Any) -> dict[str, Any]:
                 reserve_usdc=snapshot["reserve_usdc"],
             )
         )
-    if not snapshot["treasury_available"]:
+    if snapshot["contract_problem"]:
+        # What is wrong. The steps out of it are in the explanation of this code.
+        reason = snapshot["contract_problem"].split(". ")[0]
+        items.append(_item("wrong_contract", CRITICAL, f"Nothing can be paid: {reason}.", 1))
+    elif not snapshot["treasury_available"]:
         items.append(_item("treasury_unreadable", WARNING, "The balance could not be read.", 1))
     if snapshot["payments_stop"]:
         items.append(_item("payments_stopped", WARNING, "All payments are stopped.", 1))
@@ -222,6 +226,6 @@ def build_attention(workflow: Any) -> dict[str, Any]:
         "warning": sum(1 for item in items if item["severity"] == WARNING),
         "items": items,
         "alerts": alerts,
-        "treasury_usdc": snapshot["treasury_usdc"],
+        "treasury_usdc": snapshot["treasury_usdc"] if snapshot["treasury_available"] else None,
         "audit_entries": snapshot["audit_entries"],
     }

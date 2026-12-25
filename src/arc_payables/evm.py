@@ -18,6 +18,11 @@ TREASURER_IS_THE_WALLET = (
 )
 
 
+def contract_problem(error: Exception) -> str | None:
+    """What is wrong with the configured contract, if that is why the provider refused. Other errors stay in the log."""
+    return next((text for text in (OLD_CONTRACT, TREASURER_IS_THE_WALLET) if text in str(error)), None)
+
+
 def selector(signature: str) -> bytes:
     return keccak(text=signature)[:4]
 

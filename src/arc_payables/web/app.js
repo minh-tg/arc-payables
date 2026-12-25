@@ -541,6 +541,7 @@ const HUMAN_TERMS = {
   range_truncated: 'Not everything read yet',
   backup_overdue: 'No recent backup',
   wallet_gas_low: 'Little money left for gas',
+  wrong_contract: 'Wrong payment contract',
   guard_paused: 'Payment contract is paused',
   pending_settlement: 'An earlier payment is still open',
   replan_limit_reached: 'Too much changed during this run',

@@ -15,6 +15,7 @@ from typing import Any
 
 from .backup import backup_status
 from .domain import USDC_SCALE, utcnow
+from .evm import contract_problem
 from .reconcile import unknown_payments
 from .service import APWorkflow
 
@@ -76,11 +77,12 @@ def collect(workflow: APWorkflow, *, now: datetime | None = None) -> dict[str, A
 
     # Treasury and the contract's own budgets, when the provider can report them.
     balance_units: int | None = None
+    contract_wrong: str | None = None
     guard: dict[str, int] | None = None
     try:
         balance_units = workflow.payment_provider.get_balance().balance_units
-    except Exception:
-        balance_units = None
+    except Exception as exc:
+        contract_wrong = contract_problem(exc)
     if hasattr(workflow.payment_provider, "guard_limits"):
         try:
             guard = workflow.payment_provider.guard_limits()
@@ -128,6 +130,7 @@ def collect(workflow: APWorkflow, *, now: datetime | None = None) -> dict[str, A
         "payment_fee_usdc_total": _usdc(fee_units_total),
         "treasury_usdc": _usdc(balance_units),
         "treasury_available": balance_units is not None,
+        "contract_problem": contract_wrong,
         "reserve_usdc": float(workflow.settings.min_reserve_usdc),
         "reserve_headroom_usdc": (_usdc(balance_units) - float(workflow.settings.min_reserve_usdc))
         if balance_units is not None

@@ -209,6 +209,10 @@ ATTENTION: dict[str, dict[str, Any]] = {
     "reserve_breached": _row(
         "The balance is below the reserve.", "Send money to the payment contract, or lower the reserve in the settings."
     ),
+    "wrong_contract": _row(
+        "The app is connected to a payment contract it cannot use.",
+        "Follow the steps in docs/operations.md under Changing to another payment contract.",
+    ),
     "treasury_unreadable": _row("The balance could not be read.", "Check the connection to the payment provider."),
     "wallet_gas_low": _row(
         "The paying wallet is almost out of money for gas.",
