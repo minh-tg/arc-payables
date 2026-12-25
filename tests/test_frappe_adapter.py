@@ -1282,6 +1282,34 @@ def test_a_bill_corrected_twice_still_finds_its_invoice(runtime):
 
 
 def test_bills_that_name_each_other_do_not_loop(runtime):
+def test_the_fee_entry_names_what_the_supplier_got(monkeypatch):
+    """The invoice can name another amount by now, when a person booked the payment by hand."""
+    connector = FrappeAccountingConnector(_settings())
+    settlement = Settlement(
+        payment_id="p",
+        transaction_hash="0x" + "ab" * 32,
+        chain_id=5042002,
+        amount_units=100 * USDC_SCALE,
+        fee_units=10_000,
+        settled_on=date(2026, 12, 1),
+        settled_at=None,
+        simulated=False,
+    )
+    posted = []
+    monkeypatch.setattr(connector, "find_fee_expense", lambda _reference: None)
+    monkeypatch.setattr(connector, "_verify_account_mapping", lambda *_: None)
+    monkeypatch.setattr(connector, "_currency_smallest_unit", lambda _currency: Decimal("0.01"))
+    monkeypatch.setattr(connector, "_account_currency", lambda _account: "USD")
+    monkeypatch.setattr(connector, "_submit_document", lambda *_: None)
+    monkeypatch.setattr(
+        connector, "_request", lambda *_a, json_body=None, **_k: posted.append(json_body) or {"data": {"name": "JV-1"}}
+    )
+
+    connector.record_fee(_invoice(amount_units=120 * USDC_SCALE), settlement)
+
+    assert "exactly 100" in str(posted[0]) and "120" not in str(posted[0])
+
+
     from arc_payables.service import WorkflowError
 
     workflow = runtime["workflow"]

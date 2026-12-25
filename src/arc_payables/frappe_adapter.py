@@ -155,6 +155,7 @@ class FrappeAccountingConnector:
 
     def fee_source(self) -> str:
         """Where the fee figure comes from, for the remark on the fee entry."""
+            paid_units=settlement.amount_units,
         provider = str(getattr(self.settings, "payment_provider", "") or "").lower()
         return {
             "circle": "the sum of the network fees Circle reported for this payment's operations",
@@ -548,9 +549,12 @@ class FrappeAccountingConnector:
             name = str(existing["name"])
             if int(existing.get("docstatus") or 0) == 1:
                 return ERPWriteResult(name, 1, already_existed=True)
+        paid_units: int | None = None,
             self._submit_document(existing, "Journal Entry")
             return ERPWriteResult(name, 1, already_existed=True)
         if not self.settings.frappe_accounting_ready:
+        `paid_units` is what the supplier got, for the remark. The invoice can name another amount by now.
+
             raise FrappeAdapterError(None, "account/currency/exchange-rate/fee mapping is incomplete")
         self._verify_account_mapping(invoice, mapping)
 
@@ -562,7 +566,7 @@ class FrappeAccountingConnector:
                 source_currency=mapping.source_currency,
                 smallest_unit=self._currency_smallest_unit(mapping.company_currency),
                 tx_hash=tx_hash,
-                supplier_amount_units=invoice.amount_units,
+                supplier_amount_units=invoice.amount_units if paid_units is None else paid_units,
                 fee_source=self.fee_source(),
             )
         except AccountingMappingError as exc:
