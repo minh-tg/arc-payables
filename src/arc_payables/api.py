@@ -202,6 +202,19 @@ class ApprovalInput(StrictModel):
     approved: bool
     note: str = Field(min_length=1, max_length=1000)
     acknowledged_checks: list[str] = Field(default_factory=list, max_length=30)
+    review_hash: str | None = Field(
+        default=None,
+        max_length=66,
+        description="`decision.review_hash` of the result you looked at. If the invoice, the supplier, the wallet or "
+        "the screening changed since, the answer is 409 `result_changed` and nothing is approved. Without it, the "
+        "approval counts for the newest result, whatever that is.",
+    )
+    evidence_hash: str | None = Field(
+        default=None,
+        max_length=66,
+        description="`decision.evidence_hash` of the result you looked at. Like `review_hash`, but a changed balance "
+        "counts too. Send it when you accept `cash_reserve`.",
+    )
 
 
 class ReopenInput(StrictModel):

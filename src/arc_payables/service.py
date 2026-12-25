@@ -733,10 +733,27 @@ class APWorkflow:
             else 1,
         )
 
+    @staticmethod
+    def _refuse_another_result(decision: dict[str, Any] | None, **seen: str | None) -> None:
+        """Refuse a request about a result that is no longer the stored one.
+
+        The worker or someone else can run the checks while a person still looks at the old result. `seen` holds the
+        hashes of what that person saw. A caller that sends none acts on the newest result.
+        """
+        if any(value is not None and (decision or {}).get(name) != value for name, value in seen.items()):
+            raise WorkflowError(
+                409,
+                "result_changed",
+                "Something changed on this invoice since you looked at it. Look at the new result first, then decide.",
+            )
+
     def approve(self, invoice_id: str, approval: dict[str, Any]) -> dict[str, Any]:
         invoice = self._invoice_or_404(invoice_id)
         position = self.store.review_position(invoice_id)
         decision = self._effective_decision(self.store.get_decision(invoice_id), self.store.get_payment(invoice_id))
+        self._refuse_another_result(
+            decision, review_hash=approval.get("review_hash"), evidence_hash=approval.get("evidence_hash")
+        )
         if not decision or decision.get("action") != DecisionAction.ESCALATE.value:
             raise WorkflowError(409, "not_escalated", "This invoice does not need a reviewer.")
         # By the settings in force now: a decision stored before screening was tightened still marks its

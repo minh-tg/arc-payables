@@ -155,6 +155,13 @@ a release renames that section to the new version.
   the number of your entry there (or send it to `POST /invoices/{id}/payment/booked-by-hand`), and the app books the
   network fee and closes the case. It doesn't look the entry up. For payments authorized before this update, only the
   amount is compared.
+  books nothing in that case. **Needs attention** lists the payment, and the invoice says what to book by hand. For
+  payments authorized before this update, only the amount is compared.
+- An approval could count for a result the reviewer never saw. If the checks ran again while the page was open, for
+  example after the supplier's wallet changed, the approval went to the new wallet. The page now sends which result it
+  showed. If there is a newer one, nothing is approved, and the page shows the new result and says so. Scripts can send
+  `review_hash` or `evidence_hash` from the decision to `POST /invoices/{id}/approval` and get 409 `result_changed`.
+  Both are optional, and without them an approval works as before.
 - The Overview ended in "Internal Server Error" when the balance could not be read. It opens now, and **Needs attention**
   names the reason if the payment contract is the wrong one.
 - After a change to another payment contract, a payment still open on the old one was looked up on the new one and
