@@ -179,6 +179,10 @@ class InvoiceIsPaid(ValueError):
     """The money for this invoice has moved, so the result it was paid on must stay."""
 
 
+class InvoiceHasPayment(ValueError):
+    """The invoice has a payment that went out or still can, so its amount and its bill must stay."""
+
+
 class DuplicateInvoiceNumber(ValueError):
     """Raised when a supplier invoice number is already used by another invoice."""
 
@@ -699,19 +703,29 @@ class SQLiteEvidenceStore:
         payload: dict | None = None,
         *,
         unless_rejected: bool = False,
+        unless_payment: bool = False,
     ) -> None:
         """Replace an invoice's stored data, keeping its state and appending an audit event.
 
         Used when linking a captured invoice to an ERPNext payable, where the payable fields
         become those of the accounting record. The decision is left stale on purpose so the
         caller must re-evaluate against the adopted evidence. `unless_rejected` refuses the write while a
-        reviewer's rejection stands, so the invoice stays the one the reviewer judged.
+        reviewer's rejection stands, so the invoice stays the one the reviewer judged. `unless_payment` refuses it
+        while there is a payment that did not fail, so the invoice stays the one that was paid.
         """
         with self._connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
             try:
                 if unless_rejected and self._rejection_stands(connection, invoice.id):
                     raise InvoiceMovedOn("A reviewer rejected the invoice")
+                if (
+                    unless_payment
+                    and connection.execute(
+                        "SELECT 1 FROM payments WHERE invoice_id=? AND state != ?",
+                        (invoice.id, WorkflowState.FAILED.value),
+                    ).fetchone()
+                ):
+                    raise InvoiceHasPayment("The invoice already has a payment")
                 connection.execute(
                     "UPDATE invoices SET supplier_id=?, invoice_number=?, data_json=?, updated_at=? WHERE id=?",
                     (

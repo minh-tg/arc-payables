@@ -50,6 +50,7 @@ from .screening import FixtureScreeningProvider, ScreeningResult
 from .settings import Settings
 from .store import (
     DuplicateInvoiceNumber,
+    InvoiceHasPayment,
     InvoiceIsPaid,
     InvoiceMovedOn,
     PaymentAlreadySettled,
@@ -857,6 +858,12 @@ class APWorkflow:
         found = (getattr(provider, "wallet_address", None), getattr(provider, "guard_address", None))
         return frozenset(address.lower() for address in (*found, self.settings.network.usdc) if address)
 
+    @staticmethod
+    def _linked_too_late() -> WorkflowError:
+        return WorkflowError(
+            409, "invoice_already_settled", "This invoice already has a payment and cannot be linked to another bill."
+        )
+
     def link_to_purchase_invoice(
         self, invoice_id: str, purchase_invoice_id: str, reviewer: str, *, adopt_payee: bool = False
     ) -> dict[str, Any]:
@@ -879,11 +886,7 @@ class APWorkflow:
         existing_payment = self.store.get_payment(invoice_id)
         if existing_payment and existing_payment.get("state") != WorkflowState.FAILED.value:
             # A failed payment leaves the invoice owed, and correcting its link is part of fixing it.
-            raise WorkflowError(
-                409,
-                "invoice_already_settled",
-                "This invoice already has a payment and cannot be linked to another bill.",
-            )
+            raise self._linked_too_late()
         if existing_payment and purchase_invoice_id != invoice.purchase_invoice_id:
             # Until its permit is dead, the failed payment can still pay the bill it was made for. That bill would be free
             # to be imported again after the link, and could then be paid twice.
@@ -995,9 +998,13 @@ class APWorkflow:
                     **({"corrects": list(evidence.corrects_invoice_ids)} if evidence.corrects_invoice_ids else {}),
                 },
                 unless_rejected=True,
+                unless_payment=True,
             )
         except InvoiceMovedOn as exc:
             raise self._rejected_error() from exc
+        except InvoiceHasPayment as exc:
+            # It was paid while the bill was being read.
+            raise self._linked_too_late() from exc
         except DuplicateInvoiceNumber as exc:
             raise WorkflowError(
                 409,
