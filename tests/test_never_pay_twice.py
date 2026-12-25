@@ -17,7 +17,7 @@ import test_local_payment
 from test_circle_executor import SUPPLIER
 
 from arc_payables import service
-from arc_payables.domain import USDC_SCALE, PaymentPermit, WorkflowState
+from arc_payables.domain import USDC_SCALE, PaymentPermit, PaymentStatus, PaymentSubmission, WorkflowState
 from arc_payables.fake_circle import DEFAULT_POLICY_KEY, SINGLE_EPOCH_LENGTH, AnvilChain, FakeCircleApi
 from arc_payables.security import EIP712PermitSigner
 from arc_payables.service import WorkflowError
@@ -148,6 +148,7 @@ def test_a_status_that_stays_unreadable_keeps_the_payment_open_until_it_is_known
     # With a local key the contract's own log can still name the transaction that paid.
     assert case.pay() == (PAID if case.name == "local" else WorkflowState.SUBMITTED.value)
     assert case.look() != FAILED
+    assert case.store.get_payment(case.invoice_id)["fee_units"] is None, "an unknown fee is not a fee of zero"
     case.on_request = lambda what, send: send()
     assert case.look() == PAID
     assert (case.paid(), case.sent) == (1, 1)
@@ -296,3 +297,80 @@ def test_an_old_payment_is_found_in_the_blocks_before_its_expiry(local, monkeypa
     local.provider.lookback = 400
     assert local.provider._find_payment_transaction(permit) == stored["transaction_hash"]
     assert local.provider._find_payment_transaction(replace(permit, payment_id="0x" + "ef" * 32)) is None
+
+
+def test_a_refusal_to_send_again_waits_for_the_first_transaction(local, monkeypatch):
+    local.chain.rpc("evm_setAutomine", [False])
+
+    def lost(what, send):
+        answer = send()
+        if what == "send":
+            raise httpx.ReadTimeout("lost")
+        return answer
+
+    local.on_request = lost
+    assert local.pay() == OPEN
+    monkeypatch.setattr(local.provider, "guard_precondition_failure", lambda _permit: "GUARD_PAUSED")
+    assert local.look() == OPEN
+    assert local.store.get_payment(local.invoice_id)["failure_code"] == "GUARD_PAUSED"
+    local.chain.rpc("evm_mine", [])
+    assert local.look() == PAID
+    assert (local.paid(), local.sent) == (1, 1)
+
+
+def test_the_blockchains_clock_gets_a_margin_too(case, monkeypatch):
+    """The next question can go to a node that is a few blocks behind the one that named the time."""
+
+    def never_arrives(what, send):
+        if what == "send":
+            raise httpx.ReadTimeout("lost")
+        return send()
+
+    case.on_request = never_arrives
+    assert case.pay() == OPEN
+    expiry = case.store.get_payment(case.invoice_id)["permit"]["expiry"]
+    margin = case.workflow.settings.permit_expiry_margin_seconds
+    case.later(monkeypatch, 1_000)
+    monkeypatch.setattr(case.provider, "chain_time", lambda: expiry + margin - 1)
+    assert case.look() == OPEN
+    monkeypatch.setattr(case.provider, "chain_time", lambda: expiry + margin)
+    assert case.look() == FAILED
+    assert case.paid() == 0
+
+
+def test_the_known_transaction_stays_on_record_when_the_log_does_not_name_it(local, monkeypatch):
+    monkeypatch.setattr(local.provider, "receipt_timeout", 0.2)
+    monkeypatch.setattr(local.provider, "_search_payment", lambda *_: None)
+    local.on_request = lambda what, send: httpx.Response(502) if what == "status" else send()
+    assert local.pay() == OPEN
+    assert local.look() == OPEN
+    assert local.store.get_payment(local.invoice_id)["provider_transaction_id"]
+    local.on_request = lambda what, send: send()
+    assert local.look() == PAID
+    assert (local.paid(), local.sent) == (1, 1)
+
+
+@pytest.mark.parametrize("ending", ["an error", "a refusal"])
+def test_a_slow_request_that_sent_nothing_does_not_judge_what_another_one_sent(case, monkeypatch, ending):
+    monkeypatch.setattr(service, "SENDING_SECONDS", 0)
+    monkeypatch.setattr(case.provider, "receipt_timeout", 0.2, raising=False)
+    monkeypatch.setattr(case.provider, "_search_payment", lambda *_: None, raising=False)
+    monkeypatch.setattr(case.provider.settings, "circle_confirmation_timeout_seconds", 0.2)
+    case.on_request = lambda what, send: httpx.Response(502, json={}) if what == "status" else send()
+    real, others = case.provider.submit_authorized, []
+
+    class RefusedError(RuntimeError):
+        uncertain = False
+
+    def slow(payment, **kwargs):
+        monkeypatch.setattr(case.provider, "submit_authorized", real)
+        others.append(case.pay())
+        if ending == "an error":
+            raise RefusedError
+        return PaymentSubmission(PaymentStatus.FAILED, failure_code="INSUFFICIENT_USDC_BALANCE")
+
+    monkeypatch.setattr(case.provider, "submit_authorized", slow)
+    assert case.pay() == others[0] != FAILED
+    case.on_request = lambda what, send: send()
+    assert case.look() == PAID
+    assert (case.paid(), case.sent) == (1, 1)

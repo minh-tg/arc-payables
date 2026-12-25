@@ -1120,7 +1120,15 @@ class APWorkflow:
         return self._resume_payment(invoice, payment)
 
     def _update_payment(
-        self, invoice_id: str, payment: dict, updates: dict, state: str, event_type: str, payload: dict | None = None
+        self,
+        invoice_id: str,
+        payment: dict,
+        updates: dict,
+        state: str,
+        event_type: str,
+        payload: dict | None = None,
+        *,
+        unchanged_since: dict | None = None,
     ) -> None:
         """Write to the invoice's payment only while it is still the attempt this answer is about.
 
@@ -1136,6 +1144,7 @@ class APWorkflow:
             event_type,
             payload,
             expected_payment_id=payment["payment_id"],
+            unchanged_since=unchanged_since,
             keep_settled=True,
         )
 
@@ -1194,9 +1203,12 @@ class APWorkflow:
         )
 
     def _expired_on_chain(self, expiry: int) -> bool:
-        """Whether the contract refuses the permit from now on. It goes by the time of the block, not by our clock."""
+        """Whether the contract refuses the permit from now on. It goes by the time of the block, not by our clock.
+
+        With the same margin as for our clock, because the next question can go to a node that is a few blocks behind.
+        """
         chain_time = getattr(self.payment_provider, "chain_time", None)
-        return chain_time is None or chain_time() >= expiry
+        return chain_time is None or chain_time() >= expiry + self.settings.permit_expiry_margin_seconds
 
     def _resume_payment(self, invoice: InvoiceRecord, payment: dict) -> dict[str, Any]:
         state = payment.get("state")
@@ -1497,6 +1509,10 @@ class APWorkflow:
                 {"stage": stage, "provider_transaction_id": provider_tx_id},
             )
 
+        def overtaken() -> tuple[type[Exception], ...]:
+            """What a request that sent nothing ignores: another one moved the payment on, and its answer stands."""
+            return () if sent else (PaymentAttemptChanged,)
+
         if not self._may_send():
             return self._hold_while_stopped(invoice, payment)
         try:
@@ -1508,17 +1524,19 @@ class APWorkflow:
             # nothing: the payment stays open until the provider or the blockchain names its outcome.
             uncertain = sent or not first or getattr(exc, "uncertain", True)
             state = WorkflowState.NEEDS_RECONCILIATION if uncertain else WorkflowState.FAILED
-            self._update_payment(
-                invoice.id,
-                payment,
-                {
-                    "confirmation_status": "UNCERTAIN" if state == WorkflowState.NEEDS_RECONCILIATION else "FAILED",
-                    "failure_code": getattr(exc, "code", type(exc).__name__),
-                },
-                state.value,
-                "PAYMENT_SUBMISSION_ERROR",
-                {"error_type": type(exc).__name__, "uncertain": state == WorkflowState.NEEDS_RECONCILIATION},
-            )
+            with contextlib.suppress(*overtaken()):
+                self._update_payment(
+                    invoice.id,
+                    payment,
+                    {
+                        "confirmation_status": "UNCERTAIN" if state == WorkflowState.NEEDS_RECONCILIATION else "FAILED",
+                        "failure_code": getattr(exc, "code", type(exc).__name__),
+                    },
+                    state.value,
+                    "PAYMENT_SUBMISSION_ERROR",
+                    {"error_type": type(exc).__name__, "uncertain": state == WorkflowState.NEEDS_RECONCILIATION},
+                    unchanged_since=None if sent else payment,
+                )
             return self.get_invoice(invoice.id)
         if result.status == PaymentStatus.NOT_FOUND and result.failure_code == PAYMENTS_STOPPED:
             return self._hold_while_stopped(invoice, payment, result)
@@ -1543,24 +1561,30 @@ class APWorkflow:
                 "PAYMENT_CONFIRMATION_PENDING",
                 {"provider_transaction_id": result.provider_transaction_id},
             )
-        elif result.status == PaymentStatus.FAILED:
-            self._update_payment(
-                invoice.id,
-                payment,
-                self._submission_updates(result, payment) | {"confirmation_status": "FAILED"},
-                WorkflowState.FAILED.value,
-                "PAYMENT_FAILED",
-                {"failure_code": result.failure_code},
-            )
+        elif result.status == PaymentStatus.FAILED and (sent or first):
+            with contextlib.suppress(*overtaken()):
+                self._update_payment(
+                    invoice.id,
+                    payment,
+                    self._submission_updates(result, payment) | {"confirmation_status": "FAILED"},
+                    WorkflowState.FAILED.value,
+                    "PAYMENT_FAILED",
+                    {"failure_code": result.failure_code},
+                    unchanged_since=None if sent else payment,
+                )
         else:
-            self._update_payment(
-                invoice.id,
-                payment,
-                self._submission_updates(result, payment) | {"confirmation_status": "UNCERTAIN"},
-                WorkflowState.NEEDS_RECONCILIATION.value,
-                "PAYMENT_RESULT_UNCERTAIN",
-                {"failure_code": result.failure_code},
-            )
+            # Also a refusal to send the permit again. The first transaction with it may still be waiting for its
+            # block, so the payment stays open until it is found, or until the permit has expired unused.
+            with contextlib.suppress(*overtaken()):
+                self._update_payment(
+                    invoice.id,
+                    payment,
+                    self._submission_updates(result, payment) | {"confirmation_status": "UNCERTAIN"},
+                    WorkflowState.NEEDS_RECONCILIATION.value,
+                    "PAYMENT_RESULT_UNCERTAIN",
+                    {"failure_code": result.failure_code},
+                    unchanged_since=None if sent else payment,
+                )
         return self.get_invoice(invoice.id)
 
     def _confirm_and_writeback(

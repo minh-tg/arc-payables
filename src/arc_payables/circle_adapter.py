@@ -342,6 +342,8 @@ class CircleDeveloperControlledWalletProvider(PaymentProvider):
                 settled = self._outcome(permit, tx_id)
             except CircleAdapterError as exc:
                 settled = replace(settled, status=PaymentStatus.UNCERTAIN, failure_code=exc.code)
+        if settled.fee_units is None:
+            return settled  # Not known yet. A zero would be booked as a measured fee.
         fees = add_operation_fee({}, "guard", settled.fee_units)
         return replace(settled, fee_units=sum(fees.values()), fee_breakdown=fees)
 

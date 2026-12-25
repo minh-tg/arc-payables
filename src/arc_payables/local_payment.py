@@ -249,8 +249,12 @@ class LocalKeyPaymentProvider:
             )
         # The money moved but the transaction is not visible in the search window: this
         # must be reconciled by a human, never retried.
+        # The transaction we know stays on record, so its receipt is asked for again.
         return PaymentSubmission(
-            PaymentStatus.UNCERTAIN, failure_code="ONCHAIN_PAYMENT_USED_HASH_REQUIRES_RECONCILIATION"
+            PaymentStatus.UNCERTAIN,
+            transaction_hash=tx_hash,
+            provider_transaction_id=tx_hash,
+            failure_code="ONCHAIN_PAYMENT_USED_HASH_REQUIRES_RECONCILIATION",
         )
 
     def _refused(self, permit: PaymentPermit, code: str) -> PaymentSubmission:
@@ -293,6 +297,8 @@ class LocalKeyPaymentProvider:
             return self._refused(permit, revert_code)
 
         settled = self._send_and_wait(permit, call_data, on_transaction, may_send)
+        if settled.fee_units is None:
+            return settled  # Not known yet. A zero would be booked as a measured fee.
         fees = add_operation_fee({}, "guard", settled.fee_units)
         return replace(settled, fee_units=sum(fees.values()), fee_breakdown=fees)
 
