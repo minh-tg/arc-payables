@@ -859,7 +859,11 @@ class APWorkflow:
         if existing_payment and purchase_invoice_id != invoice.purchase_invoice_id:
             # Until its permit is dead, the failed payment can still pay the bill it was made for. That bill would be free
             # to be imported again after the link, and could then be paid twice.
-            if self._check_failed_attempt_is_dead(invoice, existing_payment) is not None:
+            try:
+                settled = self._check_failed_attempt_is_dead(invoice, existing_payment) is not None
+            except PaymentAlreadySettled:
+                settled = True  # Another request confirmed it at the same moment.
+            if settled:
                 raise WorkflowError(
                     409,
                     "invoice_already_settled",

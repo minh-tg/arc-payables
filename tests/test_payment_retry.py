@@ -566,6 +566,21 @@ def test_a_payment_for_another_bill_is_never_booked(runtime, extra_units):
     assert runtime["accounting"].payable("PINV-OTHER")["status"] != "PAID"
 
 
+def test_linking_while_another_request_confirms_the_payment_is_refused(runtime, monkeypatch):
+    from arc_payables.service import WorkflowError
+    from arc_payables.store import PaymentAlreadySettled
+
+    invoice_id = _fail_first_attempt(runtime)
+
+    def confirmed_meanwhile(*_args):
+        raise PaymentAlreadySettled("confirmed by another request")
+
+    monkeypatch.setattr(runtime["workflow"], "_check_failed_attempt_is_dead", confirmed_meanwhile)
+    with pytest.raises(WorkflowError) as refused:
+        runtime["workflow"].link_to_purchase_invoice(invoice_id, "PINV-OTHER", "controller")
+    assert refused.value.code == "invoice_already_settled"
+
+
 def test_a_payment_from_before_the_bill_was_stored_is_compared_by_amount(runtime):
     invoice_id = _settles_after_linking_another_bill(runtime, extra_units=10_000_000)
     _forget_bill(runtime, invoice_id)
