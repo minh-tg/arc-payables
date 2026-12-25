@@ -206,11 +206,31 @@ stop is saved in the database, so it also holds for the worker and after a resta
 - Both steps are in the signed history and send an alert if `ALERT_WEBHOOK_URL` is set.
 
 This switch depends on this app and its database. The payment contract has a pause of its own that also works
-if the server is in the wrong hands. Keep that key away from the server, and pause the contract with it:
+if the server is in the wrong hands. Keep both of its keys away from the server. The pauser key stops payments, and
+only the treasurer key can start them again or take the money out to the treasurer's own address:
 
 ```sh
-cast send <guard address> "pause()" --rpc-url <RPC URL> --interactive     # "unpause()" ends it
+cast send <contract> "pause()" --rpc-url <RPC URL> --interactive              # pauser key
+cast send <contract> "withdraw(uint256)" <units> --rpc-url <RPC URL> --interactive   # treasurer key, 1 USDC = 1000000
+cast send <contract> "unpause()" --rpc-url <RPC URL> --interactive            # treasurer key
 ```
+
+A withdrawal has no limit and works during a pause. If you suspect that someone has the server, pause first and then
+withdraw. Practise both on Arc Testnet before you need them.
+
+## Changing to another payment contract
+
+Its limits and keys can't be changed, so a new limit means a new contract.
+
+1. Press **Stop all payments** and wait until the Payments page shows no open payment. An open one can only be paid
+   by the contract it was signed for.
+2. Press **Compare now** a last time. Afterwards the comparison reads the new contract only, and reports payments of
+   the old one as `guard_mismatch`.
+3. Deploy the new contract, set `CIRCLE_GUARD_ADDRESS` or `LOCAL_PAYMENT_GUARD_ADDRESS`, and restart the API and
+   the worker.
+4. Withdraw from the old contract with the treasurer key and send the money to the new one. The first kind of contract,
+   `PaymentGuard`, held no money: send it from the paying wallet and leave the wallet a little for gas.
+5. Run `uv run arc-payables-verify-arc`, then allow payments again.
 
 ## Incident runbook
 

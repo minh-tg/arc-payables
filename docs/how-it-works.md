@@ -7,9 +7,9 @@ Three rules shape the code:
 1. **The destination comes from the supplier record.** A payee address printed on the invoice is
    evidence. It is never used as a payment destination, and no approval can substitute another
    address.
-2. **The amount is bounded by a contract.** Transfers go through `PaymentGuard`, deployed with
-   spending caps fixed at deployment. A payment sent through it cannot exceed them, whatever this
-   service got wrong. [What the caps do not cover](#what-the-caps-do-not-cover) is the wallet itself.
+2. **The amount is bounded by a contract.** `PaymentVault` holds the money for suppliers and has spending
+   caps that are fixed at deployment. No payment can exceed them, whatever this service got wrong.
+   [What a stolen server can still do](#what-a-stolen-server-can-still-do) is spend up to them.
 3. **The record is append-only.** Each decision is appended to one hash chain and signed, so the
    history can be checked later instead of trusted. Noticing that the newest entries were deleted needs
    the chain's head recorded somewhere else ([Audit-chain anchor](audit-anchor.md)).
@@ -22,14 +22,20 @@ Most agent payment projects keep the spending limit in the service that calls th
 it into a contract and the failure mode changes, because the worst a bad decision can then do is
 spend what the contract already permitted.
 
-### What the caps do not cover
+### What a stolen server can still do
 
-The caps apply to payments made through the guard. The service also holds access to the paying wallet:
-Circle API credentials, or a private key with `PAYMENT_PROVIDER=local`. Someone who steals that access
-can transfer the wallet's USDC directly, without calling the guard, and no cap applies. The limit in
-that case is the wallet's balance. Keep it at what upcoming payments need plus `MIN_RESERVE_USDC`: an
-invoice that would leave less than the reserve is held. The reserve defaults to 2,000 USDC, so lower it
-if that is more than you can afford to lose.
+The service has two keys: access to the paying wallet, and the key that signs permits.
+
+| Someone has | What they can take |
+| --- | --- |
+| The paying wallet only | What the wallet holds for gas. The contract pays nothing without a signed permit. |
+| The signing key only | Nothing. Only the wallet named in a permit can use it. |
+| Both, which is the whole server | One budget per period, to any address, until someone pauses the contract. |
+
+The budget starts again at fixed times, so around such a moment two budgets can go out shortly after one
+another. Choose `PAYMENT_VAULT_EPOCH_CAP` so that you can afford to lose twice that amount.
+
+The treasurer key can take out everything, without a limit. The service never needs it, so keep it offline.
 
 ## What it does
 
@@ -78,17 +84,18 @@ The authorization is bound to the evidence hash of the evaluated snapshot, which
 
 ## Arc/Circle path and security
 
-Two executors implement the same payment path: an exact `approve`, then the policy-signed `PaymentGuard.pay`. The flow can be exercised either way, and the authorization rules do not depend on which one runs:
+Two executors implement the same payment path: one call of `PaymentVault.pay` with a policy-signed permit. The flow can be exercised either way, and the authorization rules do not depend on which one runs:
 
 * **Circle Developer-Controlled Wallets** (`PAYMENT_PROVIDER=circle`) keeps the payer key at Circle. This is the production-shaped option.
-* **Local key** (`PAYMENT_PROVIDER=local`) holds the payer key in the environment. It is Arc Testnet only, asserted from the node's `eth_chainId`, and exists so the path can be run and developed without Circle credentials. The guard's budget caps and exact-allowance behavior are identical.
+* **Local key** (`PAYMENT_PROVIDER=local`) holds the payer key in the environment. It is Arc Testnet only, asserted from the node's `eth_chainId`, and exists so the path can be run and developed without Circle credentials. The contract and its caps are the same.
 
-Both refuse to proceed on an unconfigured or incomplete setup, and neither sends a payment around the guard, so its caps apply to every payment this service makes.
+Both refuse to proceed on an unconfigured or incomplete setup, and neither has another way to pay a supplier, so the caps apply to every payment.
 
-`forge test` includes an invariant suite that fuzzes arbitrary sequences of payments, time
-movements and pauses against those caps, and checks after every call that the epoch spend stayed
-within its cap, that the per-recipient figures still sum to the epoch figure, that budget consumed
-matches what actually settled, and that nothing settled while paused.
+`forge test` runs random sequences of payments, withdrawals, time movements, pauses and theft attempts. After
+every call it checks that the caps held, that the contract's own figures match what suppliers received, that
+nothing was paid during a pause and that money left only as a payment or to the treasurer.
+`script/check-vault-mutations.py` breaks 53 rules of the contract one at a time and expects a failing test for
+each.
 
 ## Limits without a reviewer
 
@@ -102,22 +109,25 @@ The last two stop a large bill from being paid as several small ones. Above them
 reviewer. Payments that a reviewer accepted don't count, failed ones don't either, and ones with an unclear
 result do. Suppliers are matched by their record and by their wallet. An invoice counts once it is due, and one that
 waits because of these limits goes on by itself when there is room again. Set the same values for the API and the
-worker. These limits are part of the app. The guard's own caps are enforced by the contract.
+worker. These limits are part of the app. The contract enforces its own caps.
 
 ## Pausing the contract
 
-The guard also has a pause control, held by an address given at deployment. It exists so an incident
-can be stopped without deploying a new guard. The pauser can only stop and resume payments: it cannot
-move tokens, redirect a payment, or raise a cap. Point it at a burn address if no pause authority is
-wanted at all, and note that the deploy script requires it to differ from the policy signer.
+The contract has its own pause, for an incident in which the app itself can't be trusted. Two keys belong to it,
+both given at deployment and neither on the server:
+
+- The **pauser** can stop payments and nothing else, so its key may be kept where it is quick to reach.
+- The **treasurer** can start them again, and can take money out to its own address, also during a pause.
+
+`docs/operations.md` has the commands.
 
 Arc Canteen context and current official docs were checked before choosing the adapter:
 
 - Arc Testnet chain ID: `5042002`; RPC: `https://rpc.testnet.arc.io`; testnet-only deployment.
 - Arc's USDC ERC-20 interface: `0x3600000000000000000000000000000000000000`, 6 decimals. Arc also uses native USDC for gas at 18-decimal precision; this code uses ERC-20 6-decimal units for payment amounts and checks the native balance separately for gas.
 - Circle Developer-Controlled Wallets list Arc Testnet and SCA support. The bundled Circle Wallets OpenAPI includes `ARC-TESTNET` for the contract-execution endpoint. The adapter uses that documented contract-call path, not a raw transfer or a wallet private key. It requires a Circle SCA whose wallet ID/address and chain are verified.
-- `PaymentGuard` verifies an EIP-712 policy signature bound to payer, token, trusted recipient, exact amount, evidence hash, unique payment ID, expiry, chain ID, and guard contract domain. Its replay mapping consumes the unique payment ID before the exact `transferFrom`.
-- Circle executes an exact ERC-20 allowance (zero-reset if needed) before the guard call; no unlimited approval. Each Circle operation has a durable UUID v4 idempotency key. An uncertain operation is inspected using Circle status and the on-chain payment ID before any retry. If it cannot be resolved, the invoice remains in `NEEDS_RECONCILIATION`.
+- `PaymentVault` verifies an EIP-712 policy signature bound to payer, token, trusted recipient, exact amount, evidence hash, unique payment ID, expiry, chain ID, and contract address. It marks the payment ID as used before it transfers from its own balance.
+- A payment is one Circle operation, the call of the contract, with a durable UUID v4 idempotency key. The wallet approves nothing. An uncertain operation is inspected using Circle status and the on-chain payment ID before any retry. If it cannot be resolved, the invoice remains in `NEEDS_RECONCILIATION`.
 - The model receives no signing credential or payment tool. The MVP contains no LLM adapter; `DecisionAgent` is deterministic and has no `PaymentProvider` reference. Invoice/OCR text is untrusted, hashed, and not retained as raw text.
 
 Sources used: [Arc RPC endpoints](https://docs.arc.io/arc/references/rpc-endpoints), [Arc contract addresses](https://docs.arc.io/arc/references/contract-addresses), [Circle Wallets supported blockchains](https://developers.circle.com/wallets/supported-blockchains), [Circle dev-controlled transfers](https://developers.circle.com/wallets/dev-controlled/transfer-tokens-across-wallets), [Circle entity-secret sample](https://github.com/circlefin/w3s-entity-secret-sample-code), [Frappe REST API](https://docs.frappe.io/framework/user/en/api/rest), [ERPNext Payment Entry](https://docs.frappe.io/erpnext/payment-entry).

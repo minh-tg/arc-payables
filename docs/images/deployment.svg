@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 600" width="1200" height="600" role="img" aria-labelledby="t d">
   <title id="t">Where Arc Payables sits between ERPNext and the chain</title>
-  <desc id="d">ERPNext holds bills, orders, receipts and verified supplier wallets. Arc Payables reads a bill, checks it, asks the Circle wallet to pay through the PaymentGuard contract on Arc, and writes the result back to ERPNext.</desc>
+  <desc id="d">ERPNext holds bills, orders, receipts and verified supplier wallets. Arc Payables reads a bill, checks it, asks the Circle wallet to send a payment from the PaymentVault contract on Arc, and writes the result back to ERPNext.</desc>
   <defs>
     <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
       <path d="M0 0 L10 5 L0 10 z" fill="#1f2a33"/>
@@ -58,13 +58,13 @@
   <rect class="box" x="900" y="120" width="270" height="90" rx="3"/>
   <rect class="bar" x="900" y="120" width="270" height="5"/>
   <text x="920" y="156" class="title" style="font-size:20px">Circle wallet</text>
-  <text x="920" y="182" class="sub">Holds the USDC, on Arc Testnet</text>
+  <text x="920" y="182" class="sub">Sends the payment, pays the gas</text>
 
   <rect class="box" x="900" y="250" width="270" height="110" rx="3"/>
   <rect class="bar" x="900" y="250" width="270" height="5"/>
-  <text x="920" y="286" class="title" style="font-size:20px">PaymentGuard contract</text>
-  <text x="920" y="312" class="sub">Spending limits fixed when it is</text>
-  <text x="920" y="332" class="sub">deployed. Nobody can raise them.</text>
+  <text x="920" y="286" class="title" style="font-size:20px">PaymentVault contract</text>
+  <text x="920" y="312" class="sub">Holds the money. Its limits are</text>
+  <text x="920" y="332" class="sub">fixed, nobody can raise them.</text>
 
   <rect class="box" x="900" y="400" width="270" height="80" rx="3"/>
   <rect class="bar" x="900" y="400" width="270" height="5"/>

@@ -23,7 +23,7 @@ event, so an anchor published for another application cannot be read as this cha
 verifier requires the event's identifier to equal that constant; any other identifier is reported
 as `INCONCLUSIVE` with the anchor treated as belonging to something else. Only the owner can
 publish, and each publish must advance the entry count. The contract holds no funds and makes no
-external call. `PaymentGuard` is unchanged and is not involved.
+external call. The payment contract is not involved.
 
 ## Read: verify the local chain against the anchor
 
