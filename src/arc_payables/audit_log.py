@@ -20,7 +20,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from .domain import explorer_tx_url, is_simulated, units_to_usdc
+from .domain import WorkflowState, explorer_tx_url, is_simulated, units_to_usdc
 
 MAX_ROWS = 200
 
@@ -105,7 +105,10 @@ def _paid(invoice: Any, payment: dict | None) -> tuple[int, str]:
     return (int(signed), "USDC") if signed is not None else (invoice.amount_units, invoice.currency.upper())
 
 
-def _row(invoice: Any, state: str, payment: dict | None) -> dict[str, Any]:
+def _row(store: Any, invoice: Any, state: str, payment: dict | None) -> dict[str, Any]:
+    failed_fee = (
+        store.failed_fee(payment) if (payment or {}).get("state") == WorkflowState.FAILED.value else None
+    ) or {}
     simulated = is_simulated(payment)
     permit = (payment or {}).get("permit") or {}
     transaction_hash = (payment or {}).get("transaction_hash")
@@ -131,7 +134,7 @@ def _row(invoice: Any, state: str, payment: dict | None) -> dict[str, Any]:
         "fee_units": (payment or {}).get("fee_units"),
         "fee_usdc": units_to_usdc(fee_units) if (fee_units := (payment or {}).get("fee_units")) else None,
         "erp_entry_id": (payment or {}).get("erp_entry_id"),
-        "erp_fee_entry_id": (payment or {}).get("erp_fee_entry_id"),
+        "erp_fee_entry_id": (payment or {}).get("erp_fee_entry_id") or failed_fee.get("entry_id"),
         "settled_at": (payment or {}).get("settled_at"),
         "outcome": _outcome(payment, state),
     }
@@ -163,9 +166,9 @@ def list_payments(
             continue
         # The live attempt and the ones it replaced are filtered separately, so a failure a later
         # attempt superseded still appears when the log is filtered for failures.
-        candidates = [{**_row(invoice, state, payment), "replaced": False}]
+        candidates = [{**_row(workflow.store, invoice, state, payment), "replaced": False}]
         candidates += [
-            {**_row(invoice, attempt.get("state") or "FAILED", attempt), "replaced": True}
+            {**_row(workflow.store, invoice, attempt.get("state") or "FAILED", attempt), "replaced": True}
             for attempt in workflow.store.payment_attempts(invoice.id)
         ]
         rows.extend(row for row in candidates if wanted(row))
@@ -314,7 +317,9 @@ def payment_report(workflow: Any, reference: str) -> dict[str, Any]:
         "fee_entry": (payment or {}).get("erp_fee_entry_id") or failed_fee.get("entry_id"),
         "attempts": (payment or {}).get("erp_attempts"),
         "next_attempt_at": (payment or {}).get("erp_next_attempt_at"),
-        "error_code": (payment or {}).get("erp_error_code") or (payment or {}).get("erp_fee_error_code"),
+        "error_code": (payment or {}).get("erp_error_code")
+        or (payment or {}).get("erp_fee_error_code")
+        or failed_fee.get("error_code"),
         "disabled_reason": (payment or {}).get("erp_error_code"),
     }
 

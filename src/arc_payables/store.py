@@ -1242,11 +1242,27 @@ class SQLiteEvidenceStore:
                 )
             connection.commit()
 
+    def learn_failed_fee(self, transaction_hash: str, fee_units: int) -> None:
+        """Add a fee the provider named only later to the failed payment, so that every total counts it."""
+        with self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            for table in ("payments", "payment_attempts"):
+                connection.execute(
+                    f"UPDATE {table} SET record_json=json_set(record_json,'$.fee_units',?) WHERE state='FAILED' "
+                    "AND json_extract(record_json,'$.transaction_hash')=? "
+                    "AND json_extract(record_json,'$.fee_units') IS NULL",
+                    (fee_units, transaction_hash),
+                )
+            connection.execute(
+                "UPDATE failed_fee_bookings SET fee_units=? WHERE transaction_hash=?", (fee_units, transaction_hash)
+            )
+            connection.commit()
+
     def failed_fee(self, payment: dict | None) -> dict | None:
         """The booking of the fee of this payment's transaction, if that transaction failed."""
         with self._connect() as connection:
             row = connection.execute(
-                "SELECT status,entry_id,fee_units FROM failed_fee_bookings WHERE transaction_hash=?",
+                "SELECT status,entry_id,error_code FROM failed_fee_bookings WHERE transaction_hash=?",
                 ((payment or {}).get("transaction_hash"),),
             ).fetchone()
         return dict(row) if row else None

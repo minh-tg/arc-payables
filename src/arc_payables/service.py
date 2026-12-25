@@ -2074,10 +2074,13 @@ class APWorkflow:
             return "IN_PROGRESS"
         tried = int(failed["attempts"]) + 1
         again = {"attempts": tried, "next_attempt_at": self._next_writeback_attempt(tried)}
-        fee_units = failed["fee_units"] if failed["fee_units"] is not None else self._failed_fee(payment)
+        fee_units = failed["fee_units"]
         if fee_units is None:
-            self.store.update_failed_fee(tx_hash, again)
-            return "FEE_UNKNOWN"
+            fee_units = self._failed_fee(payment)
+            if fee_units is None:
+                self.store.update_failed_fee(tx_hash, again)
+                return "FEE_UNKNOWN"
+            self.store.learn_failed_fee(tx_hash, fee_units)
         failed_at = self._settled_at(tx_hash, otherwise=recorded_moment(payment.get("authorized_at")))
         settlement = Settlement(
             payment_id=payment["payment_id"],
@@ -2097,7 +2100,7 @@ class APWorkflow:
             wait = {} if getattr(exc, "uncertain", False) else again
             self.store.update_failed_fee(
                 tx_hash,
-                {"status": "FAILED", "error_code": code, "fee_units": fee_units, **wait},
+                {"status": "FAILED", "error_code": code, **wait},
                 "FAILED_PAYMENT_FEE_NOT_BOOKED",
             )
             return "FAILED"
@@ -2106,7 +2109,6 @@ class APWorkflow:
             {
                 "status": "RECORDED",
                 "error_code": None,
-                "fee_units": fee_units,
                 "entry_id": entry.payment_entry_id if entry else None,
             },
             "FAILED_PAYMENT_FEE_BOOKED" if entry else None,
@@ -2670,7 +2672,6 @@ class APWorkflow:
         }
         public["simulated"] = is_simulated(payment)
         if failed_fee and payment.get("state") == WorkflowState.FAILED.value:
-            public["fee_units"] = failed_fee["fee_units"]
             public["erp_fee_entry_id"] = failed_fee["entry_id"]
             public["erp_fee_status"] = failed_fee["status"]
         permit = payment.get("permit") or {}

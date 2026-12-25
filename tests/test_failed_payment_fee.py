@@ -7,7 +7,9 @@ from datetime import timedelta
 import pytest
 
 from arc_payables import worker
+from arc_payables.audit_log import list_payments, payment_report
 from arc_payables.domain import PaymentStatus, PaymentSubmission, WorkflowState, utcnow
+from arc_payables.metrics import collect
 
 TX = "0x" + "ab" * 32
 FAILED = WorkflowState.FAILED.value
@@ -71,6 +73,7 @@ def test_a_fee_the_books_refused_is_tried_again_by_the_worker(runtime):
     runtime["accounting"].fail_next_fee_write = True
     invoice_id = _fail(runtime, transaction_hash=TX, fee_units=4_200)
     assert _events(runtime, invoice_id) == ["FAILED_PAYMENT_FEE_NOT_BOOKED"]
+    assert payment_report(runtime["workflow"], invoice_id)["ledger"]["error_code"] == "417"
     assert _writeback(runtime).examined == 0, "it waits before it asks again"
 
     _due_now(runtime)
@@ -145,6 +148,11 @@ def test_a_fee_the_provider_could_not_name_is_asked_for_again(runtime):
         "RECORDED",
         "JV-MOCK-00001",
     )
+    log = list_payments(runtime["workflow"])
+    assert (log["payments"][0]["erp_fee_entry_id"], log["totals"]["fees_usdc"]) == ("JV-MOCK-00001", "0.0042")
+    report = payment_report(runtime["workflow"], invoice_id)
+    assert (report["settlement"]["fee_units"], report["ledger"]["fee_entry"]) == (4_200, "JV-MOCK-00001")
+    assert float(collect(runtime["workflow"])["payment_fee_usdc_total"]) == 0.0042
 
 
 def test_the_fee_is_booked_even_if_another_transaction_paid_in_the_end(runtime):
