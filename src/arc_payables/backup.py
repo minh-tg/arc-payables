@@ -65,6 +65,10 @@ class BackupError(RuntimeError):
     """The backup could not be produced or verified, so it was not published."""
 
 
+class BackupNotShipped(BackupError):
+    """The backup is good and on this host, but the hook did not take it anywhere."""
+
+
 def _utc_stamp(moment: datetime) -> str:
     return moment.astimezone(UTC).strftime("%Y%m%dT%H%M%SZ")
 
@@ -266,6 +270,9 @@ def create_backup(
         "database": report,
         "label": label,
     }
+    if hook:
+        # Written before the hook runs. A hook that hangs or cannot start must not leave a manifest that looks done.
+        manifest["hook"] = {"command": hook, "returncode": None}
     manifest_path.write_text(json.dumps(manifest, indent=2, sort_keys=True), encoding="utf-8")
     manifest_path.chmod(0o600)
     final_path.chmod(0o600)
@@ -274,13 +281,21 @@ def create_backup(
         # A hook that never returns must not hold the backup run open forever, and one that forks
         # must not leave children behind still holding the destination. It runs in its own process
         # group so the whole group can be killed, not just the process this code can see.
-        process = subprocess.Popen(
-            [*hook.split(), str(final_path)],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            start_new_session=True,
-        )
+        try:
+            process = subprocess.Popen(
+                [*hook.split(), str(final_path)],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                start_new_session=True,
+            )
+        except OSError as exc:
+            manifest["hook"]["error"] = f"could not start: {exc}"[:400]
+            manifest_path.write_text(json.dumps(manifest, indent=2, sort_keys=True), encoding="utf-8")
+            _prune_unshipped(target_dir, keep)
+            raise BackupNotShipped(
+                f"the off-host hook could not start ({exc}); the backup exists locally at {final_path} but was NOT shipped"
+            ) from exc
         try:
             hook_stdout, hook_stderr = process.communicate(timeout=hook_timeout_seconds)
         except subprocess.TimeoutExpired:
@@ -291,7 +306,8 @@ def create_backup(
                 "error": f"did not finish within {hook_timeout_seconds}s; its process group was killed",
             }
             manifest_path.write_text(json.dumps(manifest, indent=2, sort_keys=True), encoding="utf-8")
-            raise BackupError(
+            _prune_unshipped(target_dir, keep)
+            raise BackupNotShipped(
                 f"the off-host hook did not finish within {hook_timeout_seconds}s; the backup exists "
                 f"locally at {final_path} but was NOT shipped, so this run is not a completed "
                 "off-host backup"
@@ -300,7 +316,8 @@ def create_backup(
         if process.returncode != 0:
             manifest["hook"]["error"] = (hook_stderr or hook_stdout or "")[:400]
             manifest_path.write_text(json.dumps(manifest, indent=2, sort_keys=True), encoding="utf-8")
-            raise BackupError(
+            _prune_unshipped(target_dir, keep)
+            raise BackupNotShipped(
                 f"the off-host hook failed ({process.returncode}); the backup exists locally at "
                 f"{final_path} but was NOT shipped, so this run is not a completed off-host backup"
             )
@@ -376,6 +393,29 @@ def _recorded_time(path: Path) -> tuple[str, str]:
     except (OSError, ValueError, AttributeError):
         recorded = ""
     return (recorded, path.name)
+
+
+def _hook_failed(manifest_path: Path) -> bool:
+    try:
+        hook = json.loads(manifest_path.read_text(encoding="utf-8")).get("hook")
+        return bool(hook) and hook.get("returncode") != 0
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
+def _prune_unshipped(directory: Path, keep: int | None) -> None:
+    """Keep only the newest ``keep`` of the backups that no hook took away, so they cannot fill the disk.
+
+    The ones that did leave the host stay, because nothing newer has.
+    """
+    waiting = [
+        path
+        for path in sorted(_backup_files(directory), key=_recorded_time)
+        if _hook_failed(directory / f"{path.stem}{MANIFEST_SUFFIX}")
+    ]
+    for path in waiting[:-keep] if keep else []:
+        path.unlink(missing_ok=True)
+        (directory / f"{path.stem}{MANIFEST_SUFFIX}").unlink(missing_ok=True)
 
 
 def newest_good_backup(directory: Path | str) -> datetime | None:
@@ -598,14 +638,24 @@ def main(argv: list[str] | None = None) -> int:
 
     database = Path(args.database) if args.database else Path(get_settings().database_path)
     if args.every_minutes is None:
-        return _back_up_once(database, args)
+        try:
+            return _back_up_once(database, args)
+        except BackupNotShipped as exc:
+            print(f"FAIL  {exc}", file=sys.stderr)
+            return 1
     if args.every_minutes < 1:
         parser.error("--every-minutes must be at least 1")
     while True:
         started = time.monotonic()
+        try:
+            failed = _back_up_once(database, args) != 0
+        except BackupNotShipped as exc:
+            # The copy exists. Making another one every minute would not help the hook, and would fill the disk.
+            print(f"FAIL  {exc}", file=sys.stderr, flush=True)
+            failed = False
         # A failed one is tried again after a minute. The worker's alert goes by the age of the newest good backup,
         # so it also fires when this process is gone.
-        wait = 60.0 * (1 if _back_up_once(database, args) else args.every_minutes)
+        wait = 60.0 * (1 if failed else args.every_minutes)
         time.sleep(max(0.0, wait - (time.monotonic() - started)))
 
 
@@ -620,6 +670,8 @@ def _back_up_once(database: Path, args: argparse.Namespace) -> int:
             hook=args.hook,
             hook_timeout_seconds=args.hook_timeout_seconds,
         )
+    except BackupNotShipped:
+        raise
     except (BackupError, OSError, sqlite3.Error) as exc:
         print(f"FAIL  {exc}", file=sys.stderr, flush=True)
         return 1

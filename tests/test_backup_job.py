@@ -110,6 +110,53 @@ def test_the_job_goes_on_after_a_failure_and_tries_again_soon(tmp_path, monkeypa
     assert newest_good_backup(tmp_path / "b") is not None
 
 
+def test_copies_that_a_broken_hook_leaves_behind_do_not_fill_the_disk(tmp_path, monkeypatch):
+    store, _ = _live_database(tmp_path, settle=False)
+    folder = tmp_path / "backups"
+    create_backup(store.path, folder, now=_at(OLD), hook="true")
+    clock = iter(NOW + timedelta(minutes=15 * step) for step in range(5))
+    make, waits = backup.create_backup, []
+    monkeypatch.setattr(backup, "create_backup", lambda *a, **kw: make(*a, now=_at(next(clock)), **kw))
+
+    class Stopped(Exception):
+        pass
+
+    def sleep(seconds):
+        if seconds < 1:
+            return  # Python itself, while it waits for the hook to end.
+        waits.append(round(seconds / 60))
+        if len(waits) == 5:
+            raise Stopped
+
+    monkeypatch.setattr(backup.time, "sleep", sleep)
+    command = ["--database", str(store.path), "--destination", str(folder), "--every-minutes", "15", "--keep", "2"]
+    with pytest.raises(Stopped):
+        backup.main([*command, "--hook", "false"])
+    assert waits == [15] * 5
+    kept = sorted(path.name[13:28] for path in folder.glob("*.sqlite3"))
+    assert kept == ["20261124T120000", "20261224T124500", "20261224T130000"], "the one that was copied away stays"
+    assert newest_good_backup(folder) == OLD
+
+
+def test_a_hook_that_cannot_start_or_hangs_leaves_no_backup_that_counts(tmp_path, monkeypatch):
+    store, _ = _live_database(tmp_path, settle=False)
+    with pytest.raises(backup.BackupNotShipped, match="could not start"):
+        create_backup(store.path, tmp_path / "missing", hook="no-such-command-here")
+    assert newest_good_backup(tmp_path / "missing") is None
+
+    during = []
+
+    class Hangs:
+        def __init__(self, *args, **kwargs):
+            during.append(newest_good_backup(tmp_path / "hangs"))
+            raise PermissionError("not allowed")
+
+    monkeypatch.setattr(backup.subprocess, "Popen", Hangs)
+    with pytest.raises(backup.BackupNotShipped):
+        create_backup(store.path, tmp_path / "hangs", hook="anything")
+    assert during == [None], "it does not count while the hook runs either"
+
+
 def test_a_full_disk_does_not_end_the_job(tmp_path, monkeypatch, capsys):
     def full(*args, **kwargs):
         raise sqlite3.OperationalError("database or disk is full")
