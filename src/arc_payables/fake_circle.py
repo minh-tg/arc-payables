@@ -84,6 +84,7 @@ class AnvilChain:
 
     def __init__(self, port: int | None = None, *, binary: str = "anvil", chain_id: int = ARC_TESTNET_CHAIN_ID):
         self.port = port or _free_port()
+        self._port_is_ours = port is None
         self.chain_id = chain_id
         self.binary = binary
         self.process: subprocess.Popen | None = None
@@ -99,6 +100,18 @@ class AnvilChain:
 
     # -- lifecycle ---------------------------------------------------------------------
     def start(self, timeout: float = 30.0) -> AnvilChain:
+        for _ in range(4):
+            try:
+                return self._start(timeout)
+            except FakeExecutorError as exc:
+                # Another program took the port between choosing it and starting. A port the caller named stays.
+                if not self._port_is_ours or "already in use" not in str(exc):
+                    raise
+                self.port = _free_port()
+                self.url = f"http://127.0.0.1:{self.port}"
+        return self._start(timeout)
+
+    def _start(self, timeout: float) -> AnvilChain:
         if shutil.which(self.binary) is None:
             raise FakeExecutorError(f"{self.binary} is not installed; install Foundry to run the fake executor")
         self.process = subprocess.Popen(

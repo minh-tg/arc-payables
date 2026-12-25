@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import shutil
+import socket
 import time
 
 import httpx
@@ -11,6 +12,7 @@ import pytest
 from eth_account import Account
 from fastapi.testclient import TestClient
 
+from arc_payables import fake_circle
 from arc_payables.alerting import evaluate_alerts
 from arc_payables.api import create_app
 from arc_payables.attention import build_attention
@@ -23,6 +25,7 @@ from arc_payables.fake_circle import (
     AnvilChain,
     FakeCircleApi,
     FakeCircleState,
+    FakeExecutorError,
     _word,
 )
 from arc_payables.local_payment import LocalKeyPaymentProvider, LocalPaymentError
@@ -324,3 +327,15 @@ def test_the_console_says_why_nothing_can_be_paid(tmp_path, monkeypatch, raised,
         assert items["wrong_contract"]["severity"] == "critical"
         assert items["wrong_contract"]["summary"] == f"Nothing can be paid: {reason}."
         assert "treasury_unreadable" not in items
+
+
+def test_the_test_chain_takes_another_port_when_its_own_is_taken(monkeypatch):
+    with socket.socket() as taken:
+        taken.bind(("127.0.0.1", 0))
+        busy, choose = taken.getsockname()[1], fake_circle._free_port
+        ports = [busy, busy]
+        monkeypatch.setattr(fake_circle, "_free_port", lambda: ports.pop() if ports else choose())
+        with AnvilChain() as running:
+            assert running.port != busy and int(running.rpc("eth_chainId", []), 16) == ARC_TESTNET_CHAIN_ID
+        with pytest.raises(FakeExecutorError, match="already in use"):
+            AnvilChain(port=busy).start()
