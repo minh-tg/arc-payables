@@ -342,7 +342,7 @@ def test_on_chain_budget_cannot_be_exceeded_by_the_backend(tmp_path, monkeypatch
             assert store.get_payment(invoice_id) is None, "nothing is authorized, so nothing has to be retried"
 
             # A backend that doesn't ask first: the on-chain cap wins, unpaid, and the budget is untouched.
-            monkeypatch.setattr(provider, "contract_refusal", lambda _recipient, _units: None)
+            monkeypatch.setattr(provider, "contract_refusal", lambda _recipient, _units, _seen: None)
             monkeypatch.setattr(provider, "guard_precondition_failure", lambda _permit: None)
             result = workflow.submit_payment(invoice_id)
             assert result["state"] == WorkflowState.FAILED.value

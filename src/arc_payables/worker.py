@@ -30,7 +30,7 @@ from datetime import datetime
 from typing import Any
 
 from .domain import DecisionAction, utcnow
-from .service import APWorkflow, WorkflowError, intake_key
+from .service import CONTRACT_REFUSALS, APWorkflow, WorkflowError, intake_key
 
 MAX_ERROR_CHARS = 200
 """Errors go into a database column and a metric label, so they are truncated rather than trusted."""
@@ -724,8 +724,9 @@ def _autopay(workflow: APWorkflow, invoices, remaining: int) -> StepReport:
                 reason="replan_before_next_payment",
             )
         except WorkflowError as exc:
-            # The next round sees a stop and ends the step. A limit that is used up only means waiting.
-            step.failed += exc.code not in {"payments_stopped", "guard_paused", "contract_budget_used"}
+            # The next round sees a stop and ends the step. A limit of the contract is no fault of this run.
+            waits = {"payments_stopped", *(code for code, _reason in CONTRACT_REFUSALS.values())}
+            step.failed += exc.code not in waits
             step.detail.setdefault("refusals", {})[exc.code] = step.detail.get("refusals", {}).get(exc.code, 0) + 1
             if plan_id:
                 # Recording failure is itself fail-closed; do not execute another plan without

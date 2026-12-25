@@ -373,7 +373,7 @@ def test_on_chain_budget_refuses_a_payment_the_policy_approves(tmp_path, monkeyp
             assert store.get_payment(invoice_id) is None, "nothing is authorized, so nothing has to be retried"
 
             # Without the app's questions, the contract itself still refuses it.
-            monkeypatch.setattr(provider, "contract_refusal", lambda _recipient, _units: None)
+            monkeypatch.setattr(provider, "contract_refusal", lambda _recipient, _units, _seen: None)
             monkeypatch.setattr(provider, "guard_precondition_failure", lambda _permit: None)
             result = workflow.submit_payment(invoice_id)
 

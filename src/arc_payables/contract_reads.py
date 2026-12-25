@@ -77,24 +77,33 @@ class PaymentContractReads:
         except UNREADABLE:
             return None
 
-    def _refusal(self, recipient: str, units: int) -> str | None:
-        if self._guard_paused():
+    def _refusal(self, recipient: str, units: int, seen: dict[str, Any]) -> str | None:
+        if "paused" not in seen:
+            seen["paused"] = self._guard_paused()
+        if seen["paused"]:
             return PAUSED
         caps = self._contract_caps()
         # One payment can never be larger than either of these, however long it waits.
         if any(cap and units > cap for cap in (caps["per_payment_cap"], caps["recipient_epoch_cap"])):
             return ABOVE_PAYMENT_LIMIT
-        remaining = self.remaining_budget(recipient)
+        if recipient not in seen:
+            seen[recipient] = self.remaining_budget(recipient)
+        remaining = seen[recipient]
         return ABOVE_PERIOD_LIMIT if remaining is not None and units > remaining else None
 
-    def contract_refusal(self, recipient: str, units: int) -> str | None:
+    def contract_refusal(self, recipient: str, units: int, seen: dict[str, Any] | None = None) -> str | None:
         """Why the contract would refuse this amount now, asked before anything is authorized.
 
         None also if it cannot be read: the provider checks again right before it sends, and does not send blindly.
+        For many bills at once, pass the same `seen`: the pause and each supplier's rest are then read only once.
         """
+        seen = {} if seen is None else seen
+        if seen.get("unreadable"):
+            return None
         try:
-            return self._refusal(recipient, units)
+            return self._refusal(recipient, units, seen)
         except UNREADABLE:
+            seen["unreadable"] = True
             return None
 
     def contract_paused(self) -> bool:
@@ -109,7 +118,7 @@ class PaymentContractReads:
         latest = self._rpc("eth_getBlockByNumber", ["latest", False]) or {}
         if int(latest.get("timestamp", "0x0"), 16) >= permit.expiry:
             return "PERMIT_EXPIRED"
-        return self._refusal(permit.recipient, permit.amount_units)
+        return self._refusal(permit.recipient, permit.amount_units, {})
 
 
 def _call(signature: str, argument: int) -> str:

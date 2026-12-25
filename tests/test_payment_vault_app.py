@@ -250,9 +250,14 @@ def test_an_amount_is_refused_for_the_limit_it_breaks(chain, circle, kind):
     provider = _provider(kind, chain, circle, guard=guard)
     assert provider.contract_refusal(SUPPLIER, 60 * USDC_SCALE) is None
     assert provider.contract_refusal(SUPPLIER, 60 * USDC_SCALE + 1) == "GUARD_PER_PAYMENT_CAP_EXCEEDED"
-    provider.remaining_budget = lambda _recipient: 50 * USDC_SCALE
+    asked = []
+    provider.remaining_budget = lambda recipient: asked.append(recipient) or 50 * USDC_SCALE
     assert provider.contract_refusal(SUPPLIER, 50 * USDC_SCALE) is None
     assert provider.contract_refusal(SUPPLIER, 50 * USDC_SCALE + 1) == "GUARD_EPOCH_BUDGET_EXCEEDED"
+    asked.clear()
+    seen: dict = {}
+    answers = [provider.contract_refusal(SUPPLIER, units * USDC_SCALE, seen) for units in (50, 51, 40)]
+    assert (answers, len(asked)) == ([None, "GUARD_EPOCH_BUDGET_EXCEEDED", None], 1), "a plan asks once per supplier"
 
 
 @KINDS
