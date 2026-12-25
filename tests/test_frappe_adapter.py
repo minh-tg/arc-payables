@@ -312,7 +312,7 @@ class ErpList:
         page = sorted(name for name in self.names if name > after)[: int(request.url.params["limit_page_length"])]
         self.pages += 1
         self.between_pages()
-        row = {"customer": "C", "currency": "USD", "grand_total": 1, "due_date": "2026-12-24"}
+        row = {"customer": "C", "currency": "USD", "outstanding_amount": 1, "due_date": "2026-12-24"}
         return httpx.Response(200, json={"data": [{"name": name, **row} for name in page]})
 
     def between_pages(self):
@@ -371,12 +371,41 @@ def test_customer_invoices_of_another_company_are_left_out():
             return httpx.Response(200, json={"message": "ap-agent@example.test"})
         assert _path(request) == "/api/resource/Sales Invoice"
         wanted = [value for name, how, value in json.loads(request.url.params["filters"]) if name == "company"]
-        row = {"customer": "C", "currency": "USD", "grand_total": 1, "due_date": "2026-12-24"}
+        row = {"customer": "C", "currency": "USD", "outstanding_amount": 1, "due_date": "2026-12-24"}
         found = [{"name": name, **row} for name, company in invoices.items() if not wanted or company in wanted]
         return httpx.Response(200, json={"data": found})
 
     connector = FrappeAccountingConnector(_settings(), httpx.Client(transport=httpx.MockTransport(handler)))
     assert [item.external_id for item in connector.list_receivables()] == ["SINV-1"]
+
+
+def test_only_what_a_customer_still_owes_is_expected():
+    """A part that was paid is already in the balance, and a full credit note leaves nothing to come in."""
+    row = {"customer": "C", "currency": "USD", "grand_total": 1000, "due_date": "2026-12-30", "docstatus": 1}
+    invoices = [
+        {**row, "name": "SINV-PART", "outstanding_amount": 100, "status": "Partly Paid"},
+        {**row, "name": "SINV-CREDITED", "outstanding_amount": 0, "status": "Credit Note Issued"},
+        {**row, "name": "SINV-RETURN", "outstanding_amount": -50, "status": "Return"},
+        {**row, "name": "SINV-EURO", "outstanding_amount": 90, "party_account_currency": "EUR", "status": "Unpaid"},
+        {**row, "name": "SINV-DRAFT", "outstanding_amount": 1000, "docstatus": 0, "status": "Draft"},
+    ]
+    compare = {"=": lambda a, b: a == b, ">": lambda a, b: a > b, "not in": lambda a, b: a not in b}
+
+    def handler(request):
+        if _path(request) == "/api/method/frappe.auth.get_logged_user":
+            return httpx.Response(200, json={"message": "ap-agent@example.test"})
+        fields = json.loads(request.url.params["fields"])
+        filters = [rule for rule in json.loads(request.url.params["filters"]) if rule[0] != "company"]
+        found = [
+            {field: invoice.get(field) for field in fields}
+            for invoice in invoices
+            if all(compare[how](invoice[field], value) for field, how, value in filters)
+        ]
+        return httpx.Response(200, json={"data": found})
+
+    connector = FrappeAccountingConnector(_settings(), httpx.Client(transport=httpx.MockTransport(handler)))
+    expected = [(item.external_id, item.amount_units) for item in connector.list_receivables()]
+    assert expected == [("SINV-PART", 100 * USDC_SCALE)]
 
 
 def test_discovery_is_empty_while_the_connector_is_unconfigured():

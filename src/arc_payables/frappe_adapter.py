@@ -390,28 +390,37 @@ class FrappeAccountingConnector:
         return [str(row["name"]) for row in rows]
 
     def list_receivables(self) -> list[Receivable]:
-        """Open Sales Invoices: money customers owe us, expected on the due date.
+        """Open Sales Invoices: money customers still owe us, expected on the due date.
 
-        Only submitted, unpaid documents count. Drafts are not promises and paid ones are
-        already in the balance. A document in another currency is skipped rather than
-        guessed at, because the forecast converts once at the configured rate.
+        Only submitted documents with an outstanding amount count, and only with that amount: a part that
+        was paid is already in the balance, and a credit note leaves less to come in. An amount in another
+        currency is skipped rather than guessed at, because the forecast converts once at the configured rate.
         """
         if not self.configured:
             return []
-        filters: list = [["docstatus", "=", 1], ["status", "not in", ["Paid", "Cancelled", "Draft"]]]
+        filters: list = [["docstatus", "=", 1], ["outstanding_amount", ">", 0]]
         if self.settings.frappe_company:
             filters.append(["company", "=", self.settings.frappe_company])
         rows = self.list_every_document(
             "Sales Invoice",
             filters,
-            ["name", "customer", "po_no", "grand_total", "currency", "due_date", "posting_date", "status"],
+            [
+                "name",
+                "customer",
+                "po_no",
+                "outstanding_amount",
+                "party_account_currency",
+                "currency",
+                "due_date",
+                "posting_date",
+            ],
         )
         receivables: list[Receivable] = []
         for row in rows:
+            # ERPNext keeps the outstanding amount in the currency of the customer's account.
+            currency = str(row.get("party_account_currency") or row.get("currency") or "").upper()
             try:
-                amount = self._settlement_units_from_erp(
-                    self._amount_units(row.get("grand_total")), str(row.get("currency") or "").upper()
-                )
+                amount = self._settlement_units_from_erp(self._amount_units(row.get("outstanding_amount")), currency)
             except FrappeAdapterError:
                 continue
             expected = row.get("due_date") or row.get("posting_date")
