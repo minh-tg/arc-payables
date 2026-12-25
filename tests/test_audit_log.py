@@ -477,3 +477,22 @@ def test_the_export_has_every_payment_and_the_page_says_how_many_it_shows(runtim
 
     assert (listed["count"], listed["shown"], len(listed["payments"])) == (MAX_ROWS + 6, MAX_ROWS, MAX_ROWS)
     assert len({row["invoice_number"] for row in _export(runtime)}) == MAX_ROWS + 6
+
+
+def test_the_export_holds_no_formula_and_leaves_numbers_alone(runtime):
+    _settle(runtime, runtime["legitimate_id"])
+    formulas = ['=HYPERLINK("http://x.test","A")', "+1+2", "-2+3", "@SUM(A1)", "\t=1+1", "\r=1+1", "=5"]
+    plain = ["-123", "+49", "-1,50", "2026-12-25", "12/2026", "INV-1=2", "'quoted"]
+    for number, invoice_number in enumerate([*formulas, *plain]):
+        _copy_payment(runtime, number, invoice_number=invoice_number)
+    _copy_payment(runtime, 99, purchase_invoice_id="=1+1")
+
+    text = runtime["client"].get("/payments/export").text
+    rows = list(csv.DictReader(io.StringIO(text, newline="")))
+
+    numbers = {row["invoice_number"] for row in rows}
+    assert {f"'{formula}" for formula in formulas} <= numbers
+    assert set(plain) <= numbers
+    assert not numbers & set(formulas)
+    assert next(row for row in rows if row["invoice_number"] == "COPY-99")["purchase_invoice_id"] == "'=1+1"
+    assert {row["amount_usdc"] for row in rows} == {"250"}

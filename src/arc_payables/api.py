@@ -972,9 +972,16 @@ def create_app(
         Every payment GET /payments counts, also the ones it leaves out of a long list, one per line. Amounts are plain decimals, the recipient
         and transaction hash are included for reconciliation against the chain, and the outcome
         column says in one word whether this payment succeeded. Read-only; it never invents a row.
+        A text a spreadsheet would run as a formula gets a leading apostrophe.
         """
         import csv
         import io
+
+        def text(value: str | None) -> str:
+            # Suppliers choose their invoice numbers. A plain number such as -123 is no formula.
+            value = value or ""
+            formula = value.startswith(("=", "+", "-", "@", "\t", "\r", "\n"))
+            return f"'{value}" if formula and not re.fullmatch(r"[+-][0-9]+([.,][0-9]+)?", value) else value
 
         log = list_payments(workflow, confirmation=confirmation, ledger=ledger, limit=None)
         buffer = io.StringIO()
@@ -1000,9 +1007,9 @@ def create_app(
             invoice = workflow.store.get_invoice(row["invoice_id"])
             writer.writerow(
                 [
-                    row["invoice_number"],
-                    row["supplier_id"],
-                    (invoice.purchase_invoice_id if invoice else ""),
+                    text(row["invoice_number"]),
+                    text(row["supplier_id"]),
+                    text(invoice.purchase_invoice_id if invoice else ""),
                     row["amount_usdc"],
                     row["recipient"] or "",
                     row["outcome"]["code"],
@@ -1010,8 +1017,8 @@ def create_app(
                     row["erp_status"] or "",
                     row["fee_usdc"] or "",
                     row["transaction_hash"] or "",
-                    row["erp_entry_id"] or "",
-                    row["erp_fee_entry_id"] or "",
+                    text(row["erp_entry_id"]),
+                    text(row["erp_fee_entry_id"]),
                     # A replaced attempt repeats the invoice's amount; summing only live rows counts it once.
                     "replaced" if row.get("replaced") else "live",
                 ]
