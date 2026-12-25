@@ -25,6 +25,7 @@ from .domain import (
     ScreeningStatus,
     TreasurySnapshot,
     WorkflowState,
+    is_simulated,
     local_day,
     recorded_moment,
     retry_backoff_seconds,
@@ -2573,6 +2574,7 @@ class APWorkflow:
             )
             if key in payment
         }
+        public["simulated"] = is_simulated(payment)
         permit = payment.get("permit") or {}
         if permit:
             public["permit_id"] = permit.get("payment_id")

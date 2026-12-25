@@ -57,7 +57,7 @@ def _settled(tmp_path: Path, *, failure_mode: str | None = None):
 
 def _exported(tmp_path: Path) -> tuple[list[str], dict]:
     settings, store, invoice_id = _settled(tmp_path)
-    lines, code = dossier.export(store, settings, invoice_id, out=tmp_path / "dossier.json")
+    lines, code = dossier.export(store, invoice_id, out=tmp_path / "dossier.json")
     assert code == 0
     return lines, json.loads((tmp_path / "dossier.json").read_text())
 
@@ -70,7 +70,7 @@ def _rewrite(tmp_path: Path, document: dict) -> dossier.VerifyOutcome:
 
 def test_export_then_verify_round_trip(tmp_path):
     settings, store, invoice_id = _settled(tmp_path)
-    lines, code = dossier.export(store, settings, invoice_id, out=tmp_path / "dossier.json")
+    lines, code = dossier.export(store, invoice_id, out=tmp_path / "dossier.json")
     assert code == 0
     assert lines[0].startswith("EXPORTED  dossier for ACME-INV-2026-001,")
 
@@ -120,7 +120,7 @@ def test_a_dossier_carries_the_signed_permit_and_the_evidence(tmp_path):
 
 def test_export_refuses_an_invoice_with_no_payment(tmp_path):
     settings, store, _workflow, invoice_id = _runtime(tmp_path)
-    lines, code = dossier.export(store, settings, invoice_id, out=tmp_path / "dossier.json")
+    lines, code = dossier.export(store, invoice_id, out=tmp_path / "dossier.json")
     assert code == 2
     assert lines[0] == "REFUSED  no settled payment is recorded for this invoice, nothing written"
     assert not (tmp_path / "dossier.json").exists()
@@ -131,7 +131,7 @@ def test_export_refuses_an_unsettled_payment(tmp_path):
     workflow.submit_payment(invoice_id)
     payment = store.get_payment(invoice_id)
     assert payment is not None and payment["confirmation_status"] != "CONFIRMED"
-    lines, code = dossier.export(store, settings, invoice_id, out=tmp_path / "dossier.json")
+    lines, code = dossier.export(store, invoice_id, out=tmp_path / "dossier.json")
     assert code == 2
     assert "export needs a recorded settlement" in "\n".join(lines)
     assert not (tmp_path / "dossier.json").exists()
@@ -142,7 +142,7 @@ def test_export_refuses_a_missing_evidence_snapshot(tmp_path):
     with store._connect() as connection:
         connection.execute("UPDATE invoices SET evidence_snapshot_json=NULL WHERE id=?", (invoice_id,))
         connection.commit()
-    lines, code = dossier.export(store, settings, invoice_id, out=tmp_path / "dossier.json")
+    lines, code = dossier.export(store, invoice_id, out=tmp_path / "dossier.json")
     assert code == 2
     assert lines[0] == "REFUSED  the evidence snapshot is missing, nothing written"
 
@@ -155,7 +155,7 @@ def test_export_refuses_a_missing_permit(tmp_path):
         payment.pop("permit")
         connection.execute("UPDATE payments SET record_json=? WHERE invoice_id=?", (json.dumps(payment), invoice_id))
         connection.commit()
-    lines, code = dossier.export(store, settings, invoice_id, out=tmp_path / "dossier.json")
+    lines, code = dossier.export(store, invoice_id, out=tmp_path / "dossier.json")
     assert code == 2
     assert lines[0] == "REFUSED  the signed permit is missing, nothing written"
 
@@ -165,7 +165,7 @@ def test_export_refuses_missing_audit_entries(tmp_path):
     with store._connect() as connection:
         connection.execute("DELETE FROM audit_events WHERE invoice_id=?", (invoice_id,))
         connection.commit()
-    lines, code = dossier.export(store, settings, invoice_id, out=tmp_path / "dossier.json")
+    lines, code = dossier.export(store, invoice_id, out=tmp_path / "dossier.json")
     assert code == 2
     assert lines[0] == "REFUSED  no audit entries are recorded for this invoice, nothing written"
 

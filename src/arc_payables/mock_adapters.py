@@ -15,6 +15,7 @@ from .accounting import CENT, bookable_fee_amount
 from .domain import (
     PAYABLE_INVOICE_STATUSES,
     PAYMENTS_STOPPED,
+    SIMULATED_GUARD,
     USDC_SCALE,
     AccountingEvidence,
     ERPWriteResult,
@@ -370,7 +371,7 @@ class MockPaymentProvider:
         store: SQLiteEvidenceStore,
         signer: PermitSigner | None = None,
         wallet_address: str = "0x0000000000000000000000000000000000000001",
-        guard_address: str = "0x0000000000000000000000000000000000000002",
+        guard_address: str = SIMULATED_GUARD,
         failure_mode: str | None = None,
         balance_units: int = 5_000 * USDC_SCALE,
         fee_units: int = 0,

@@ -14,7 +14,7 @@ from __future__ import annotations
 from typing import Any
 
 from .alerting import gas_is_low
-from .domain import WorkflowState, units_to_usdc
+from .domain import WorkflowState, is_simulated, units_to_usdc
 from .service import BOOKING_MISMATCHES, UNDECIDED_BY_A_PERSON, fee_stays_unknown
 
 CRITICAL = "critical"
@@ -103,6 +103,7 @@ def build_attention(workflow: Any) -> dict[str, Any]:
             "invoice_id": invoice.id,
             "invoice_number": invoice.invoice_number,
             "transaction_hash": payment.get("transaction_hash"),
+            "simulated": is_simulated(payment),
             "erp_status": payment.get("erp_status"),
             "erp_attempts": payment.get("erp_attempts"),
             "erp_next_attempt_at": payment.get("erp_next_attempt_at"),

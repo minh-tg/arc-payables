@@ -320,3 +320,24 @@ assert.equal(stepNotes({detail: {plans: [again, again, again, again]}}).at(-1), 
 def test_the_console_has_an_icon():
     link = re.search(r'<link rel="icon" href="([^"]+)"', (WEB / "index.html").read_text())
     assert link and (WEB / link[1]).read_text().startswith("<svg")
+
+
+def test_the_note_about_a_simulated_payment_goes_by_the_payment(tmp_path):
+    _run(
+        tmp_path,
+        """
+globalThis.fetch = async () => ({ok: true, json: async () => ({states: {
+  ERP_RECORDED: {plain: 'The supplier is paid.', simulated: 'It was simulated.'}, HELD: {plain: 'On hold.', simulated: null},
+}})});
+const { plainWords } = await import('./app.js');
+await new Promise((done) => setTimeout(done, 0));
+assert.equal(text(plainWords('states', 'ERP_RECORDED', true)), 'The supplier is paid. It was simulated.');
+assert.equal(text(plainWords('states', 'ERP_RECORDED', false)), 'The supplier is paid.');
+assert.equal(text(plainWords('states', 'ERP_RECORDED', undefined)), 'The supplier is paid.');
+assert.equal(text(plainWords('states', 'HELD', true)), 'On hold.');
+""",
+    )
+    invoice, payments = ((WEB / name).read_text() for name in ("invoice.js", "payments.js"))
+    assert "plainWords('states', detail.state, detail.payment?.simulated)" in invoice
+    assert "plainWords('outcomes', report.outcome.code, settlement.simulated)" in payments
+    assert "plainWords('confirmations', settlement.confirmation_status, settlement.simulated)" in payments

@@ -776,9 +776,10 @@ const explanationsReady = fetch('/explanations.json')
   })
   .catch(() => {});
 
-export function explain(kind, code) {
+export function explain(kind, code, simulated = false) {
   const entry = (explanations && explanations[kind] && explanations[kind][code]) || null;
-  return entry && entry.plain ? entry.plain : '';
+  if (!entry || !entry.plain) return '';
+  return simulated && entry.simulated ? `${entry.plain} ${entry.simulated}` : entry.plain;
 }
 
 export function explainAction(kind, code) {
@@ -789,8 +790,8 @@ export function explainAction(kind, code) {
 // The service's plain words for one code, shown always rather than only while the explanations are
 // on. Reading a screen should not require decoding NEEDS_RECONCILIATION first, whether or not the
 // reader is new here, so this is part of the console rather than part of the guided layer.
-export function plainWords(kind, code) {
-  const text = explain(kind, code);
+export function plainWords(kind, code, simulated = false) {
+  const text = explain(kind, code, simulated);
   return text ? h('div', { class: 'muted' }, text) : null;
 }
 

@@ -194,18 +194,20 @@ def test_a_failing_check_keeps_its_reason_beside_the_plain_words():
     assert explained["code"] == "cash_reserve"
 
 
-def test_recorded_settlement_words_do_not_invent_mock_chain_transfers():
-    rows = [
-        e.STATES["ERP_RECORDED"],
-        e.OUTCOMES["settled_and_recorded"],
-        e.STATES["CONFIRMED"],
-        e.CONFIRMATIONS["CONFIRMED"],
-    ]
-    for row in rows:
+def test_only_words_about_a_finished_payment_have_a_note_for_simulated_ones():
+    """The note is kept apart: added to a real payment, it would read as if the supplier was not paid."""
+    noted = {(name, code) for name in e.PUBLISHED for code, row in getattr(e, name).items() if row.get("simulated")}
+    assert noted == {
+        ("STATES", "CONFIRMED"),
+        ("STATES", "ERP_RECORDED"),
+        ("OUTCOMES", "settled_and_recorded"),
+        ("CONFIRMATIONS", "CONFIRMED"),
+    }
+    for name, code in noted:
+        row = getattr(e, name)[code]
+        assert row["simulated"] == "The payment was simulated, so no money moved."
         text = row["plain"].lower()
-        assert "paid on chain" not in text
-        assert "chain accepted" not in text
-        assert "with simulated payments, no money moved" in text
+        assert not any(words in text for words in ("simulated", "no money", "paid on chain", "chain accepted"))
 
 
 def test_inflight_words_describe_provider_confirmation_not_assumed_chain_activity():
