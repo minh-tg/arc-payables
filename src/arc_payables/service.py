@@ -826,6 +826,15 @@ class APWorkflow:
                 "invoice_already_settled",
                 "This invoice already has a payment and cannot be linked to another bill.",
             )
+        if existing_payment and purchase_invoice_id != invoice.purchase_invoice_id:
+            # Until its permit is dead, the failed payment can still pay the bill it was made for. That bill would be free
+            # to be imported again after the link, and could then be paid twice.
+            if self._check_failed_attempt_is_dead(invoice, existing_payment) is not None:
+                raise WorkflowError(
+                    409,
+                    "invoice_already_settled",
+                    "The payment went through after all, so this invoice stays with the bill it paid. Reload the page.",
+                )
         try:
             payable, _evidence = self.accounting.import_invoice(purchase_invoice_id)
         except LookupError as exc:

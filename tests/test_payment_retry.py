@@ -479,6 +479,34 @@ def test_a_failure_a_retry_closed_does_not_count_as_needing_attention(runtime):
     assert totals["replaced_failures"] == 1
 
 
+def test_the_link_changes_only_once_the_failed_payment_is_dead(runtime):
+    """Otherwise the first bill could be imported again and paid a second time."""
+    from arc_payables.domain import PaymentStatus, PaymentSubmission
+    from arc_payables.service import WorkflowError
+
+    store, workflow = runtime["store"], runtime["workflow"]
+    invoice_id = _fail_first_attempt(runtime)
+    bill = store.get_invoice(invoice_id).purchase_invoice_id
+    store.seed_fixture("erp_payable", "PINV-OTHER", {**runtime["accounting"].payable(bill), "invoice_id": "PINV-OTHER"})
+
+    def refused():
+        with pytest.raises(WorkflowError) as error:
+            workflow.link_to_purchase_invoice(invoice_id, "PINV-OTHER", "controller")
+        assert store.get_invoice(invoice_id).purchase_invoice_id == bill
+        return error.value.code
+
+    assert refused() == "failed_permit_still_valid"
+    _expire_permit(runtime, invoice_id)
+    payment = store.get_payment(invoice_id)
+    runtime["payment"]._payments_by_id[payment["payment_id"]] = PaymentSubmission(
+        PaymentStatus.CONFIRMED, "0x" + "ab" * 32, "mock-op"
+    )
+    assert refused() == "invoice_already_settled"
+    # What was paid is booked on the bill it was paid for.
+    assert store.get_payment(invoice_id)["state"] == WorkflowState.ERP_RECORDED.value
+    assert runtime["accounting"].payable(bill)["status"] == "PAID"
+
+
 def _settles_after_linking_another_bill(runtime, *, extra_units: int) -> str:
     """The payment counts as failed, the invoice gets another bill, and then the payment turns out to be paid."""
     from arc_payables.domain import PaymentStatus, PaymentSubmission

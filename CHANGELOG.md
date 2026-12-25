@@ -121,6 +121,8 @@ a release renames that section to the new version.
 
 ### Fixed
 
+- After a failed payment, an invoice could be linked to another bill while that payment could still go through. The first
+  bill could then be imported and paid again. The link now waits until the failed payment is certain to be dead.
 - **A bill could be paid twice with a local key.** It took two network faults in a row and a person who paid the
   "failed" bill again. The app now asks the contract before it calls any payment failed, and finds the transaction that paid.
 - A paid bill was marked as failed when Circle or the node didn't answer one question after the sending. It now stays
