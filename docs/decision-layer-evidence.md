@@ -17,7 +17,7 @@ missing or conflicting fact never reaches the model, because reasoning cannot su
 The model also orders the payment queue when the balance cannot cover everything.
 
 The model's answer is advisory. The deterministic policy, the evidence-bound permit and the
-`PaymentGuard` caps run afterwards and are not reachable from model output. Spend is computed in
+The payment contract's caps run afterwards and are not reachable from model output. Spend is computed in
 code from the balance and the reserve floor; the model supplies a sequence only.
 
 ## Results

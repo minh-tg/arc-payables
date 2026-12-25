@@ -148,7 +148,7 @@ def test_a_payment_without_a_signature_is_refused_unsent():
 def test_the_whole_balance_can_be_paid_but_not_without_gas(monkeypatch, balance, gas, code):
     provider = _provider({"eth_getBalance": hex(gas), "eth_call": f"0x{balance:064x}"})
     provider._chain_verified = True
-    monkeypatch.setattr(provider, "_guard_used", lambda _payment_id: False)
+    monkeypatch.setattr(provider, "_guard_used", lambda _payment_id, _guard=None: False)
     monkeypatch.setattr(provider, "guard_precondition_failure", lambda _permit: "REACHED_THE_CONTRACT_CHECKS")
     assert provider.submit_authorized(_payment(provider)).failure_code == code
 
@@ -195,26 +195,3 @@ def test_waiting_for_a_receipt_ends_at_the_deadline(monkeypatch):
     clock = iter([100.0, 130.0])
     monkeypatch.setattr(local_payment.time, "monotonic", lambda: next(clock))
     assert provider._wait_receipt("0x" + "ef" * 32) is None
-
-
-# The emergency stop
-
-
-def test_the_emergency_stop_needs_its_own_key():
-    with pytest.raises(RuntimeError, match="PAYMENT_GUARD_PAUSER_KEY is not configured"):
-        _provider().set_guard_paused(True)
-
-
-@pytest.mark.parametrize("receipt", [{"status": "0x0"}, None], ids=["reverted", "not seen"])
-def test_a_stop_that_did_not_happen_is_not_reported_as_done(monkeypatch, receipt):
-    provider = _provider(
-        {
-            "eth_getTransactionCount": "0x0",
-            "eth_getBlockByNumber": {"baseFeePerGas": "0x1"},
-            "eth_sendRawTransaction": "0x" + "ef" * 32,
-        },
-        payment_guard_pauser_key="0x" + "66" * 32,
-    )
-    monkeypatch.setattr(provider, "_wait_receipt", lambda _hash: receipt)
-    with pytest.raises(RuntimeError, match="reverted or was not observed"):
-        provider.set_guard_paused(True)

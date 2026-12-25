@@ -364,7 +364,7 @@ def assert_contract_limits(page: Page) -> None:
             "200.00 USDC every 5 minutes",
         ),
         ("local", None, "Could not be read"),
-        ("circle", None, "Run the live checks in"),
+        ("circle", None, "Could not be read"),
     ]
     for answers["provider"], answers["caps"], expected in cases:
         page.goto(f"{BASE_URL}/console/#/overview", wait_until="domcontentloaded")

@@ -123,7 +123,7 @@ def test_the_sink_never_takes_the_loop_down():
     failures = sink.send(alerts)
     assert len(failures) == 1
     assert failures[0]["code"] == "audit_chain_broken"
-    assert "the alerting endpoint is down" in failures[0]["error"]
+    assert failures[0]["error"] == "RuntimeError: not delivered"
     # A failed delivery is not recorded as sent, so the next pass tries again.
     assert sink.send(alerts)[0]["code"] == "audit_chain_broken"
 

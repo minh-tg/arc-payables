@@ -184,6 +184,20 @@ class ScreeningStatus(StrEnum):
     INCONCLUSIVE = "INCONCLUSIVE"
 
 
+#: The contract address in the permit of every simulated payment. No contract can be there: it is a built-in address.
+SIMULATED_GUARD = "0x0000000000000000000000000000000000000002"
+
+
+def is_simulated(payment: dict | None) -> bool:
+    """Whether this payment was simulated. The settings can't tell: they may have changed since it was made."""
+    permit = (payment or {}).get("permit") or {}
+    return str(permit.get("guard_address") or "").lower() == SIMULATED_GUARD
+
+
+#: A provider answers NOT_FOUND with this when `may_send` said no right before the payment itself.
+PAYMENTS_STOPPED = "PAYMENTS_STOPPED"
+
+
 class PaymentStatus(StrEnum):
     PENDING = "PENDING"
     CONFIRMED = "CONFIRMED"
@@ -304,6 +318,8 @@ class AccountingEvidence:
     source_supplier_id: str | None = None
     source_invoice_id: str | None = None
     source_invoice_lines: tuple[InvoiceLine, ...] = ()
+    corrects_invoice_ids: tuple[str, ...] = ()
+    """The cancelled bills this one replaces, if it is a corrected copy. Only read when a bill is imported."""
 
 
 @dataclass(frozen=True)
@@ -321,6 +337,18 @@ class SettledPayment:
 
 
 @dataclass(frozen=True)
+class RecentPayment:
+    """One payment that was sent or can still go out, for the limits on a supplier and a day."""
+
+    supplier_id: str
+    recipient: str | None
+    amount_units: int
+    at: datetime
+    reviewed: bool
+    """A reviewer accepted the invoice, so the amount did not go out unseen."""
+
+
+@dataclass(frozen=True)
 class InvoiceHistory:
     """Other recorded invoices and this supplier's settlements, read before evaluation.
 
@@ -332,6 +360,7 @@ class InvoiceHistory:
     other_invoices: tuple[InvoiceRecord, ...] = ()
     settled_payments: tuple[SettledPayment, ...] = ()
     other_invoice_states: tuple[tuple[str, str], ...] = ()
+    recent_payments: tuple[RecentPayment, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -375,6 +404,8 @@ class Decision:
     audit; it has no authority over the decision itself."""
     review_hash: str = ""
     """The evidence hash without the treasury balance. A human approval is bound to this."""
+    approvals_needed: int = 1
+    """How many different reviewers it takes, counting what the supplier already got this week."""
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -387,6 +418,7 @@ class Decision:
             "policy_checks": [asdict(check) for check in self.checks],
             "evidence_hash": self.evidence_hash,
             "review_hash": self.review_hash,
+            "approvals_needed": self.approvals_needed,
             "policy_version": self.policy_version,
             "evaluated_at": self.evaluated_at.isoformat(),
             "advisory": self.advisory,
@@ -449,8 +481,8 @@ class PaymentSubmission:
     fee_breakdown: dict[str, int] | None = None
     """Measured fee per on-chain stage of this payment.
 
-    Settling one authorization can take several operations - clearing an old allowance, setting the
-    exact one, then the guarded call - and every one of them costs gas that this deployment absorbs.
+    A payment is one operation, ``guard``. Records from before PaymentVault can also have the operations that set
+    an allowance (``approve``, ``approve_reset``), and every one of them cost gas that this deployment absorbed.
     ``fee_units`` is their sum, so the ledger books the whole cost, and this records where it went
     so an accountant can reconcile the total against the individual transactions.
     """

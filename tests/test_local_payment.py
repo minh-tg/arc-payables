@@ -20,7 +20,7 @@ from arc_payables.mock_adapters import MockAccountingConnector
 from arc_payables.policy import DeterministicPolicy
 from arc_payables.security import EIP712PermitSigner
 from arc_payables.seed import APPROVED_WALLET, seed_demo
-from arc_payables.service import APWorkflow
+from arc_payables.service import APWorkflow, WorkflowError
 from arc_payables.settings import Settings
 from arc_payables.store import SQLiteEvidenceStore
 
@@ -33,7 +33,7 @@ def chain():
     with AnvilChain() as running:
         running.deploy_suite(EIP712PermitSigner(DEFAULT_POLICY_KEY).address, epoch_length=SINGLE_EPOCH_LENGTH)
         running.fund_native(running.wallet.address, 10**18)
-        running.mint(running.wallet.address, 5_000 * USDC_SCALE)
+        running.fund_payments(5_000 * USDC_SCALE)
         yield running
 
 
@@ -88,17 +88,15 @@ def test_pays_the_supplier_exactly_and_reports_a_measured_fee(tmp_path, chain):
         assert chain.erc20_balance(SUPPLIER) - before == INVOICE_USDC * USDC_SCALE
         assert payment["transaction_hash"].startswith("0x")
 
-        # The booked fee must be the cost of *every* on-chain operation, not just the guarded call:
-        # this deployment also pays for setting the exact allowance. The expected total is rebuilt
-        # here from each operation's own receipt, read back off the chain, so neither a wrong scale
-        # nor a dropped operation can pass.
+        # The expected fee is rebuilt from the receipt on the chain, so neither a wrong scale nor a dropped
+        # operation can pass.
         stored = store.get_payment(invoice_id)
         operations = [
             (event["payload"]["stage"], event["payload"]["provider_transaction_id"])
             for event in store.events(invoice_id)
             if event["type"] == "PAYMENT_OPERATION_SUBMITTED"
         ]
-        assert [stage for stage, _ in operations] == ["approve", "guard"], operations
+        assert [stage for stage, _ in operations] == ["guard"], operations
         per_stage = {}
         for stage, tx_hash in operations:
             receipt = provider._wait_receipt(tx_hash)
@@ -107,13 +105,66 @@ def test_pays_the_supplier_exactly_and_reports_a_measured_fee(tmp_path, chain):
         expected_units = sum(per_stage.values())
         assert int(stored["fee_units"]) == expected_units, per_stage
         assert stored["fee_breakdown"] == per_stage
-        # Both operations really did cost something, or this test would prove nothing.
-        assert per_stage["approve"] > 0 and per_stage["guard"] > 0
         assert expected_units > 1, "a gas cost this size must not collapse to a single micro-USDC"
 
-        # The exact allowance the guard pulled is fully consumed, leaving nothing behind.
-        assert provider._allowance() == 0
+        assert chain.erc20_balance(chain.wallet.address) == 0, "the wallet never held the payment money"
         assert provider._guard_used(stored["permit"]["payment_id"]) is True
+    finally:
+        provider.close()
+
+
+@pytest.mark.parametrize(
+    ("gas_used", "price", "fee"),
+    [
+        ("0x5208", "0x3b9aca00", 21),
+        ("0x5208", "0x0", 0),
+        (None, "0x3b9aca00", None),
+        ("0x5208", None, None),
+        (None, None, None),
+    ],
+)
+@pytest.mark.parametrize("left_out", [True, False], ids=["left out", "null"])
+def test_a_fee_the_node_does_not_name_is_unknown_and_not_zero(chain, monkeypatch, gas_used, price, fee, left_out):
+    receipt = {"status": "0x1", "gasUsed": gas_used, "effectiveGasPrice": price}
+    if left_out:
+        receipt = {name: value for name, value in receipt.items() if value is not None}
+    provider = _provider(chain)
+    try:
+        monkeypatch.setattr(provider, "_wait_receipt", lambda tx_hash: receipt)
+        monkeypatch.setattr(provider, "_price_from_transaction", lambda tx_hash: None)
+        found = provider._status_from_receipt("0x" + "ab" * 32)
+        assert (found.status.value, found.fee_units) == ("CONFIRMED", fee)
+    finally:
+        provider.close()
+
+
+def test_a_price_missing_in_the_receipt_is_read_from_the_mined_transaction(tmp_path, chain, monkeypatch):
+    _settings_, store, provider, workflow, invoice_id = _workflow(tmp_path, chain)
+    try:
+        workflow.evaluate(invoice_id)
+        workflow.submit_payment(invoice_id)
+        paid = store.get_payment(invoice_id)
+        ask, change = provider._rpc, {}
+
+        def rpc(method, params, **options):
+            answer = ask(method, params, **options)
+            if method == "eth_getTransactionReceipt":
+                answer = {k: v for k, v in answer.items() if k not in {"effectiveGasPrice", "gasPrice"}}
+            if method == "eth_getTransactionByHash":
+                if change.get("fails"):
+                    raise LocalPaymentError("the node is down")
+                answer = {**answer, **change}
+            return answer
+
+        monkeypatch.setattr(provider, "_rpc", rpc)
+        assert paid["fee_units"] > 1
+        assert provider._status_from_receipt(paid["transaction_hash"]).fee_units == paid["fee_units"]
+        # A node that is behind still shows the highest price the sender allowed, which is not what was paid.
+        for case in ({"blockNumber": None}, {"fails": True}):
+            change.clear()
+            change.update(case)
+            found = provider._status_from_receipt(paid["transaction_hash"])
+            assert (found.status.value, found.fee_units) == ("CONFIRMED", None)
     finally:
         provider.close()
 
@@ -133,9 +184,10 @@ def test_a_crash_after_broadcast_is_recovered_not_replayed(tmp_path, chain):
             inspected = restarted.inspect_payment(recovery_input)
             assert inspected.status.value == "CONFIRMED"
             assert inspected.transaction_hash == stored["transaction_hash"]
-            # And a fresh submission is refused rather than paying twice.
+            # And a fresh submission finds the first one rather than paying twice.
             retried = restarted.submit_authorized(recovery_input)
-            assert retried.status.value in {"UNCERTAIN", "FAILED"}
+            assert (retried.status.value, retried.transaction_hash) == ("CONFIRMED", stored["transaction_hash"])
+            assert retried.fee_units == stored["fee_units"]
             assert chain.erc20_balance(SUPPLIER) == settled
         finally:
             restarted.close()
@@ -151,11 +203,8 @@ def test_a_replayed_permit_is_refused_by_the_guard(tmp_path, chain):
         stored = store.get_payment(invoice_id)
         before = chain.erc20_balance(SUPPLIER)
         replay = provider.submit_authorized(stored)
-        assert replay.status.value in {"UNCERTAIN", "FAILED"}
-        assert replay.failure_code in {
-            "ONCHAIN_PAYMENT_ALREADY_USED",
-            "ONCHAIN_PAYMENT_USED_HASH_REQUIRES_RECONCILIATION",
-        }
+        # Nothing is sent again. The answer names the transaction that paid.
+        assert (replay.status.value, replay.transaction_hash) == ("CONFIRMED", stored["transaction_hash"])
         assert chain.erc20_balance(SUPPLIER) == before
     finally:
         provider.close()
@@ -223,6 +272,31 @@ def test_guard_budget_and_spend_are_read_back_off_the_chain(tmp_path, chain):
         provider.close()
 
 
+def test_a_stop_during_the_last_checks_keeps_the_payment_back(tmp_path, chain, monkeypatch):
+    settings, store, provider, workflow, invoice_id = _workflow(tmp_path, chain)
+    try:
+        before = chain.erc20_balance(SUPPLIER)
+        simulate = provider._simulate
+
+        def stop_then_simulate(call_data):
+            workflow.stop_payments({"reviewer": "Dana"})
+            return simulate(call_data)
+
+        monkeypatch.setattr(provider, "_simulate", stop_then_simulate)
+        workflow.evaluate(invoice_id)
+        workflow.submit_payment(invoice_id)
+        payment = store.get_payment(invoice_id)
+        assert payment["withheld_reason"] == "WITHHELD_STOPPED"
+        assert chain.erc20_balance(SUPPLIER) == before
+
+        monkeypatch.setattr(provider, "_simulate", simulate)
+        workflow.allow_payments({"reviewer": "Dana"})
+        assert workflow.reconcile_payment(invoice_id)["state"] == WorkflowState.ERP_RECORDED.value
+        assert chain.erc20_balance(SUPPLIER) - before == INVOICE_USDC * USDC_SCALE
+    finally:
+        provider.close()
+
+
 def test_a_paused_guard_is_refused_before_anything_is_sent(tmp_path, chain):
     """The pause control exists so an incident can be stopped without redeploying the guard."""
     settings, store, provider, workflow, invoice_id = _workflow(tmp_path, chain)
@@ -241,6 +315,9 @@ def test_a_paused_guard_is_refused_before_anything_is_sent(tmp_path, chain):
             assert chain.erc20_balance(SUPPLIER) == before
             assert chain.guard_used(permit["payment_id"]) is False
             assert chain.epoch_spent() == spent_before
+            # The contract's own answer is named too, if the pause comes right after the app looked.
+            provider.guard_precondition_failure = lambda _permit: None
+            assert provider.submit_authorized(permit).failure_code == "GUARD_PAUSED"
         finally:
             chain.set_guard_paused(False)
         assert provider._guard_paused() is False
@@ -271,7 +348,7 @@ def _fresh_permit(chain) -> dict:
     }
 
 
-def test_on_chain_budget_refuses_a_payment_the_policy_approves(tmp_path):
+def test_on_chain_budget_refuses_a_payment_the_policy_approves(tmp_path, monkeypatch):
     """The policy allows 250 USDC; a 100 USDC contract cap refuses it, naming the cap."""
     with AnvilChain() as bounded:
         bounded.deploy_suite(
@@ -282,7 +359,7 @@ def test_on_chain_budget_refuses_a_payment_the_policy_approves(tmp_path):
             epoch_length=SINGLE_EPOCH_LENGTH,
         )
         bounded.fund_native(bounded.wallet.address, 10**18)
-        bounded.mint(bounded.wallet.address, 5_000 * USDC_SCALE)
+        bounded.fund_payments(5_000 * USDC_SCALE)
         settings, store, provider, workflow, invoice_id = _workflow(tmp_path, bounded)
         try:
             evaluated = workflow.evaluate(invoice_id)
@@ -290,6 +367,14 @@ def test_on_chain_budget_refuses_a_payment_the_policy_approves(tmp_path):
             assert settings.max_invoice_usdc == Decimal("1000")
             before = bounded.erc20_balance(SUPPLIER)
 
+            with pytest.raises(WorkflowError) as refused:
+                workflow.submit_payment(invoice_id)
+            assert refused.value.code == "above_contract_limit"
+            assert store.get_payment(invoice_id) is None, "nothing is authorized, so nothing has to be retried"
+
+            # Without the app's questions, the contract itself still refuses it.
+            monkeypatch.setattr(provider, "contract_refusal", lambda _recipient, _units, _seen: None)
+            monkeypatch.setattr(provider, "guard_precondition_failure", lambda _permit: None)
             result = workflow.submit_payment(invoice_id)
 
             assert result["state"] == WorkflowState.FAILED.value
@@ -306,8 +391,7 @@ def test_insufficient_balance_fails_before_broadcasting(tmp_path, chain):
     try:
         workflow.evaluate(invoice_id)
         before = chain.erc20_balance(SUPPLIER)
-        drained = chain.erc20_balance(chain.wallet.address)
-        chain.transfer("0x00000000000000000000000000000000000000ff", drained)
+        chain.withdraw(chain.erc20_balance(chain.guard_address))
         try:
             from arc_payables.domain import ARC_TESTNET_CHAIN_ID, ARC_TESTNET_USDC, PaymentPermit
 
@@ -333,7 +417,7 @@ def test_insufficient_balance_fails_before_broadcasting(tmp_path, chain):
             # Nothing was broadcast, so the supplier balance is untouched.
             assert chain.erc20_balance(SUPPLIER) == before
         finally:
-            chain.mint(chain.wallet.address, 5_000 * USDC_SCALE)
+            chain.fund_payments(5_000 * USDC_SCALE)
     finally:
         provider.close()
 

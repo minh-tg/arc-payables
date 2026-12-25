@@ -26,6 +26,8 @@ from .domain import utcnow
 SOURCE = "arc-payables"
 
 WARNING = "warning"
+#: One payment on Arc Testnet cost about a cent, so this is enough for several more.
+LOW_GAS_USDC = 0.1
 CRITICAL = "critical"
 
 
@@ -44,6 +46,11 @@ class Alert:
         if self.key:
             body["key"] = self.key
         return body
+
+
+def gas_is_low(snapshot: dict[str, Any]) -> bool:
+    left = snapshot.get("wallet_gas_usdc")
+    return left is not None and left < LOW_GAS_USDC
 
 
 def evaluate_alerts(
@@ -87,6 +94,45 @@ def evaluate_alerts(
                 CRITICAL,
                 f"the treasury is {abs(headroom):.6f} USDC below the configured reserve floor",
                 {"headroom_usdc": headroom, "reserve_usdc": snapshot.get("reserve_usdc")},
+            )
+        )
+
+    stop = snapshot.get("payments_stop")
+    if stop:
+        alerts.append(Alert("payments_stopped", WARNING, "all payments are stopped", {"since": stop["stopped_at"]}))
+
+    backup = snapshot.get("backup") or {}
+    if backup.get("overdue"):
+        newest = backup.get("newest_at")
+        alerts.append(
+            Alert(
+                "backup_overdue",
+                CRITICAL,
+                f"the newest good backup is {backup['age_seconds'] // 60} minutes old"
+                if newest
+                else "there is no backup",
+                {"newest_at": newest},
+            )
+        )
+
+    if gas_is_low(snapshot) and not snapshot.get("wallet_gas_sponsored"):
+        alerts.append(
+            Alert(
+                "wallet_gas_low",
+                WARNING,
+                f"the paying wallet has {snapshot['wallet_gas_usdc']:.6f} USDC left for gas",
+                {"wallet_gas_usdc": snapshot["wallet_gas_usdc"]},
+            )
+        )
+
+    unknown = [entry for entry in snapshot.get("unknown_payments") or [] if entry["new"]]
+    if unknown:
+        alerts.append(
+            Alert(
+                "unknown_payments",
+                CRITICAL,
+                f"{len(unknown)} payment(s) on the blockchain are not known to this app",
+                {"count": len(unknown), "transactions": [entry["transaction_hash"] for entry in unknown[:5]]},
             )
         )
 
@@ -160,7 +206,7 @@ class WebhookSink:
         try:
             self._poster(self.url, payload)
         except Exception as exc:
-            return [{"code": alert.code, "error": f"{type(exc).__name__}: {exc}"[:200]} for alert in due]
+            return [{"code": alert.code, "error": _delivery_error(exc)} for alert in due]
         for alert in due:
             self._sent[alert.key or alert.code] = self._clock()
         return []
@@ -170,6 +216,15 @@ class WebhookSink:
 
         response = httpx.post(url, json=payload, timeout=self.timeout)
         response.raise_for_status()
+
+
+def _delivery_error(error: Exception) -> str:
+    """What went wrong, without the error's own text: that names the destination, whose path can be a password.
+
+    The result is stored with the worker's run, where everyone who may read can see it.
+    """
+    status = getattr(getattr(error, "response", None), "status_code", None)
+    return f"{type(error).__name__}: {f'HTTP {status}' if status else 'not delivered'}"
 
 
 def log_alerts(alerts: list[Alert], stream=None) -> None:

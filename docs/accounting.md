@@ -10,22 +10,18 @@ Two subjects live here, and they have opposite shapes:
 
 ## The fee model: every operation, not just the settlement
 
-Settling one authorization can take up to three on-chain operations:
+A payment is one on-chain operation, `guard`: the call that moves the money. Its measured fee is booked.
 
-| Stage | When it happens | Cost attribution |
-| --- | --- | --- |
-| `approve_reset` | only when a stale, non-zero allowance is left over | Measure the operation; establish who bears the cost |
-| `approve` | whenever the allowance is not already exactly right | Measure the operation; establish who bears the cost |
-| `guard` | always: the guarded call that moves the money | Measure the operation; establish who bears the cost |
+Records from before `PaymentVault` can have two more, because the first contract took the money from the wallet and
+needed an allowance first: `approve_reset` and `approve`. Their fees stay part of the total. Finance has to establish
+who bears the cost of each operation.
 
-Earlier versions booked the **`guard` operation's fee only**. That understated the aggregate
-metered cost of executing the workflow, even though the supplier received the authorized amount.
 A metered fee is not automatically a business expense: an operation with a nonzero paymaster field can
 name a protocol-level payer without establishing the ultimate funding, billing or reimbursement
 arrangement.
 Finance must approve that interpretation before production posting.
 
-Now each stage is measured as it confirms and the recorded `fee_units` is their **sum**, with
+Each stage is measured as it confirms and the recorded `fee_units` is their **sum**, with
 `fee_breakdown` recording where the money went:
 
 ```json
@@ -35,8 +31,8 @@ Now each stage is measured as it confirms and the recorded `fee_units` is their 
 The invariants this rests on, each pinned by a test:
 
 * `fee_units == sum(fee_breakdown.values())` — the total always explains itself.
-* Two operations of the same stage (a reset then a new allowance) are **summed**, not overwritten.
-* A payment that needed no approval books only the `guard` fee: nothing is invented.
+* Two operations of the same stage are **summed**, not overwritten.
+* A new payment books only the `guard` fee: nothing is invented.
 * A payment that fails *after* the allowance was set still records what was spent. A failed payment
   is not a free one.
 * A deferred fee is **merged**, never replaced. When the provider cannot yet name the settlement
@@ -175,6 +171,6 @@ uv run pytest -q tests/test_fee_completeness.py tests/test_writeback_fee.py
 # The fee measured against real receipts on a real EVM
 uv run pytest -q tests/test_local_payment.py -k measured_fee
 
-# The Circle path, including the allowance operation's fee
+# The Circle path
 uv run pytest -q tests/test_circle_executor.py -k settles_the_supplier
 ```

@@ -31,8 +31,10 @@ from arc_payables.reconcile import (
     RANGE_TRUNCATED,
     RECORDED_TRANSACTION_LACKS_EVENT,
     SETTLED_BUT_RECORDED_FAILED,
+    SETTLED_BUT_RECORDED_OPEN,
     SETTLED_NOT_RECORDED,
     SETTLEMENT_WITHOUT_EVIDENCE,
+    TRANSACTION_HASH_MISMATCH,
     UNRESOLVED_UNCERTAINTY,
     WRONG_CHAIN,
     ReconciliationUnavailable,
@@ -94,6 +96,13 @@ def _settle(workflow, invoice_id: str) -> dict:
     return payment
 
 
+def _expire_permit(store, invoice_id: str) -> None:
+    """The permit ran out long before the newest block, so the payment cannot arrive any more."""
+    payment = store.get_payment(invoice_id)
+    permit = {**payment["permit"], "expiry": 1_700_000_000}
+    store.update_payment(invoice_id, {"permit": permit}, payment["state"], "TEST_EXPIRE_PERMIT")
+
+
 def _forget_transaction(store, invoice_id: str) -> None:
     """Model a process that died after submitting but before recording the hash.
 
@@ -117,7 +126,7 @@ def _log(
     evidence_hash: str | None = None,
     payer: str | None = None,
     payment_id: str | None = None,
-    tx_hash: str = "0x" + "99" * 32,
+    tx_hash: str | None = None,
     block: int = 5,
     log_index: int = 0,
 ) -> dict:
@@ -139,7 +148,7 @@ def _log(
                 amount_units if amount_units is not None else permit["amount_units"],
             ],
         ).hex(),
-        "transactionHash": tx_hash,
+        "transactionHash": tx_hash or payment.get("transaction_hash") or "0x" + "99" * 32,
         "blockNumber": hex(block),
         "logIndex": hex(log_index),
     }
@@ -156,7 +165,9 @@ class StubRpc:
         logs: list[dict] | None = None,
         receipts: dict[str, dict] | None = None,
         fail_on: set[str] | None = None,
+        created: int = 0,
     ):
+        self.created = created
         self.chain_id = chain_id
         self.latest = latest
         self.logs = logs or []
@@ -179,6 +190,11 @@ class StubRpc:
             return [log for log in self.logs if start <= int(log["blockNumber"], 16) <= end]
         if method == "eth_getTransactionReceipt":
             return self.receipts.get(params[0])
+        if method == "eth_getCode":
+            created = self.created if params[0] == GUARD else 0  # USDC is as old as the chain.
+            return "0x60" if int(params[1], 16) >= created else "0x"
+        if method == "eth_getBlockByNumber":
+            return {"timestamp": hex(1_790_000_000 + int(params[0], 16) // 2)}
         raise AssertionError(f"unexpected RPC call {method}")
 
 
@@ -299,6 +315,7 @@ def test_full_coverage_without_settlement_proves_an_unsent_authorization_did_not
     payment = _settle(workflow, invoice_id)
     # Rewind the record to a state that admits uncertainty, as a crash before broadcast would.
     _forget_transaction(store, invoice_id)
+    _expire_permit(store, invoice_id)
 
     report = reconcile(store, _settings(tmp_path), rpc=StubRpc(logs=[], latest=500), from_block=0)
     assert NOT_SETTLED_PROVEN in _kinds(report)
@@ -315,6 +332,46 @@ def test_a_failed_record_that_settled_on_chain_is_blocking(tmp_path):
     report = reconcile(store, _settings(tmp_path), rpc=StubRpc(logs=[_log(payment)]))
     assert report.ok is False
     assert SETTLED_BUT_RECORDED_FAILED in _kinds(report)
+
+
+@pytest.mark.parametrize(
+    ("state", "confirmation"),
+    [("AUTHORIZED", "NOT_SUBMITTED"), ("SUBMITTED", "PENDING"), ("NEEDS_RECONCILIATION", "UNCERTAIN")],
+)
+def test_a_settled_payment_the_app_still_calls_open_is_reported(tmp_path, state, confirmation):
+    workflow, store, invoice_id = _workflow(tmp_path)
+    payment = _settle(workflow, invoice_id)
+    unknown = {"confirmation_status": confirmation, "transaction_hash": None, "provider_transaction_id": None}
+    store.update_payment(invoice_id, unknown, state, "TEST_STILL_OPEN")
+
+    report = reconcile(store, _settings(tmp_path), rpc=StubRpc(logs=[_log(payment)]))
+
+    assert [(f.kind, f.severity, f.invoice_id) for f in report.findings] == [
+        (SETTLED_BUT_RECORDED_OPEN, "review", invoice_id)
+    ]
+    assert payment["transaction_hash"] in report.findings[0].detail
+    assert "every recorded payment is accounted for" not in reconcile_module._format(report)
+
+
+def test_a_record_that_names_another_transaction_is_blocking(tmp_path):
+    workflow, store, invoice_id = _workflow(tmp_path)
+    payment = _settle(workflow, invoice_id)
+    store.update_payment(invoice_id, {"transaction_hash": "0x" + "12" * 32}, payment["state"], "TEST_OTHER_HASH")
+
+    report = reconcile(store, _settings(tmp_path), rpc=StubRpc(logs=[_log(payment)]))
+
+    assert report.ok is False
+    assert [(f.kind, f.invoice_id) for f in report.findings] == [(TRANSACTION_HASH_MISMATCH, invoice_id)]
+
+
+def test_the_spelling_of_a_transaction_hash_is_no_difference(tmp_path):
+    workflow, store, invoice_id = _workflow(tmp_path)
+    payment = _settle(workflow, invoice_id)
+    shouted = "0x" + payment["transaction_hash"][2:].upper()
+
+    report = reconcile(store, _settings(tmp_path), rpc=StubRpc(logs=[_log(payment, tx_hash=shouted)]))
+
+    assert report.findings == []
 
 
 def test_an_unsent_authorization_is_not_reported_at_all(tmp_path):
@@ -508,6 +565,62 @@ def test_a_record_from_another_guard_is_not_reconciled_against_this_one(tmp_path
     assert GUARD_MISMATCH in _kinds(report)
 
 
+def _from_the_contract_before(payment: dict, **changed) -> dict:
+    return {**_log(payment, tx_hash=payment["transaction_hash"] or "0x" + "99" * 32, **changed), "address": OTHER_GUARD}
+
+
+@pytest.mark.parametrize("known_from", ["saved history", "transaction"])
+def test_a_payment_of_the_contract_used_before_is_checked_against_that_contract(tmp_path, monkeypatch, known_from):
+    workflow, store, invoice_id = _workflow(tmp_path, guard=OTHER_GUARD)
+    payment = _settle(workflow, invoice_id)
+
+    def compared(log):
+        if known_from == "transaction":
+            return reconcile(
+                store, _settings(tmp_path), rpc=StubRpc(receipts={payment["transaction_hash"]: {"logs": [log]}})
+            )
+        read = type(store).contract_logs
+        monkeypatch.setattr(
+            store, "contract_logs", lambda chain, at: [log] if at == OTHER_GUARD else read(store, chain, at)
+        )
+        return reconcile(store, _settings(tmp_path), rpc=StubRpc())
+
+    report = compared(_from_the_contract_before(payment))
+    assert report.ok is True, "changing the contract as planned is not a fault"
+    assert [(f.kind, f.severity) for f in report.findings] == [(GUARD_MISMATCH, "review")]
+    wrong = compared(_from_the_contract_before(payment, amount_units=payment["permit"]["amount_units"] + 1))
+    assert wrong.ok is False and "amount_mismatch" in _kinds(wrong)
+
+
+def test_an_unclear_payment_of_the_contract_used_before_is_never_called_unpaid(tmp_path):
+    """The new contract knows nothing about it. "It did not settle" would let the bill be paid a second time."""
+    workflow, store, invoice_id = _workflow(tmp_path, guard=OTHER_GUARD)
+    _settle(workflow, invoice_id)
+    _forget_transaction(store, invoice_id)
+    _expire_permit(store, invoice_id)
+    report = reconcile(store, _settings(tmp_path), rpc=StubRpc())
+    assert NOT_SETTLED_PROVEN not in _kinds(report)
+    assert [(f.kind, f.severity) for f in report.findings] == [(GUARD_MISMATCH, "blocking")]
+    assert "Do not pay it another way" in report.findings[0].detail
+
+
+def test_a_node_that_does_not_answer_is_no_fault_of_an_older_payment(tmp_path):
+    workflow, store, invoice_id = _workflow(tmp_path, guard=OTHER_GUARD)
+    _settle(workflow, invoice_id)
+    report = reconcile(store, _settings(tmp_path), rpc=StubRpc(fail_on={"eth_getTransactionReceipt"}))
+    assert report.ok is True
+    assert _kinds(report) == {UNRESOLVED_UNCERTAINTY, GUARD_MISMATCH}
+
+
+def test_a_payment_the_contract_used_before_made_but_the_record_calls_failed_is_found(tmp_path):
+    workflow, store, invoice_id = _workflow(tmp_path, guard=OTHER_GUARD)
+    payment = _settle(workflow, invoice_id)
+    store.update_payment(invoice_id, {"confirmation_status": "FAILED"}, "FAILED", "TEST_FAILED")
+    rpc = StubRpc(receipts={payment["transaction_hash"]: {"logs": [_from_the_contract_before(payment)]}})
+    report = reconcile(store, _settings(tmp_path), rpc=rpc)
+    assert report.ok is False and SETTLED_BUT_RECORDED_FAILED in _kinds(report)
+
+
 def test_a_mock_deployment_says_there_is_nothing_to_reconcile(tmp_path):
     workflow, store, invoice_id = _workflow(tmp_path)
     _settle(workflow, invoice_id)
@@ -530,7 +643,9 @@ def test_a_range_wider_than_the_cap_is_scanned_from_the_newest_end_and_reported(
     payment = _settle(workflow, invoice_id)
     monkeypatch.setattr(reconcile_module, "MAX_SCAN_BLOCKS", 100)
 
-    report = reconcile(store, _settings(tmp_path), rpc=StubRpc(logs=[_log(payment, block=9_999)], latest=10_000))
+    report = reconcile(
+        store, _settings(tmp_path), rpc=StubRpc(logs=[_log(payment, block=9_999)], latest=10_000), from_block=0
+    )
     assert RANGE_TRUNCATED in _kinds(report)
     assert report.coverage["from_block"] == 10_000 - 100 + 1
     assert report.ok is True  # truncation is a caveat about coverage, not a funds fault
@@ -541,7 +656,7 @@ def test_a_range_of_exactly_the_cap_is_searched_completely(tmp_path, monkeypatch
     payment = _settle(workflow, invoice_id)
     monkeypatch.setattr(reconcile_module, "MAX_SCAN_BLOCKS", 100)
 
-    report = reconcile(store, _settings(tmp_path), rpc=StubRpc(logs=[_log(payment, block=0)], latest=99))
+    report = reconcile(store, _settings(tmp_path), rpc=StubRpc(logs=[_log(payment, block=0)], latest=99), from_block=0)
     assert RANGE_TRUNCATED not in _kinds(report)
     assert (report.coverage["from_block"], report.observations) == (0, 1)
 
@@ -606,7 +721,7 @@ def chain():
     with AnvilChain() as running:
         running.deploy_suite(EIP712PermitSigner(DEFAULT_POLICY_KEY).address)
         running.fund_native(running.wallet.address, 10**18)
-        running.mint(running.wallet.address, 5_000 * USDC_SCALE)
+        running.fund_payments(5_000 * USDC_SCALE)
         yield running
 
 

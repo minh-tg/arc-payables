@@ -10,11 +10,14 @@ is how a metrics endpoint becomes a memory leak.
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
+from .backup import backup_status
 from .domain import USDC_SCALE, utcnow
-from .service import APWorkflow
+from .evm import contract_problem
+from .reconcile import unknown_payments
+from .service import BOOKING_MISMATCHES, APWorkflow, fee_stays_unknown
 
 STUCK_CONFIRMATION_STATES = {"UNCERTAIN", "PENDING"}
 """A settled payment we have not confirmed. It needs reconciliation, and nothing else will do it."""
@@ -61,7 +64,8 @@ def collect(workflow: APWorkflow, *, now: datetime | None = None) -> dict[str, A
             uncertain += 1
         erp_status = str(payment.get("erp_status") or "NONE")
         erp_statuses[erp_status] = erp_statuses.get(erp_status, 0) + 1
-        if confirmation == "CONFIRMED" and erp_status in STUCK_ERP_STATES:
+        by_hand = erp_status == "DISABLED" and payment.get("erp_error_code") in BOOKING_MISMATCHES
+        if confirmation == "CONFIRMED" and (erp_status in STUCK_ERP_STATES or by_hand or fee_stays_unknown(payment)):
             stuck_erp += 1
         if payment.get("fee_units") is not None:
             fee_units_total += int(payment["fee_units"])
@@ -74,16 +78,25 @@ def collect(workflow: APWorkflow, *, now: datetime | None = None) -> dict[str, A
 
     # Treasury and the contract's own budgets, when the provider can report them.
     balance_units: int | None = None
+    contract_wrong: str | None = None
     guard: dict[str, int] | None = None
     try:
         balance_units = workflow.payment_provider.get_balance().balance_units
-    except Exception:
-        balance_units = None
+    except Exception as exc:
+        contract_wrong = contract_problem(exc)
     if hasattr(workflow.payment_provider, "guard_limits"):
         try:
             guard = workflow.payment_provider.guard_limits()
         except Exception:
             guard = None
+
+    # The wallet pays for gas only. Without it nothing can be sent, unless somebody else pays the gas.
+    gas_units: int | None = None
+    if hasattr(workflow.payment_provider, "native_gas_balance"):
+        try:
+            gas_units = workflow.payment_provider.native_gas_balance() // 10**12
+        except Exception:
+            gas_units = None
 
     # Screening ages, and how many counterparties are past their cadence.
     from .monitoring import open_invoices_by_supplier
@@ -118,12 +131,18 @@ def collect(workflow: APWorkflow, *, now: datetime | None = None) -> dict[str, A
         "payment_fee_usdc_total": _usdc(fee_units_total),
         "treasury_usdc": _usdc(balance_units),
         "treasury_available": balance_units is not None,
+        "contract_problem": contract_wrong,
         "reserve_usdc": float(workflow.settings.min_reserve_usdc),
         "reserve_headroom_usdc": (_usdc(balance_units) - float(workflow.settings.min_reserve_usdc))
         if balance_units is not None
         else None,
+        "wallet_gas_usdc": None if gas_units is None else _usdc(gas_units),
+        "wallet_gas_sponsored": bool(getattr(workflow.payment_provider, "gas_may_be_sponsored", False)),
         "guard": {k: _usdc(v) for k, v in guard.items()} if guard else None,
         "guard_paused": bool(guard.get("paused")) if guard else None,
+        "payments_stop": store.payments_stop(),
+        "unknown_payments": marked_unknown_payments(workflow, now),
+        "backup": backup_status(workflow.settings, store.in_use_since()),
         "screenings_due": due,
         "screening_oldest_age_seconds": round(max(ages), 3) if ages else 0.0,
         "screenings_known": len(ages),
@@ -134,6 +153,18 @@ def collect(workflow: APWorkflow, *, now: datetime | None = None) -> dict[str, A
         "worker_consecutive_failures": int(worker["consecutive_failures"]),
         "worker_outcomes": worker["outcomes"],
     }
+
+
+def marked_unknown_payments(workflow: APWorkflow, now: datetime) -> list[dict[str, Any]]:
+    """The contract's payments without a record here, each marked as new for a day.
+
+    A contract that was used with another database before has old payments that stay unknown here, and an alert
+    that never ends is one nobody reads.
+    """
+    since = (now - timedelta(days=1)).isoformat()
+    return [
+        {**entry, "new": entry["found_at"] >= since} for entry in unknown_payments(workflow.store, workflow.settings)
+    ]
 
 
 def _escape(value: str) -> str:
@@ -239,10 +270,43 @@ def render(snapshot: dict[str, Any]) -> str:
         )
         lines += _block(
             "arc_payables_guard_paused",
-            "Whether the guard is paused. Any non-zero value means payments are stopped.",
+            "Whether the guard contract is paused. Any non-zero value means no payment can settle.",
             "gauge",
             [_line("arc_payables_guard_paused", 1 if snapshot["guard_paused"] else 0)],
         )
+    lines += _block(
+        "arc_payables_payments_stopped",
+        "Whether someone stopped all payments in this app.",
+        "gauge",
+        [_line("arc_payables_payments_stopped", 1 if snapshot["payments_stop"] else 0)],
+    )
+    lines += _block(
+        "arc_payables_unknown_payments",
+        "Payments the payment contract made that this app has no record of.",
+        "gauge",
+        [_line("arc_payables_unknown_payments", len(snapshot["unknown_payments"]))],
+    )
+    if snapshot["wallet_gas_usdc"] is not None:
+        lines += _block(
+            "arc_payables_wallet_gas_usdc",
+            "What the paying wallet has left for gas. Absent while it cannot be read.",
+            "gauge",
+            [_line("arc_payables_wallet_gas_usdc", snapshot["wallet_gas_usdc"])],
+        )
+    backup = snapshot["backup"]
+    if backup["age_seconds"] is not None:
+        lines += _block(
+            "arc_payables_backup_age_seconds",
+            "Age of the newest good backup. Absent while there is none.",
+            "gauge",
+            [_line("arc_payables_backup_age_seconds", backup["age_seconds"])],
+        )
+    lines += _block(
+        "arc_payables_backup_overdue",
+        "Whether the newest good backup is older than BACKUP_ALERT_AFTER_MINUTES, or missing.",
+        "gauge",
+        [_line("arc_payables_backup_overdue", 1 if backup["overdue"] else 0)],
+    )
     lines += _block(
         "arc_payables_screenings_due",
         "Counterparties with open invoices whose screening is past its cadence or absent.",

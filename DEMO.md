@@ -22,17 +22,20 @@ cast wallet new                   # the supplier destination: an address you con
 cast wallet new                   # the policy signer, which must differ from the deployer
 ```
 
-Deploy the guard with an explicit budget. Amounts are ERC-20 USDC units at six decimals.
+Deploy the payment contract with an explicit budget. It starts empty: send it the USDC for suppliers afterwards, see
+[docs/testnet.md](docs/testnet.md). Amounts are ERC-20 USDC units at six decimals.
 
 ```bash
 export DEPLOYER_PRIVATE_KEY=<arc-canteen wallet key>
 export PERMIT_SIGNING_PRIVATE_KEY=<policy signer key>
-export PAYMENT_GUARD_PER_PAYMENT_CAP=50000          # 0.05 USDC per payment
-export PAYMENT_GUARD_EPOCH_CAP=200000               # 0.20 USDC per epoch
-export PAYMENT_GUARD_RECIPIENT_EPOCH_CAP=50000      # 0.05 USDC per supplier per epoch
-export PAYMENT_GUARD_EPOCH_LENGTH_SECONDS=86400
-export PAYMENT_GUARD_PAUSER=<an operator address that may pause payments>
-forge script script/DeployPaymentGuard.s.sol --rpc-url $RPC --broadcast
+export PAYMENT_VAULT_PER_PAYMENT_CAP=50000          # 0.05 USDC per payment
+export PAYMENT_VAULT_EPOCH_CAP=200000               # 0.20 USDC per epoch
+export PAYMENT_VAULT_RECIPIENT_EPOCH_CAP=50000      # 0.05 USDC per supplier per epoch
+export PAYMENT_VAULT_EPOCH_LENGTH_SECONDS=86400
+export PAYMENT_VAULT_PAUSER=<an address that may stop payments>
+export PAYMENT_VAULT_TREASURER=<an address that may start them again and take the money out>
+export PAYMENT_VAULT_PAYING_WALLET=<address of the treasury payer key below>
+forge script script/DeployPaymentVault.s.sol --rpc-url $RPC --broadcast
 ```
 
 Point the app at it:
@@ -189,14 +192,13 @@ uv run pytest tests/test_prioritisation.py -q                     # two invoices
 ## Stopping payments
 
 If something is wrong, the guard can be paused instead of redeployed. The pauser address was set at
-deployment and can only stop and resume payments, so this is not a way for anyone to take money, it
-is a way to stop it:
+deployment and can only stop payments. Starting them again takes the treasurer key:
 
 ```bash
 cast send $GUARD "pause()" --private-key $PAUSER_KEY --rpc-url $RPC
 uv run arc-payables-verify-arc      # reports the guard as paused, and therefore not ready
 uv run arc-payables-live-run --invoice <invoice-id>   # refuses before signing anything
-cast send $GUARD "unpause()" --private-key $PAUSER_KEY --rpc-url $RPC
+cast send $GUARD "unpause()" --private-key $TREASURER_KEY --rpc-url $RPC
 ```
 
 ## What not to claim

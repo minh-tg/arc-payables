@@ -412,6 +412,17 @@ def test_consecutive_failures_reset_after_a_good_pass(runtime):
     assert store.worker_summary()["outcomes"] == {"ok": 1, "degraded": 2}
 
 
+def test_a_webhook_address_stored_by_an_older_version_is_not_shown(runtime):
+    now = utcnow().isoformat()
+    old = "HTTPStatusError: Client error '404 Not Found' for url 'https://hooks.example/T0/secret'"
+    delivery = [{"code": "a", "error": old}, {"code": "b", "error": "ConnectError: HTTP 502"}]
+    runtime["store"].record_worker_run(now, now, "ok", {"alert_delivery": delivery})
+    shown = runtime["client"].get("/worker/status")
+    assert "secret" not in shown.text
+    errors = [failed["error"] for failed in shown.json()["alert_delivery"]]
+    assert errors == ["HTTPStatusError: not delivered", "ConnectError: HTTP 502"]
+
+
 def test_a_pass_records_the_alerts_it_would_raise(runtime):
     """Alerts are part of the pass record even with no destination, so a scrape or a console sees them."""
     runtime["workflow"].settings.min_reserve_usdc = 6000  # balance is 5,000
@@ -467,3 +478,11 @@ def test_a_streak_of_degraded_passes_crosses_the_alert_threshold(runtime, monkey
     assert all("worker_failing" not in codes for codes in seen[:-1])
     assert "worker_failing" in seen[-1]
     assert runtime["store"].worker_summary()["consecutive_failures"] == threshold
+
+
+def test_the_report_keeps_the_contract_pause_and_period_as_they_are(runtime, monkeypatch):
+    """Only the limits are amounts of money. The others must not be converted to USDC."""
+    limits = {"per_payment_cap": 2_000_000, "epoch_length": 86_400, "paused": 1}
+    monkeypatch.setattr(runtime["workflow"].payment_provider, "guard_limits", lambda: limits, raising=False)
+    step = next(step for step in worker.run_pass(runtime["workflow"]).steps if step.name == "observe")
+    assert step.detail["guard"] == {"per_payment_cap": 2.0, "epoch_length": 86_400, "paused": 1}

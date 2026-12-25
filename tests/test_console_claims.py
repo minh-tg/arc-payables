@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -100,6 +101,38 @@ assert.match(said({complete_from_block: 0}), /Payments here 0/);
     )
 
 
+def test_the_payments_page_says_how_far_the_blockchain_was_compared(tmp_path):
+    _run(
+        tmp_path,
+        """
+const { comparedNote, reconciliationResult } = await import('./payments.js');
+const at = '2026-12-24T14:00:00+00:00';
+const note = (status) => { const made = comparedNote(status); return made ? text([made]) : null; };
+assert.equal(note(null), null);
+assert.equal(note({compared_through: null, caught_up: false, unknown_payments: 0}), null);
+assert.match(note({compared_through: at, caught_up: true, unknown_payments: 0}), /Compared up to .*2026.*No unknown payments/);
+assert.doesNotMatch(note({compared_through: at, caught_up: false, unknown_payments: 0}), /No unknown/);
+assert.match(note({compared_through: at, caught_up: true, unknown_payments: 2}), /2 payments this app doesn't know/);
+const part = text(reconciliationResult({blocking: 0, review: 1, findings: [], records: 0, observations: 0, coverage: {complete_from_block: 5, compared_through: at}}));
+assert.match(part, /everything up to .*2026.* and the newest day/);
+const stuck = text(reconciliationResult({blocking: 0, review: 1, findings: [], records: 0, observations: 0, coverage: {complete_from_block: 5, compared_through: at, newest_read: false}}));
+assert.match(stuck, /did not answer for the rest/);
+assert.doesNotMatch(stuck, /newest day/);
+""",
+    )
+
+
+def test_the_history_page_counts_open_payments_it_does_not_list(tmp_path):
+    _run(
+        tmp_path,
+        """
+const { openPayments } = await import('./audit.js');
+assert.equal(openPayments({settled: 27, unconfirmed: 1, failed: 1, in_flight: 2, settled_not_recorded: 3}), 6);
+assert.equal(openPayments({}), 0);
+""",
+    )
+
+
 def test_the_history_check_claims_signatures_only_when_it_compared_them(tmp_path):
     _run(
         tmp_path,
@@ -185,3 +218,126 @@ assert.equal(reviewProgress(detail(2, ['dana']), 'kim').mine, false);
 assert.equal(reviewProgress(detail(2, ['dana'])).mine, false, 'shared keys do not say who is at the screen');
 """,
     )
+
+
+def test_the_overview_does_not_say_that_unchecked_invoices_passed(tmp_path):
+    """The amount comes from a trial run of the checks. The invoice list still shows those invoices as new."""
+    _run(
+        tmp_path,
+        """
+globalThis.document.getElementById = () => null;
+globalThis.document.createElementNS = (_, tag) => new El(tag);
+globalThis.document.body = new El('body');
+El.prototype.querySelectorAll = () => [];
+const answers = {
+  '/attention': {items: [], critical: 0, warning: 0},
+  '/plan': {planned_spend_usdc: '250', spendable_usdc: '3000'},
+};
+globalThis.fetch = async (url) => {
+  const body = Object.entries(answers).find(([path]) => String(url).endsWith(path));
+  return {ok: Boolean(body), status: body ? 200 : 404, headers: {get: () => null}, text: async () => JSON.stringify(body?.[1] ?? {})};
+};
+const { renderOverview } = await import('./overview.js');
+const root = new El('main');
+await renderOverview(root);
+const shown = text(root);
+assert.match(shown, /Can be paid .*Would pass the checks/);
+assert.doesNotMatch(shown, /Passed all checks|Ready to pay/);
+assert.match(shown, /Needs attention .*Nothing to do/);
+assert.doesNotMatch(shown, /0 critical/);
+const card = async () => {
+  const page = new El('main');
+  await renderOverview(page);
+  return text(page);
+};
+answers['/attention'].items = [{code: 'payments_stopped', severity: 'warning', summary: 'All payments are stopped.'}];
+assert.match(await card(), /Can be paid .*Payments are stopped .*Due in 30 days/);
+assert.doesNotMatch(await card(), /Would pass the checks/);
+answers['/attention'].items = [];
+answers['/plan'].planned_spend_usdc = '0';
+assert.match(await card(), /No open invoices .*Due in 30 days/);
+answers['/plan'].excluded = [{invoice_id: 'held'}];
+assert.match(await card(), /No open invoice can be paid yet .*Due in 30 days/);
+""",
+    )
+
+
+def test_the_demo_guide_stays_open_until_every_step_is_done(tmp_path):
+    _run(
+        tmp_path,
+        """
+const app = await import('./app.js');
+const { demoJourney } = await import('./journey.js');
+const failed = {policy_checks: [{passed: false, overridable: false}]};
+const good = (state, decision) => ({invoice: {id: 'demo-invoice-legitimate'}, state, decision});
+const bad = (decision) => ({invoice: {id: 'demo-invoice-suspicious'}, state: 'ESCALATED', decision});
+const guide = (...rows) => demoJourney(rows, {demo_available: true, mode: 'demo'});
+const paid = good('ERP_RECORDED', {policy_checks: []});
+assert.ok('open' in guide(good('RECEIVED', null), bad(null)).attributes);
+assert.ok('open' in guide(paid, bad(null)).attributes, 'paying the good invoice hid the bad one');
+assert.ok('open' in guide(paid, bad(failed)).attributes, 'the history step is still open');
+globalThis.sessionStorage = { getItem: (key) => (key === 'demo_audit_verified' ? 'true' : '') };
+const finished = guide(paid, bad(failed));
+assert.ok(!('open' in finished.attributes));
+assert.match(text(finished), /All four steps are done/);
+""",
+    )
+
+
+def test_every_reason_for_a_new_pay_plan_has_words(tmp_path):
+    """The codes in worker.py used to be printed as they are."""
+    codes = sorted(set(re.findall(r'reason="([a-z_]+)"', (WEB.parent / "worker.py").read_text())))
+    assert "replan_before_next_payment" in codes
+    _run(
+        tmp_path,
+        """
+const { humanizeCode, planResult, orderedBy } = await import('./app.js');
+for (const code of CODES) {
+  const guessed = code.replaceAll('_', ' ');
+  assert.notEqual(humanizeCode(code).toLowerCase(), guessed, code);
+}
+assert.deepEqual(planResult('executed', 'replan_before_next_payment'), {label: 'Tried to pay', tone: '', why: ''});
+assert.equal(planResult('deferred', 'action_budget_exhausted').why, 'The rest waits for the next run');
+assert.equal(orderedBy('heuristics'), 'Fixed rules');
+""".replace("CODES", json.dumps(codes)),
+    )
+
+
+def test_payments_in_a_run_do_not_push_out_the_reason_for_a_new_plan(tmp_path):
+    _run(
+        tmp_path,
+        """
+const { stepNotes } = await import('./worker.js');
+const paid = {status: 'executed', reason: 'replan_before_next_payment'};
+const again = {status: 'invalidated', reason: 'prepayment_evidence_changed'};
+assert.deepEqual(stepNotes({detail: {plans: [paid, paid, paid, again]}}), ['Planned again: Something changed just before paying']);
+assert.deepEqual(stepNotes({detail: {plans: [paid, paid, paid, {status: 'empty', reason: 'no_payable_candidates'}]}}), []);
+assert.equal(stepNotes({detail: {plans: [again, again, again, again]}}).at(-1), 'See Invoices for more.');
+""",
+    )
+
+
+def test_the_console_has_an_icon():
+    link = re.search(r'<link rel="icon" href="([^"]+)"', (WEB / "index.html").read_text())
+    assert link and (WEB / link[1]).read_text().startswith("<svg")
+
+
+def test_the_note_about_a_simulated_payment_goes_by_the_payment(tmp_path):
+    _run(
+        tmp_path,
+        """
+globalThis.fetch = async () => ({ok: true, json: async () => ({states: {
+  ERP_RECORDED: {plain: 'The supplier is paid.', simulated: 'It was simulated.'}, HELD: {plain: 'On hold.', simulated: null},
+}})});
+const { plainWords } = await import('./app.js');
+await new Promise((done) => setTimeout(done, 0));
+assert.equal(text(plainWords('states', 'ERP_RECORDED', true)), 'The supplier is paid. It was simulated.');
+assert.equal(text(plainWords('states', 'ERP_RECORDED', false)), 'The supplier is paid.');
+assert.equal(text(plainWords('states', 'ERP_RECORDED', undefined)), 'The supplier is paid.');
+assert.equal(text(plainWords('states', 'HELD', true)), 'On hold.');
+""",
+    )
+    invoice, payments = ((WEB / name).read_text() for name in ("invoice.js", "payments.js"))
+    assert "plainWords('states', detail.state, detail.payment?.simulated)" in invoice
+    assert "plainWords('outcomes', report.outcome.code, settlement.simulated)" in payments
+    assert "plainWords('confirmations', settlement.confirmation_status, settlement.simulated)" in payments

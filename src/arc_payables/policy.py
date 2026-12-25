@@ -5,7 +5,7 @@ import statistics
 import unicodedata
 from collections.abc import Iterable
 from dataclasses import asdict, dataclass
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 from functools import lru_cache
 from typing import Any
@@ -21,6 +21,7 @@ from .domain import (
     InvoiceHistory,
     InvoiceRecord,
     PolicyCheck,
+    RecentPayment,
     ScreeningStatus,
     SettledPayment,
     TreasurySnapshot,
@@ -31,7 +32,7 @@ from .domain import (
     units_to_usdc,
 )
 from .ports import AgentRecommendation, CurrencyConverter
-from .risk import effective_limit_units, limit_replaces_review, risk_tier
+from .risk import TIER_LIMIT_FACTORS, effective_limit_units, limit_replaces_review, risk_tier
 from .screening import ScreeningResult
 from .settings import Settings
 from .store import canonical_json
@@ -49,6 +50,8 @@ OVERRIDABLE_CHECKS = {
     "screening_flagged",
     "screening_ambiguous",
     "amount_limit",
+    "supplier_week_limit",
+    "day_limit",
     "cash_reserve",
     "missing_purchase_order",
     "missing_receipt",
@@ -271,10 +274,33 @@ def approval_is_current(approval: dict, evidence_hash: str, review_hash: str) ->
     return approval.get("review_hash") == review_hash
 
 
-def approvals_needed(settings: Settings, amount_units: int | None) -> int:
-    """How many different reviewers have to accept an invoice of this size, if it needs a reviewer at all.
+def paid_recently(
+    history: InvoiceHistory,
+    now: datetime,
+    window: timedelta,
+    *,
+    supplier_id: str | None = None,
+    wallet: str | None = None,
+) -> tuple[RecentPayment, ...]:
+    """The payments of this window. A supplier is matched by its record or its wallet, so a second record
+    for the same wallet does not start from zero."""
+    return tuple(
+        payment
+        for payment in history.recent_payments
+        if payment.at > now - window
+        and (
+            supplier_id is None
+            or payment.supplier_id == supplier_id
+            or (wallet is not None and (payment.recipient or "").lower() == wallet.lower())
+        )
+    )
 
-    An amount that cannot be stated in USDC counts as large.
+
+def approvals_needed(settings: Settings, amount_units: int | None) -> int:
+    """How many different reviewers have to accept an amount of this size, if it needs a reviewer at all.
+
+    The policy passes the invoice plus what the supplier already got in 7 days. An amount that cannot be stated
+    in USDC counts as large.
     """
     threshold = settings.second_approver_from_units
     if threshold is None:
@@ -403,11 +429,12 @@ def _settled_amount_units(payment: dict) -> int | None:
 
 @dataclass(frozen=True)
 class RecordedInvoice:
-    """One stored invoice as the history checks see it: its state, and its settlement if it has one."""
+    """One stored invoice as the history checks see it: its state, and its payment if it has one."""
 
     invoice: InvoiceRecord
     state: str
     settled: SettledPayment | None
+    recent: RecentPayment | None = None
 
 
 def read_recorded_invoices(store, converter: CurrencyConverter) -> tuple[RecordedInvoice, ...]:
@@ -419,8 +446,19 @@ def read_recorded_invoices(store, converter: CurrencyConverter) -> tuple[Recorde
     recorded: list[RecordedInvoice] = []
     for invoice, state, payment in store.invoices_with_payments():
         settled = _settled_payment(invoice, payment, converter) if payment else None
-        recorded.append(RecordedInvoice(invoice, state, settled))
+        recent = _recent_payment(invoice, payment, converter) if payment else None
+        recorded.append(RecordedInvoice(invoice, state, settled, recent))
     return tuple(recorded)
+
+
+def _recent_payment(invoice: InvoiceRecord, payment: dict, converter: CurrencyConverter) -> RecentPayment | None:
+    """A payment that failed moved nothing. Every other one counts, also while its result is unclear."""
+    at = recorded_moment(payment.get("authorized_at")) or recorded_moment(payment.get("settled_at"))
+    amount = _settled_amount_units(payment) or converter.settlement_amount_usdc(invoice.amount_units, invoice.currency)
+    if payment.get("state") == WorkflowState.FAILED.value or at is None or not amount:
+        return None
+    recipient = (payment.get("permit") or {}).get("recipient")
+    return RecentPayment(invoice.supplier_id, recipient, amount, at, bool(payment.get("reviewed")))
 
 
 def _settled_payment(invoice: InvoiceRecord, payment: dict, converter: CurrencyConverter) -> SettledPayment | None:
@@ -442,6 +480,7 @@ def invoice_history(recorded: Iterable[RecordedInvoice], invoice_id: str) -> Inv
         tuple(item.invoice for item in others),
         tuple(item.settled for item in others if item.settled is not None),
         tuple((item.invoice.id, item.state) for item in others),
+        tuple(item.recent for item in others if item.recent is not None),
     )
 
 
@@ -737,8 +776,15 @@ class DeterministicPolicy:
         today = now or date.today()
         evidence_hash = compute_evidence_hash(invoice, accounting, treasury, screening)
         review_hash = compute_review_hash(invoice, accounting, screening)
+        moment = datetime.now(UTC) if now is None else datetime.combine(now, time.max).astimezone(UTC)
+        wallet = accounting.supplier.approved_wallet if accounting.supplier else None
+        supplier_week = paid_recently(
+            history or InvoiceHistory(), moment, timedelta(days=7), supplier_id=invoice.supplier_id, wallet=wallet
+        )
+        usdc_amount = self.converter.settlement_amount_usdc(invoice.amount_units, invoice.currency)
+        # Splitting a bill must not get around the second approver, so this counts the reviewed ones too.
         needed = approvals_needed(
-            self.settings, self.converter.settlement_amount_usdc(invoice.amount_units, invoice.currency)
+            self.settings, usdc_amount and usdc_amount + sum(payment.amount_units for payment in supplier_week)
         )
         reviews = Reviews.in_force(approval, evidence_hash, review_hash, needed)
         refs: list[EvidenceRef] = []
@@ -1159,6 +1205,37 @@ class DeterministicPolicy:
         if over_limit and not reviews.accept("amount_limit"):
             missing.append("Human approval for amount above configured automatic limit.")
 
+        # The limit above is per invoice. What went out without a reviewer also adds up, per supplier and in total.
+        week_limit = self.settings.max_supplier_week_units
+        if tier_limited:
+            week_limit = int(week_limit * TIER_LIMIT_FACTORS[tier])
+        day = paid_recently(history or InvoiceHistory(), moment, timedelta(hours=24))
+        # An invoice that is due in a month is not part of this week. It is counted when it can be paid.
+        payable_now = any(payment_window(self.settings, invoice, today))
+        for limit_code, payments, limit, whom, window in (
+            ("supplier_week_limit", supplier_week, week_limit, "to this supplier", "7 days"),
+            ("day_limit", day, self.settings.max_day_units, "in total", "24 hours"),
+        ):
+            total = amount_units + sum(payment.amount_units for payment in payments if not payment.reviewed)
+            too_much = payable_now and not over_limit and total > limit
+            checks.append(
+                PolicyCheck(
+                    limit_code,
+                    not too_much or reviews.accept(limit_code),
+                    "Not counted, because an amount this high needs a reviewer anyway."
+                    if over_limit
+                    else "Counted once the invoice is due."
+                    if not payable_now
+                    else f"{units_to_usdc(total)} USDC {whom} within {window} without a reviewer, with this invoice. "
+                    f"The limit is {units_to_usdc(limit)} USDC.",
+                    (amount_ref,),
+                    too_much,
+                    too_much,
+                )
+            )
+            if too_much and not reviews.accept(limit_code):
+                missing.append(f"Human approval, because too much would go out {whom} within {window}.")
+
         reserve_breach = amount_units <= 0 or treasury.balance_units - amount_units < self.settings.min_reserve_units
         checks.append(
             PolicyCheck(
@@ -1353,6 +1430,7 @@ class DeterministicPolicy:
             checks=tuple(checks),
             evidence_hash=evidence_hash,
             review_hash=review_hash,
+            approvals_needed=needed,
             policy_version=self.settings.policy_version,
             advisory={
                 "decided_by": recommendation.decided_by,

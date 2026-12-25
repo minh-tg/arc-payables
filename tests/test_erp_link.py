@@ -164,6 +164,25 @@ def test_linking_is_refused_once_the_invoice_is_settled(runtime):
     assert error.value.code == "invoice_already_settled"
 
 
+def test_a_payment_made_while_the_other_bill_is_read_stops_the_link(runtime, monkeypatch):
+    invoice_id = runtime["legitimate_id"]
+    runtime["workflow"].evaluate(invoice_id)
+    before = runtime["store"].get_invoice(invoice_id)
+    read = runtime["accounting"].import_invoice
+
+    def paid_meanwhile(purchase_invoice_id):
+        found = read(purchase_invoice_id)
+        assert runtime["workflow"].submit_payment(invoice_id)["state"] == "ERP_RECORDED"
+        return found
+
+    monkeypatch.setattr(runtime["accounting"], "import_invoice", paid_meanwhile)
+    with pytest.raises(WorkflowError) as error:
+        _link(runtime, invoice_id)
+    assert (error.value.status_code, error.value.code) == (409, "invoice_already_settled")
+    assert runtime["store"].get_invoice(invoice_id) == before
+    assert runtime["client"].get("/payments").json()["payments"][0]["amount_usdc"] == "250"
+
+
 def test_linking_refuses_a_number_already_used_by_another_capture(runtime):
     runtime["settings"].approval_token = REVIEWER_TOKEN
     first = _captured_invoice(runtime, number="CAPTURE-A")

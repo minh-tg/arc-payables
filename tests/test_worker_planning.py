@@ -51,12 +51,12 @@ def test_recorded_order_not_database_order_selects_the_affordable_obligation(tmp
     submissions = []
     original = provider.submit_authorized
 
-    def submit(payment, on_transaction=None):
+    def submit(payment, on_transaction=None, may_send=None):
         history = store.payment_plan_history()
         assert history[0]["status"] == "recorded", "advice must be durable before any broadcast"
         assert history[0]["plan"]["ordered"][0]["invoice_id"] == payment["invoice_id"]
         submissions.append(payment["invoice_id"])
-        return original(payment, on_transaction)
+        return original(payment, on_transaction, may_send)
 
     monkeypatch.setattr(provider, "submit_authorized", submit)
     step = _autopay(workflow)
@@ -465,3 +465,77 @@ def test_plan_records_survive_restart_and_never_include_settings_secrets(tmp_pat
     with pytest.raises(ValueError, match="open recorded"):
         row = restarted.payment_plan_history()[0]
         restarted.finish_payment_plan(row["id"], "executed", {})
+
+
+def _contract_that_refuses(monkeypatch, provider, invoice, code):
+    """The provider's answer for this bill's amount, the way the contract gives it."""
+    asked = []
+
+    def refusal(_recipient, units, _seen=None):
+        asked.append(units)
+        return code if units == invoice.amount_units else None
+
+    monkeypatch.setattr(provider, "contract_refusal", refusal, raising=False)
+    return asked
+
+
+@pytest.mark.parametrize("code", ["GUARD_PER_PAYMENT_CAP_EXCEEDED", "GUARD_EPOCH_BUDGET_EXCEEDED"])
+def test_a_bill_the_contract_refuses_does_not_hold_up_the_ones_behind_it(tmp_path, monkeypatch, code):
+    settings, store, workflow, provider = _workspace(tmp_path, balance_units=2200 * USDC_SCALE, reserve=Decimal("2000"))
+    first = _add_invoice(workflow, store, amount=61 * USDC_SCALE, due_in_days=-9, number="REFUSED")
+    behind = _add_invoice(workflow, store, amount=60 * USDC_SCALE, due_in_days=0, number="BEHIND")
+    for invoice in (first, behind):
+        assert workflow.evaluate(invoice.id)["state"] == WorkflowState.ELIGIBLE.value
+    assert PaymentPrioritiser(workflow).plan().ordered[0].invoice_id == first.id, "it would come first"
+    _contract_that_refuses(monkeypatch, provider, first, code)
+
+    step = _autopay(workflow, max_actions=1)
+    assert (step.ok, step.acted, step.failed) == (True, 1, 0)
+    assert store.get_payment(behind.id)["confirmation_status"] == "CONFIRMED"
+    assert store.get_payment(first.id) is None
+
+    # It stays a bill to pay, with the reason, and a later run is no failure either.
+    waiting = next(entry for entry in PaymentPrioritiser(workflow).plan().excluded if entry.invoice_id == first.id)
+    assert "payment contract" in waiting.reason
+    later = _autopay(workflow, max_actions=1)
+    assert (later.ok, later.acted, later.failed) == (True, 0, 0)
+
+    monkeypatch.setattr(provider, "contract_refusal", lambda *_args: None)
+    assert _autopay(workflow, max_actions=1).acted == 1
+
+
+def test_a_second_request_gets_the_payment_that_used_up_the_limit(tmp_path, monkeypatch):
+    """Two requests pay one bill. The slower one must not answer that nothing was paid."""
+    _, store, workflow, provider, bill, _ = _queue(tmp_path, headroom=200)
+    sent = []
+
+    def refusal(_recipient, _units, _seen=None):
+        if sent:
+            return None
+        sent.append(bill.id)
+        workflow.submit_payment(bill.id)  # The other request, between this one's checks and its question.
+        return "GUARD_EPOCH_BUDGET_EXCEEDED"
+
+    monkeypatch.setattr(provider, "contract_refusal", refusal, raising=False)
+    answer = workflow.submit_payment(bill.id)
+    assert answer["payment"]["confirmation_status"] == "CONFIRMED"
+    assert provider.submission_calls == 1
+
+
+@pytest.mark.parametrize(
+    ("code", "said"),
+    [
+        ("GUARD_PAUSED", "guard_paused"),
+        ("GUARD_PER_PAYMENT_CAP_EXCEEDED", "above_contract_limit"),
+        ("GUARD_EPOCH_BUDGET_EXCEEDED", "contract_budget_used"),
+    ],
+)
+def test_a_contract_that_says_no_after_the_plan_is_no_failure_of_the_run(tmp_path, monkeypatch, code, said):
+    _, store, workflow, provider, first, second = _queue(tmp_path, headroom=200)
+    # The plan passes what it has already read. The question right before the payment starts fresh.
+    monkeypatch.setattr(
+        provider, "contract_refusal", lambda _to, _units, seen=None: code if seen is None else None, raising=False
+    )
+    step = _autopay(workflow)
+    assert (step.ok, step.acted, step.failed, step.detail["refusals"]) == (True, 0, 0, {said: 2})
+    assert store.get_payment(first.id) is None and store.get_payment(second.id) is None

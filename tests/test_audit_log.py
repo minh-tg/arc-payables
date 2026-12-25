@@ -8,8 +8,11 @@ material that could re-authorize a payment.
 
 from __future__ import annotations
 
+import csv
+import io
 import sqlite3
 from contextlib import closing
+from dataclasses import replace
 from decimal import Decimal
 
 import pytest
@@ -18,6 +21,7 @@ from test_worker import _extra_eligible_invoice
 
 from arc_payables.audit_log import (
     FAILED,
+    MAX_ROWS,
     NOT_ATTEMPTED,
     SETTLED,
     SETTLED_NOT_RECORDED,
@@ -26,7 +30,8 @@ from arc_payables.audit_log import (
     payment_report,
     verify_payment,
 )
-from arc_payables.domain import WorkflowState
+from arc_payables.domain import PaymentStatus, PaymentSubmission, WorkflowState
+from arc_payables.dossier import build_document
 from arc_payables.settings import Settings
 
 
@@ -164,20 +169,28 @@ def test_attention_payment_rows_include_the_simulated_flag(runtime):
     assert row["simulated"] is True
 
 
-def test_a_live_settlement_keeps_its_explorer_link(runtime):
+def _marks(runtime) -> list[tuple[bool, bool]]:
+    """Whether each place calls the payment simulated, and whether it links to a transaction."""
+    workflow, invoice_id = runtime["workflow"], runtime["legitimate_id"]
+    report = payment_report(workflow, invoice_id)["settlement"]
+    row = next(item for item in list_payments(workflow)["payments"] if item["invoice_id"] == invoice_id)
+    marks = [(place["simulated"], bool(place["explorer_url"])) for place in (report, row)]
+    invoice = workflow.get_invoice(invoice_id)["payment"]["simulated"]
+    dossier = build_document(workflow.store, workflow.store.get_invoice(invoice_id))["payment"]
+    return [*marks, (invoice, not invoice), (dossier["simulated"], bool(dossier["network"]))]
+
+
+@pytest.mark.parametrize("provider", ["mock", "local", "circle"])
+def test_a_payment_stays_what_it_was_when_the_settings_change(runtime, provider):
+    """A test database can be opened with another payment provider later. Old payments must not change with it."""
     _settle(runtime, runtime["legitimate_id"])
-    runtime["workflow"].settings.payment_provider = "local"
+    runtime["workflow"].settings.payment_provider = provider
+    assert _marks(runtime) == [(True, False)] * 4
 
-    report = payment_report(runtime["workflow"], runtime["legitimate_id"])
-    assert report["settlement"]["simulated"] is False
-    assert report["settlement"]["explorer_url"].endswith(report["settlement"]["transaction_hash"])
-
-    row = next(
-        item
-        for item in list_payments(runtime["workflow"])["payments"]
-        if item["invoice_id"] == runtime["legitimate_id"]
-    )
-    assert row["simulated"] is False and row["explorer_url"].endswith(row["transaction_hash"])
+    permit = runtime["store"].get_payment(runtime["legitimate_id"])["permit"]
+    real = {**permit, "guard_address": "0x6200109Fc1cf41Ff68Fbd7B01A71cfc68FC5b951"}
+    _set_payment(runtime, runtime["legitimate_id"], {"permit": real}, WorkflowState.ERP_RECORDED.value)
+    assert _marks(runtime) == [(False, True)] * 4
 
 
 def test_money_that_moved_without_a_ledger_entry_is_not_reported_as_success(runtime):
@@ -210,6 +223,19 @@ def test_an_uncertain_settlement_says_reconcile_and_never_resend(runtime):
 
     assert report["outcome"]["code"] == UNCONFIRMED
     assert "do not send it again" in report["outcome"]["summary"]
+
+
+def test_a_confirmation_without_a_transaction_hash_is_unclear_and_not_failed(runtime, monkeypatch):
+    without_hash = PaymentSubmission(PaymentStatus.CONFIRMED, provider_transaction_id="tx-1")
+    monkeypatch.setattr(runtime["payment"], "submit_authorized", lambda *_, **__: without_hash)
+    _settle(runtime, runtime["legitimate_id"])
+
+    log = list_payments(runtime["workflow"])
+
+    assert log["payments"][0]["confirmation_status"] == "HASH_MISSING"
+    assert log["payments"][0]["outcome"]["code"] == UNCONFIRMED
+    assert "do not send it again" in log["payments"][0]["outcome"]["summary"]
+    assert (log["totals"]["unconfirmed"], log["totals"]["failed"]) == (1, 0)
 
 
 def test_a_failed_payment_reports_the_failure_code(runtime):
@@ -326,6 +352,50 @@ def test_the_log_counts_each_outcome_and_totals_the_value(runtime):
     assert Decimal(log["totals"]["value_usdc"]) > 0
     # Newest first, and every row carries its own verdict rather than leaving it to the reader.
     assert all(row["outcome"]["code"] for row in log["payments"])
+
+
+@pytest.mark.parametrize("status", ["FAILED", "UNCERTAIN", "SUBMITTING"])
+def test_the_paid_total_leaves_out_money_that_did_not_go_out_for_sure(runtime, status):
+    _settle(runtime, runtime["legitimate_id"])
+    paid = list_payments(runtime["workflow"])["totals"]["value_usdc"]
+    other = _extra_eligible_invoice(runtime)
+    _settle(runtime, other)
+    assert Decimal(list_payments(runtime["workflow"])["totals"]["value_usdc"]) > Decimal(paid)
+
+    _set_payment(runtime, other, {"confirmation_status": status}, WorkflowState.NEEDS_RECONCILIATION.value)
+    assert list_payments(runtime["workflow"])["totals"]["value_usdc"] == paid
+
+    booked_later = {"confirmation_status": "CONFIRMED", "erp_status": "PENDING"}
+    _set_payment(runtime, other, booked_later, WorkflowState.ERP_PENDING.value)
+    assert Decimal(list_payments(runtime["workflow"])["totals"]["value_usdc"]) > Decimal(paid)
+
+
+def test_an_open_payment_is_never_the_one_that_is_cut_off(runtime):
+    _settle(runtime, runtime["legitimate_id"])
+    others = [_extra_eligible_invoice(runtime, f"PINV-MANY-{number}") for number in range(3)]
+    for invoice_id in others:
+        _settle(runtime, invoice_id)
+    unclear, failed = others[0], others[1]
+    no_date = {"settled_at": None, "erp_status": "PENDING"}
+    _set_payment(
+        runtime, unclear, {**no_date, "confirmation_status": "UNCERTAIN"}, WorkflowState.NEEDS_RECONCILIATION.value
+    )
+    _set_payment(runtime, failed, {**no_date, "confirmation_status": "FAILED"}, WorkflowState.FAILED.value)
+
+    log = list_payments(runtime["workflow"], limit=2, open_first=True)
+    assert [row["invoice_id"] for row in log["payments"]] == [unclear, failed]
+    assert (log["count"], log["shown"], log["totals"]["unconfirmed"]) == (4, 2, 1)
+    # The console reads this route.
+    served = _client(runtime).get("/payments", headers={"X-API-Key": "log-key"}).json()
+    assert [row["invoice_id"] for row in served["payments"]][:2] == [unclear, failed]
+    dates = [row["settled_at"] for row in served["payments"][2:]]
+    assert dates == sorted(dates, reverse=True)
+
+
+def test_the_log_counts_a_payment_that_is_on_its_way(runtime):
+    _settle(runtime, runtime["legitimate_id"])
+    _set_payment(runtime, runtime["legitimate_id"], {"confirmation_status": "SUBMITTING"}, "SUBMITTED")
+    assert list_payments(runtime["workflow"])["totals"]["in_flight"] == 1
 
 
 def test_the_log_totals_a_fractional_amount_exactly(runtime):
@@ -448,3 +518,47 @@ def test_the_audit_endpoints_need_the_key_and_are_documented(runtime):
     assert report["outcome"]["code"] == SETTLED
     spec = client.get("/openapi.json").json()
     assert "/payments" in spec["paths"] and "/payments/{reference}/verify" in spec["paths"]
+
+
+def _copy_payment(runtime, number: int, **invoice_fields) -> None:
+    store = runtime["store"]
+    payment = store.get_payment(runtime["legitimate_id"])
+    fields = {"id": f"copy-{number}", "invoice_number": f"COPY-{number}", "purchase_invoice_id": f"PINV-COPY-{number}"}
+    copy = replace(store.get_invoice(runtime["legitimate_id"]), **{**fields, **invoice_fields})
+    store.create_invoice(copy, f"copy-key-{number}")
+    own = {"payment_id": f"0x{number:064x}", "invoice_id": copy.id, "idempotency_key": f"copy-pay-{number}"}
+    store.create_payment(copy.id, {**payment, **own})
+
+
+def _export(runtime) -> list[dict[str, str]]:
+    return list(csv.DictReader(io.StringIO(runtime["client"].get("/payments/export").text)))
+
+
+def test_the_export_has_every_payment_and_the_page_says_how_many_it_shows(runtime):
+    _settle(runtime, runtime["legitimate_id"])
+    for number in range(MAX_ROWS + 5):
+        _copy_payment(runtime, number)
+
+    listed = runtime["client"].get("/payments").json()
+
+    assert (listed["count"], listed["shown"], len(listed["payments"])) == (MAX_ROWS + 6, MAX_ROWS, MAX_ROWS)
+    assert len({row["invoice_number"] for row in _export(runtime)}) == MAX_ROWS + 6
+
+
+def test_the_export_holds_no_formula_and_leaves_numbers_alone(runtime):
+    _settle(runtime, runtime["legitimate_id"])
+    formulas = ['=HYPERLINK("http://x.test","A")', "+1+2", "-2+3", "@SUM(A1)", "\t=1+1", "\r=1+1", "=5"]
+    plain = ["-123", "+49", "-1,50", "2026-12-25", "12/2026", "INV-1=2", "'quoted"]
+    for number, invoice_number in enumerate([*formulas, *plain]):
+        _copy_payment(runtime, number, invoice_number=invoice_number)
+    _copy_payment(runtime, 99, purchase_invoice_id="=1+1")
+
+    text = runtime["client"].get("/payments/export").text
+    rows = list(csv.DictReader(io.StringIO(text, newline="")))
+
+    numbers = {row["invoice_number"] for row in rows}
+    assert {f"'{formula}" for formula in formulas} <= numbers
+    assert set(plain) <= numbers
+    assert not numbers & set(formulas)
+    assert next(row for row in rows if row["invoice_number"] == "COPY-99")["purchase_invoice_id"] == "'=1+1"
+    assert {row["amount_usdc"] for row in rows} == {"250"}

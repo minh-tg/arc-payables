@@ -7,8 +7,10 @@ and require the verifier to notice.
 
 from __future__ import annotations
 
+import contextlib
 import itertools
 import json
+import sqlite3
 from pathlib import Path
 
 import pytest
@@ -43,6 +45,40 @@ def _runtime(tmp_path: Path, *, signed: bool = True):
     workflow.evaluate(legitimate_id)
     workflow.submit_payment(legitimate_id)
     return store, legitimate_id, suspicious_id
+
+
+def test_an_older_database_keeps_its_history_unchanged(tmp_path):
+    """The table is copied so that an entry can do without an invoice. No signed entry may change on the way."""
+    root = Path(__file__).resolve().parents[1]
+    current = _runtime(tmp_path)[0]
+    before = _chain_rows(current)
+    old = tmp_path / "old.sqlite3"
+    with contextlib.closing(sqlite3.connect(old)) as db, contextlib.closing(sqlite3.connect(current.path)) as source:
+        for path in sorted((root / "migrations").glob("*.sql"))[:13]:
+            db.executescript(path.read_text())
+        db.execute("CREATE TABLE IF NOT EXISTS schema_migrations (version TEXT PRIMARY KEY, applied_at TEXT)")
+        for path in sorted((root / "migrations").glob("*.sql"))[:13]:
+            db.execute("INSERT INTO schema_migrations VALUES(?,'then')", (path.name,))
+        for table in ("invoices", "audit_events"):
+            rows = source.execute(f"SELECT * FROM {table}").fetchall()
+            columns = [column[1] for column in source.execute(f"PRAGMA table_info({table})")]
+            marks = ",".join("?" * len(columns))
+            db.executemany(f"INSERT INTO {table}({','.join(columns)}) VALUES({marks})", rows)
+        assert [c[3] for c in db.execute("PRAGMA table_info(audit_events)") if c[1] == "invoice_id"] == [1]
+        db.commit()
+
+    store = SQLiteEvidenceStore(old, audit_signer=EIP712PermitSigner(POLICY_KEY))
+    store.initialize()
+    store.initialize()
+
+    assert _chain_rows(store) == before
+    assert store.verify_audit_chain()["ok"]
+    with store._connect() as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        store._append_event(connection, None, "PAYMENTS_STOPPED", "STOPPED", {})
+    assert _chain_rows(store)[-1]["id"] == before[-1]["id"] + 1
+    assert store.verify_audit_chain()["checked"] == len(before) + 1
+    assert verify_database(old)["audit"]["ok"]
 
 
 def _chain_rows(store: SQLiteEvidenceStore) -> list[dict]:

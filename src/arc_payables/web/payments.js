@@ -8,7 +8,21 @@ import { actionButton, api, apiKey, badge, can, concept, explain, h, humanizeCod
 
 // Every recorded payment compared with the guard's own settlement log. Reads the chain and signs or
 // sends nothing. Absence is only proof when the search began at block 0, so the coverage is shown.
-function reconciliationPanel() {
+export function comparedNote(status) {
+  if (!status) return null;
+  if (status.unknown_payments) {
+    const one = status.unknown_payments === 1;
+    return h('p', {}, badge(`${status.unknown_payments} ${one ? 'payment' : 'payments'} this app doesn't know`, 'bad'),
+      ` Press "Compare now" to see ${one ? 'it' : 'them'}.`);
+  }
+  if (!status.compared_through) return null;
+  const until = formatTimestamp(status.compared_through);
+  return h('p', { class: 'muted' }, status.caught_up
+    ? `Compared up to ${until}. No unknown payments.`
+    : `Compared up to ${until} so far. Older payments are still being read, a bit more with every automatic run.`);
+}
+
+function reconciliationPanel(status) {
   const feedback = h('div', { role: 'status', 'aria-live': 'polite' });
   const resultHost = h('div', {});
   const run = actionButton('Compare now', async () => {
@@ -20,6 +34,7 @@ function reconciliationPanel() {
     lede(
       'Checks that every payment listed here exists on the blockchain, and the other way round. Run it before you close a month.',
     ),
+    comparedNote(status),
     can('operate')
       ? h('div', { class: 'credentials' }, run)
       : h('p', { class: 'muted' }, 'Only operators can run this.'),
@@ -37,7 +52,9 @@ export function reconciliationResult(report) {
     ? 'the blockchain could not be read, try again in a minute'
     : fromBlock === 0
       ? 'the whole blockchain history'
-      : 'only part of the blockchain history, so a missing payment may still exist';
+      : coverage.compared_through
+        ? `everything up to ${formatTimestamp(coverage.compared_through)}${coverage.newest_read === false ? '. The blockchain did not answer for the rest, try again in a minute' : ' and the newest day. The rest follows with the automatic runs, or press the button again'}`
+        : 'only part of the blockchain history, so a missing payment may still exist';
   const summary = report.blocking
     ? badge(`${report.blocking} ${report.blocking === 1 ? 'problem' : 'problems'}`, 'bad')
     : report.review
@@ -136,7 +153,7 @@ function reportPanels(report) {
     panel(
       'Result',
       h('p', {}, outcomeBadge(report.outcome)),
-      plainWords('outcomes', report.outcome.code),
+      plainWords('outcomes', report.outcome.code, settlement.simulated),
       report.outcome.reason ? h('p', { class: 'muted' }, `Reason: ${report.outcome.reason}`) : null,
       h(
         'dl',
@@ -165,7 +182,7 @@ function reportPanels(report) {
         h('dd', {},
           settlement.confirmation_status ? badge(settlement.confirmation_status, stateTone(settlement.confirmation_status)) : '—',
           settlement.simulated ? badge('Simulated', 'warn') : null,
-          plainWords('confirmations', settlement.confirmation_status),
+          plainWords('confirmations', settlement.confirmation_status, settlement.simulated),
         ),
         h('dt', {}, concept('network_fee', 'Network fee')),
         h('dd', {}, money(settlement.fee_usdc)),
@@ -406,12 +423,12 @@ async function renderPayments(root, [reference] = []) {
     panel(
       'All payments',
       ...((log.payments || []).length
-        ? [h('p', { class: 'muted' }, 'Includes failed payments.'), filterHost, tableHost]
+        ? [h('p', { class: 'muted' }, log.count > log.payments.length ? `Shows ${log.payments.length} of ${log.count} payments, open and failed ones first.` : 'Includes failed payments.'), filterHost, tableHost]
         : [h('p', { class: 'muted' }, 'No payments yet.')]),
     ),
   );
 
-  root.append(reconciliationPanel());
+  root.append(reconciliationPanel(await api('/reconciliation/status').catch(() => null)));
 
   const lookupInput = h('input', { 'aria-label': 'Payment reference', placeholder: 'Invoice number or transaction hash' });
   const reportHost = h('div', { class: 'report' });

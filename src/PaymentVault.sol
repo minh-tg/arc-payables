@@ -1,25 +1,33 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.28;
 
-interface IERC20PaymentGuard {
-    function transferFrom(address from, address to, uint256 amount) external returns (bool);
+interface IERC20PaymentVault {
+    function transfer(address to, uint256 amount) external returns (bool);
 }
 
-/// @notice Executes one exact, policy-signed USDC payment from the calling Circle SCA,
-///         inside budget limits that were fixed at deployment.
-/// @dev Deploy a separate instance per chain/domain. The EIP-712 domain includes chain ID
-///      and this contract address; payer is additionally bound to msg.sender.
+/// @notice Holds the USDC that pays suppliers, and pays it out only against a signed permit, inside limits that
+///         were fixed at deployment.
+/// @dev Deploy a separate instance per chain and policy signer. The EIP-712 domain includes the chain ID and this
+///      contract's address, and the payer in the permit has to be the caller.
 ///
-///      Why the limits live here rather than in the calling backend: an agent (or a bug, or
-///      a compromised process) that can talk its way past policy in software can still not
-///      exceed the budget, because the budget is enforced by the contract holding authority
-///      over the transfer. The caps are immutable, so they cannot be raised after deployment
-///      either — rotating a budget means deploying a new guard and re-pointing the treasury.
+///      Money leaves in two ways only:
+///        1. `pay`: the policy signer signed exactly this payment, the wallet named in it calls, and it fits the
+///           limits. Whoever holds both keys can still pay anyone, up to the limits.
+///        2. `withdraw`: the treasurer takes it out, to the treasurer's own address and nowhere else. No limit applies
+///           and a pause does not stop it, so this key has to stay away from the server that pays.
 ///
-///      Amounts are ERC-20 USDC units (6 decimals), the same unit the permit and the permit
-///      hash use. That is deliberately NOT Arc's 18-decimal native gas accounting: gas is a
-///      separate balance and is never counted against a payment budget.
-contract PaymentGuard {
+///      The wallet that calls `pay` holds no payment money, only what it needs for gas.
+///
+///      The budget starts again at fixed times (every `epochLength` seconds since 1970), not a full length after the
+///      last payment. Up to two budgets can therefore go out in a short time around such a moment. Choose the caps
+///      with that in mind.
+///
+///      Nothing can be changed after deployment. Other limits or another key need a new contract: the treasurer
+///      withdraws from the old one and funds the new one. A lost treasurer key cannot be replaced either.
+///
+///      Send money here with the ERC-20 `transfer` of USDC. There is no `receive`, so a plain native transfer is not
+///      accepted. Amounts are ERC-20 USDC units (6 decimals). Arc's 18-decimal native balance is only used for gas.
+contract PaymentVault {
     struct Permit {
         address payer;
         address token;
@@ -41,22 +49,24 @@ contract PaymentGuard {
     uint256 private constant ARC_TESTNET_CHAIN_ID = 5_042_002;
     uint256 private constant SECP256K1N_HALF = 0x7fffffffffffffffffffffffffffffff5d576e7357a4501ddfe92f46681b20a0;
     /// @dev An epoch shorter than this would reset a budget faster than it can be reviewed.
-    uint64 private constant MIN_EPOCH_LENGTH = 60;
+    uint64 private constant MIN_EPOCH_LENGTH = 1 hours;
 
     address public immutable paymentToken;
     address public immutable policySigner;
-    /// @notice Address that may stop and restart payments. It has no access to funds.
+    /// @notice May stop payments and nothing else. Starting them again takes the treasurer.
     address public immutable pauser;
-    /// @notice When true, `pay` reverts. Pausing can only stop payments, never move money.
+    /// @notice May start payments again after a pause, and take money out to its own address.
+    address public immutable treasurer;
+    /// @notice When true, `pay` reverts. The treasurer can still withdraw.
     bool public paused;
 
-    /// @notice Maximum size of a single payment in USDC units; 0 disables the check.
+    /// @notice Maximum size of a single payment in USDC units.
     uint96 public immutable perPaymentCap;
-    /// @notice Maximum total USDC units payable per epoch across all recipients; 0 disables.
+    /// @notice Maximum total USDC units payable per epoch across all recipients.
     uint96 public immutable epochCap;
-    /// @notice Maximum total USDC units payable per epoch to one recipient; 0 disables.
+    /// @notice Maximum total USDC units payable per epoch to one recipient.
     uint96 public immutable recipientEpochCap;
-    /// @notice Length of a budget epoch in seconds; 0 disables all epoch accounting.
+    /// @notice Length of a budget epoch in seconds.
     uint64 public immutable epochLength;
 
     mapping(bytes32 paymentId => bool consumed) public used;
@@ -70,6 +80,7 @@ contract PaymentGuard {
     error InvalidToken();
     error InvalidRecipient();
     error InvalidPermit();
+    error InvalidAmount();
     error ExpiredPermit();
     error PaymentAlreadyUsed();
     error InvalidSignature();
@@ -78,6 +89,7 @@ contract PaymentGuard {
     error RecipientEpochCapExceeded();
     error TokenTransferFailed();
     error NotPauser();
+    error NotTreasurer();
     error Paused();
     error AlreadyPaused();
     error NotPaused();
@@ -90,9 +102,10 @@ contract PaymentGuard {
         address token,
         uint256 amount
     );
-    /// @notice The guard stopped or restarted accepting payments.
-    event GuardPaused(address indexed pauser);
-    event GuardUnpaused(address indexed pauser);
+    event PaymentsPaused(address indexed pauser);
+    event PaymentsResumed(address indexed treasurer);
+    /// @notice The treasurer took money out. This is not a supplier payment.
+    event Withdrawn(address indexed treasurer, uint256 amount);
     /// @notice Budget consumption for a settled payment, so the limit is observable off-chain.
     event BudgetConsumed(
         bytes32 indexed paymentId, uint64 indexed epoch, uint256 epochSpent, uint256 recipientEpochSpent
@@ -102,24 +115,29 @@ contract PaymentGuard {
         address token,
         address signer,
         address pauser_,
+        address treasurer_,
         uint96 perPaymentCap_,
         uint96 epochCap_,
         uint96 recipientEpochCap_,
         uint64 epochLength_
     ) {
         // Arc only. A permit is still bound to one chain: the EIP-712 domain includes chainid and
-        // this contract's address, so a testnet permit can never settle on a mainnet guard.
+        // this contract's address, so a testnet permit can never settle on mainnet.
         if (block.chainid != ARC_MAINNET_CHAIN_ID && block.chainid != ARC_TESTNET_CHAIN_ID) revert UnsupportedChain();
-        if (token == address(0) || signer == address(0) || pauser_ == address(0)) revert InvalidConfiguration();
-        // An epoch-based cap without an epoch would silently mean "unlimited", which is the
-        // exact failure this contract exists to prevent, so refuse the configuration.
-        if (epochLength_ == 0 && (epochCap_ != 0 || recipientEpochCap_ != 0)) {
+        if (token == address(0) || signer == address(0) || pauser_ == address(0) || treasurer_ == address(0)) {
             revert InvalidConfiguration();
         }
-        if (epochLength_ != 0 && epochLength_ < MIN_EPOCH_LENGTH) revert InvalidConfiguration();
+        // One key with two of these roles would undo the separation between them.
+        if (signer == pauser_ || signer == treasurer_ || pauser_ == treasurer_) revert InvalidConfiguration();
+        // A zero never means "no limit" here. The limits are what is left when the server is taken over.
+        if (perPaymentCap_ == 0 || recipientEpochCap_ == 0 || epochLength_ < MIN_EPOCH_LENGTH) {
+            revert InvalidConfiguration();
+        }
+        if (perPaymentCap_ > epochCap_ || recipientEpochCap_ > epochCap_) revert InvalidConfiguration();
         paymentToken = token;
         policySigner = signer;
         pauser = pauser_;
+        treasurer = treasurer_;
         perPaymentCap = perPaymentCap_;
         epochCap = epochCap_;
         recipientEpochCap = recipientEpochCap_;
@@ -146,9 +164,8 @@ contract PaymentGuard {
         return keccak256(abi.encodePacked("\x19\x01", domainSeparator(), structHash));
     }
 
-    /// @notice The epoch a timestamp falls in, or 0 when epoch accounting is disabled.
+    /// @notice The epoch a timestamp falls in.
     function epochAt(uint256 timestamp) public view returns (uint64) {
-        if (epochLength == 0) return 0;
         // Casting to 'uint64' is safe because a Unix timestamp divided by at least
         // MIN_EPOCH_LENGTH seconds stays far below 2**64 for any reachable block time.
         // forge-lint: disable-next-line(unsafe-typecast)
@@ -156,43 +173,44 @@ contract PaymentGuard {
     }
 
     /// @notice Budget still available in the current epoch, given a recipient.
-    /// @dev Purely informational; `pay` is the authority.
+    /// @dev Purely informational; `pay` is the authority. It does not look at the balance.
     function remainingEpochBudget(address recipient) external view returns (uint256) {
-        if (epochLength == 0) return type(uint256).max;
         uint64 epoch = epochAt(block.timestamp);
-        uint256 remaining = type(uint256).max;
-        if (epochCap != 0) remaining = epochCap - epochSpent[epoch];
-        if (recipientEpochCap != 0) {
-            uint256 recipientRemaining = recipientEpochCap - recipientEpochSpent[epoch][recipient];
-            if (recipientRemaining < remaining) remaining = recipientRemaining;
-        }
-        return remaining;
+        uint256 remaining = epochCap - epochSpent[epoch];
+        uint256 recipientRemaining = recipientEpochCap - recipientEpochSpent[epoch][recipient];
+        return recipientRemaining < remaining ? recipientRemaining : remaining;
     }
 
-    /// @notice Stop payments. Only the pauser may call this, and only this contract's state changes:
-    ///         the pauser cannot move tokens, alter a permit, raise a cap, or spend to itself.
-    /// @dev A pause is deliberately not required for safety, because the caps already bound any
-    ///      payment. It exists so an incident can be stopped without deploying a new guard.
+    /// @notice Stop payments. The pauser can do nothing else, so this key may be kept where it is quick to reach.
     function pause() external {
         if (msg.sender != pauser) revert NotPauser();
         if (paused) revert AlreadyPaused();
         paused = true;
-        emit GuardPaused(msg.sender);
+        emit PaymentsPaused(msg.sender);
     }
 
-    /// @notice Resume payments, restoring exactly the same limits the guard was deployed with.
+    /// @notice Start payments again, with the same limits as before. A stolen pauser key cannot do this.
     function unpause() external {
-        if (msg.sender != pauser) revert NotPauser();
+        if (msg.sender != treasurer) revert NotTreasurer();
         if (!paused) revert NotPaused();
         paused = false;
-        emit GuardUnpaused(msg.sender);
+        emit PaymentsResumed(msg.sender);
+    }
+
+    /// @notice Take money out, to the treasurer's own address. Works during a pause, because that is when it is needed.
+    function withdraw(uint256 amount) external {
+        if (msg.sender != treasurer) revert NotTreasurer();
+        if (amount == 0) revert InvalidAmount();
+        emit Withdrawn(msg.sender, amount);
+        _transferExact(msg.sender, amount);
     }
 
     function pay(Permit calldata permit, bytes calldata signature) external {
         if (paused) revert Paused();
         if (permit.payer != msg.sender) revert InvalidPayer();
         if (permit.token != paymentToken) revert InvalidToken();
-        if (permit.recipient == address(0)) revert InvalidRecipient();
+        // Paying itself would use up budget and look like a paid bill, although no money moved.
+        if (permit.recipient == address(0) || permit.recipient == address(this)) revert InvalidRecipient();
         if (permit.amount == 0 || permit.paymentId == bytes32(0) || permit.evidenceHash == bytes32(0)) {
             revert InvalidPermit();
         }
@@ -206,40 +224,27 @@ contract PaymentGuard {
         // Budget accounting happens only after the authorization is proven, so an unsigned
         // permit can never consume another payment's budget. A later revert (including a
         // failed transfer) rolls all of this back, so a budget is never spent unsettled.
+        if (permit.amount > perPaymentCap) revert PerPaymentCapExceeded();
         uint64 epoch = epochAt(block.timestamp);
-        // Only meaningfully populated when epoch accounting is on; the event below is emitted
-        // under the same condition, so a disabled guard reports nothing rather than a zero.
-        uint256 epochTotal = 0;
-        uint256 recipientTotal = 0;
-        if (perPaymentCap != 0 && permit.amount > perPaymentCap) revert PerPaymentCapExceeded();
-        if (epochLength != 0) {
-            epochTotal = epochSpent[epoch] + permit.amount;
-            recipientTotal = recipientEpochSpent[epoch][permit.recipient] + permit.amount;
-            if (epochCap != 0 && epochTotal > epochCap) revert EpochCapExceeded();
-            if (recipientEpochCap != 0 && recipientTotal > recipientEpochCap) {
-                revert RecipientEpochCapExceeded();
-            }
-            epochSpent[epoch] = epochTotal;
-            recipientEpochSpent[epoch][permit.recipient] = recipientTotal;
-        }
+        uint256 epochTotal = epochSpent[epoch] + permit.amount;
+        uint256 recipientTotal = recipientEpochSpent[epoch][permit.recipient] + permit.amount;
+        if (epochTotal > epochCap) revert EpochCapExceeded();
+        if (recipientTotal > recipientEpochCap) revert RecipientEpochCapExceeded();
+        epochSpent[epoch] = epochTotal;
+        recipientEpochSpent[epoch][permit.recipient] = recipientTotal;
 
-        // CEI: every effect is written before the only external interaction.
+        // Every effect is written before the only external interaction.
         used[permit.paymentId] = true;
         _transferExact(permit.recipient, permit.amount);
         emit PaymentExecuted(
             permit.paymentId, permit.evidenceHash, permit.payer, permit.recipient, permit.token, permit.amount
         );
-        if (epochLength != 0) {
-            emit BudgetConsumed(permit.paymentId, epoch, epochTotal, recipientTotal);
-        }
+        emit BudgetConsumed(permit.paymentId, epoch, epochTotal, recipientTotal);
     }
 
-    /// @dev Pulls exactly `amount` from this contract's caller. `msg.sender` is preserved
-    ///      across internal calls, so the payer remains the calling SCA wallet.
+    /// @dev Sends from this contract's own balance. It never pulls from anyone, so nobody has to approve it.
     function _transferExact(address recipient, uint256 amount) private {
-        if (!IERC20PaymentGuard(paymentToken).transferFrom(msg.sender, recipient, amount)) {
-            revert TokenTransferFailed();
-        }
+        if (!IERC20PaymentVault(paymentToken).transfer(recipient, amount)) revert TokenTransferFailed();
     }
 
     function _recover(bytes32 digest, bytes calldata signature) private pure returns (address recovered) {

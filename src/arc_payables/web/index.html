@@ -3,7 +3,8 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Arc Payables · operator console</title>
+    <title>Arc Payables</title>
+    <link rel="icon" href="favicon.svg" type="image/svg+xml" />
     <!-- The modules and the interface font are fetched in parallel with the page, so the first
          screen does not wait on a chain of imports or swap its typeface after it appears. -->
     <link rel="preload" href="fonts/PublicSans-latin-wght.woff2" as="font" type="font/woff2" crossorigin />
@@ -338,6 +339,7 @@
       .demo-guide > .card { padding: 20px; border: 1px solid var(--border); border-radius: var(--radius); }
       .journey { list-style: none; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; margin-top: 20px; }
       .journey-step { display: flex; gap: 12px; min-width: 0; }
+      .demo-guide .journey { margin-top: 0; }
       .journey-step h3 { font-size: var(--text-base); margin-bottom: 4px; }
       .journey-step p { margin-bottom: 12px; font-size: var(--text-md); }
       .step-number { display: flex; align-items: center; justify-content: center; background: var(--code-bg); border: 1px solid var(--border-strong); width: 28px; height: 28px; border-radius: var(--radius-sm); flex-shrink: 0; font-family: var(--font-ui); font-weight: 600; }

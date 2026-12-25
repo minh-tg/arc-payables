@@ -11,12 +11,15 @@ export function invoiceActions(detail) {
   // A failed payment is final: the server allows a new attempt once its permit has expired, so it
   // does not block evaluating, reviewing or paying again, and there is nothing left to reconcile.
   const live = Boolean(detail.payment) && detail.payment.state !== 'FAILED';
+  const stopped = !live && (detail.next_actions || []).some((action) => action.action === 'allow_payments');
+  const byHand = (detail.next_actions || []).some((action) => action.action === 'book_by_hand');
   return {
     blocking, reviewable,
     evaluate: !live,
     approve: !live && detail.decision?.action === 'ESCALATE' && reviewable.length > 0 && blocking.length === 0,
-    pay: !live && detail.decision?.action === 'PAY_NOW' && failed.length === 0,
-    writeback: detail.payment?.confirmation_status === 'CONFIRMED' && detail.state !== 'ERP_RECORDED',
+    pay: !live && detail.decision?.action === 'PAY_NOW' && failed.length === 0 && !stopped,
+    stopped, byHand,
+    writeback: !byHand && detail.payment?.confirmation_status === 'CONFIRMED' && detail.state !== 'ERP_RECORDED',
     reconcile: live && detail.state === 'NEEDS_RECONCILIATION',
   };
 }
@@ -39,7 +42,7 @@ function caseRecord(item, blocked, approvalOn = true, approvable = true) {
   }
   if (item.check_code === 'screening_flagged') return 'Investigate the match';
   if (!item.source_id) {
-    return item.source_type === 'Treasury balance' ? 'Wallet balance' : 'Missing. Create or link one.';
+    return item.source_type === 'Treasury balance' ? 'Balance' : 'Missing. Create or link one.';
   }
   return h('span', {}, item.source_type, ' ', h('span', { class: 'mono' }, item.source_id));
 }
@@ -75,7 +78,7 @@ function caseCard(caseFile, blocked, approvalOn = true, approvable = true, fixes
         ? 'Still on hold. Fix these first. The invoice is checked again on the next automatic run.'
         : 'Fix these first. The invoice is checked again on the next automatic run.'
     : caseFile.status === 'cleared'
-      ? 'The last check found no problems. The invoice is not approved or paid yet.'
+      ? 'The last check found no problems.'
       : null;
   const events = caseFile.events || [];
   const history = h(
@@ -183,6 +186,7 @@ export function reviewProgress(detail, me = null) {
 // first, because money that moved needs its ledger entry whatever the checks say now.
 export function nextActionText(detail, actions, flagged, approval) {
   if (detail.state === 'ERP_RECORDED') return 'Nothing. This invoice is paid and booked.';
+  if (actions.byHand) return detail.next_actions[0].reason;
   if (actions.writeback) return 'The supplier is paid, but the payment is not booked yet. Book it again. This does not send money.';
   // Authorized, no transaction on record, and not going out now. The server knows which of the reasons it is.
   if (actions.reconcile && detail.payment.withheld_reason) return detail.next_actions[0].reason;
@@ -193,6 +197,7 @@ export function nextActionText(detail, actions, flagged, approval) {
   if (detail.state === 'NEEDS_RECONCILIATION') return 'The checks could not run. Run them again. Nothing was paid.';
   if (actions.blocking.some((check) => check.code === 'erp_link_required')) return 'Link this invoice to its bill in the accounting system, then run the checks again.';
   if (actions.blocking.length) return 'Fix what failed, then run the checks again. A reviewer cannot approve this invoice until then.';
+  if (actions.stopped) return 'All checks passed, but all payments are stopped. An approver can allow them again under Setup.';
   if (actions.pay) return 'All checks passed. Check the amount and the wallet, then pay.';
   if (actions.approve && approval === 'off') return 'This needs a reviewer, but approvals are turned off. Set APPROVAL_TOKEN to turn them on.';
   const review = reviewProgress(detail);
@@ -206,7 +211,7 @@ export function nextActionText(detail, actions, flagged, approval) {
 // checks could not run, the stored result is an old one and neither its colour nor its problems apply.
 export function nextStepBox(detail, actions, flagged, openCase) {
   const live = Boolean(detail.payment) && detail.payment.state !== 'FAILED';
-  if (live) return { tone: actions.writeback || actions.reconcile ? 'critical' : '', fixes: [], beforePaying: false };
+  if (live) return { tone: actions.byHand || actions.writeback || actions.reconcile ? 'critical' : '', fixes: [], beforePaying: false };
   if (detail.state === 'NEEDS_RECONCILIATION' && !detail.rejected && !flagged) return { tone: 'warning', fixes: [], beforePaying: true };
   // With a sanctions or risk match, or after a rejection, correcting a record is not the next step.
   const fixes = openCase && !flagged && !detail.rejected && actions.blocking.length
@@ -214,6 +219,22 @@ export function nextStepBox(detail, actions, flagged, openCase) {
   const tone = flagged || actions.blocking.length ? 'critical' : actions.approve || detail.rejected ? 'warning' : actions.pay ? 'good' : '';
   return { tone, fixes, beforePaying: true };
 }
+
+// The result this page shows, sent along with a decision. The server refuses if there is a newer one, so nobody
+// approves something they never saw. Accepting the reserve problem is about the balance too, and only the
+// evidence hash covers that.
+export function shownResult(decision, accepted = []) {
+  return decision.review_hash && !accepted.includes('cash_reserve')
+    ? { review_hash: decision.review_hash }
+    : { evidence_hash: decision.evidence_hash };
+}
+
+// Answers that mean this page is out of date. It loads again and says why on top of the new result.
+const OUT_OF_DATE = new Set([
+  'result_changed', 'not_escalated', 'blocked_by_evidence', 'incomplete_review', 'invalid_review_scope',
+  'invoice_already_settled', 'evidence_changed_after_evaluation', 'invoice_changed_after_evaluation', 'payment_not_eligible',
+]);
+let notice = null;
 
 async function renderInvoice(root, [invoiceId]) {
   if (!invoiceId) { root.append(h('p', { class: 'muted' }, 'Choose an invoice from the list.')); return; }
@@ -231,14 +252,25 @@ async function renderInvoice(root, [invoiceId]) {
   const flagged = actions.blocking.some((check) => check.code === 'screening_flagged');
   const base = `/invoices/${encodeURIComponent(invoiceId)}`;
   const feedback = h('div', { role: 'status', 'aria-live': 'polite' });
-  const mutate = async (path, options = {}) => { await api(path, { method: 'POST', ...options }); await refresh(); };
+  const mutate = async (path, options = {}) => {
+    try {
+      await api(path, { method: 'POST', ...options });
+    } catch (error) {
+      if (!OUT_OF_DATE.has(error.detail?.code)) throw error;
+      notice = { invoiceId, text: error.detail.message };
+    }
+    await refresh();
+    document.getElementById('page-notice')?.focus();
+  };
 
   root.append(h('p', { class: 'crumbs' }, h('a', { href: '#/queue' }, 'Invoices'), ` / ${invoice.invoice_number}`));
+  if (notice?.invoiceId === invoiceId) root.append(h('section', { id: 'page-notice', class: 'card finding warning', role: 'alert', tabindex: '-1' }, h('p', {}, notice.text)));
+  notice = null;
   root.append(h('div', { class: 'invoice-summary' },
     h('div', {},
       h('div', { class: 'invoice-summary-title' }, h('h2', { class: 'section-title' }, supplier?.name || invoice.supplier_id), badge(stateLabel(detail.state, detail.payment), stateTone(detail.state))),
       h('p', { class: 'muted' }, `${invoice.invoice_number} · due ${formatDate(invoice.due_date)}`),
-      plainWords('states', detail.state)),
+      plainWords('states', detail.state, detail.payment?.simulated)),
     h('div', { class: 'invoice-amount' }, formatAmount(invoice.amount), h('span', { class: 'muted' }, ' USDC')),
   ));
   const stages = h('ol', { class: 'payment-stages', 'aria-label': 'Payment progress' },
@@ -319,9 +351,19 @@ async function renderInvoice(root, [invoiceId]) {
     // Re-read the mode at the moment of confirmation. Unknown/missing metadata must fail closed.
     const deployment = await deploymentContext();
     if (!supplier?.wallet || !supplier.wallet_verified) throw new Error('The supplier wallet has to be verified first.');
-    if (await confirmPayment(invoice, supplier, deployment)) await mutate(`${base}/payment`);
+    // The wallet the checks ran on, because that is the one shownResult() stands for.
+    const checked = { ...supplier, wallet: snapshot?.approved_wallet || supplier.wallet };
+    if (await confirmPayment(invoice, checked, deployment)) await mutate(`${base}/payment`, { body: shownResult(decision) });
   }, feedback, { class: 'btn-primary', disabled: !supplier?.wallet_verified, 'data-action': 'review-payment' }));
   if (actions.writeback && can('operate')) controls.append(actionButton('Book the payment again', () => mutate(`${base}/payment/erp-writeback`), feedback, { class: 'btn-primary' }));
+  if (actions.byHand && can('operate')) {
+    const entry = field('Number of the entry', 'by-hand-entry', 'ACC-PAY-2026-00012');
+    copy.append(entry.node);
+    controls.append(actionButton('I booked it by hand', async () => {
+      if (!entry.input.reportValidity()) return;
+      await mutate(`${base}/payment/booked-by-hand`, { body: { entry_id: entry.input.value.trim() } });
+    }, feedback, { class: 'btn-primary', 'data-action': 'booked-by-hand' }));
+  }
   if (actions.reconcile && can('pay')) controls.append(actionButton('Check or finish payment', () => mutate(`${base}/payment/reconcile`), feedback));
   if (detail.payment) controls.append(h('a', { class: 'btn', href: `#/payments/${encodeURIComponent(invoice.id)}` }, 'Payment details'));
   copy.append(feedback);
@@ -402,7 +444,7 @@ async function renderInvoice(root, [invoiceId]) {
           if ((reviewer && !reviewer.input.reportValidity()) || !note.input.reportValidity()) return;
           const acknowledged = boxes.filter((box) => box.querySelector('input').checked).map((box) => box.querySelector('input').value);
           if (acknowledged.length !== boxes.length) throw new Error('Tick every problem in the list first.');
-          await mutate(`${base}/approval`, { approval: true, body: { ...(reviewer ? { reviewer: reviewer.input.value.trim() } : {}), approved: true, note: note.input.value.trim(), acknowledged_checks: acknowledged } });
+          await mutate(`${base}/approval`, { approval: true, body: { ...(reviewer ? { reviewer: reviewer.input.value.trim() } : {}), approved: true, note: note.input.value.trim(), acknowledged_checks: acknowledged, ...shownResult(decision, acknowledged) } });
         }, reviewFeedback, { 'data-action': 'record-approval' }), reviewFeedback,
       ));
     }
@@ -431,7 +473,7 @@ async function renderInvoice(root, [invoiceId]) {
   if (detail.payment) root.append(panel('Payment',
     h('dl', { class: 'facts' }, h('dt', {}, 'Status'), h('dd', {},
       detail.payment.confirmation_status ? badge(detail.payment.confirmation_status, stateTone(detail.payment.confirmation_status)) : '—',
-      setup?.deployment?.payment_provider === 'mock' ? badge('Simulated', 'warn') : null,
+      detail.payment.simulated ? badge('Simulated', 'warn') : null,
     ),
       h('dt', {}, detail.payment.confirmation_status === 'CONFIRMED' ? 'Paid to' : detail.payment.state === 'FAILED' ? 'Tried to pay' : 'Sending to'), h('dd', { class: 'mono' }, detail.payment.recipient || '—'),
       h('dt', {}, 'Transaction'), h('dd', {}, detail.payment.transaction_hash || '—'), h('dt', {}, 'Booking entry'), h('dd', {}, detail.payment.erp_entry_id || 'Not booked yet'),

@@ -2,9 +2,9 @@
 # The console against the real ERPNext sandbox with a REAL payment on Arc Testnet (test money).
 #
 #   ERPNext sandbox (127.0.0.1:8080)  <--REST-->  Arc Payables console (127.0.0.1:8097)
-#                                                   --> Circle wallet --> PaymentGuard on Arc Testnet
+#                                                   --> Circle wallet --> PaymentVault on Arc Testnet
 #
-# This spends test USDC and gas from the Circle wallet when a payment is confirmed in the console.
+# This spends test USDC from the payment contract, and gas from the Circle wallet, when a payment is confirmed in the console.
 # Nothing is sent by starting it. Use a tiny bill: the guard's caps are the real limit.
 #
 # Two private, git-ignored files hold the credentials (mode 600, never printed):
@@ -58,7 +58,7 @@ cd "$WORKDIR"
 printf 'ERPNext (real sandbox): %s\n' "$FRAPPE_URL_VALUE"
 printf 'Arc Payables:           http://127.0.0.1:%s/console/\n' "$PORT"
 printf 'Console key (Access keys in the sidebar): %s\n' "$CONSOLE_KEY"
-printf 'LIVE: confirming a payment sends test USDC on Arc Testnet through the Circle wallet and the guard.\n'
+printf 'LIVE: confirming a payment sends test USDC from the payment contract on Arc Testnet.\n'
 printf 'Disposable files: %s\n' "$WORKDIR"
 env -i PATH="$PATH" HOME="$HOME" LANG="${LANG:-C.UTF-8}" \
   ENVIRONMENT=local AUTH_MODE=testnet_tokens API_KEY="$CONSOLE_KEY" APPROVAL_TOKEN= \

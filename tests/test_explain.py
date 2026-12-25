@@ -70,8 +70,10 @@ def test_the_writeback_words_match_which_disables_are_permanent():
     the screen would tell someone to wait for something that has stopped happening.
     """
     from arc_payables import worker
+    from arc_payables.service import BOOKING_MISMATCHES
 
-    assert set(e.WRITEBACK) == {"NETWORK_FEE_UNAVAILABLE", "ACCOUNTING_MAPPING_INCOMPLETE"}
+    assert set(e.WRITEBACK) == {"NETWORK_FEE_UNAVAILABLE", "ACCOUNTING_MAPPING_INCOMPLETE"} | BOOKING_MISMATCHES
+    assert all("by hand" in e.WRITEBACK[code]["action"] for code in BOOKING_MISMATCHES)
     assert "ACCOUNTING_MAPPING_INCOMPLETE" in worker.PERMANENT_WRITEBACK_DISABLES
     assert "NETWORK_FEE_UNAVAILABLE" not in worker.PERMANENT_WRITEBACK_DISABLES
     assert "automatic run tries again" in e.WRITEBACK["NETWORK_FEE_UNAVAILABLE"]["action"]
@@ -192,19 +194,20 @@ def test_a_failing_check_keeps_its_reason_beside_the_plain_words():
     assert explained["code"] == "cash_reserve"
 
 
-def test_recorded_settlement_words_do_not_invent_mock_chain_transfers():
-    rows = [
-        e.STATES["ERP_RECORDED"],
-        e.OUTCOMES["settled_and_recorded"],
-        e.STATES["CONFIRMED"],
-        e.CONFIRMATIONS["CONFIRMED"],
-    ]
-    for row in rows:
+def test_only_words_about_a_finished_payment_have_a_note_for_simulated_ones():
+    """The note is kept apart: added to a real payment, it would read as if the supplier was not paid."""
+    noted = {(name, code) for name in e.PUBLISHED for code, row in getattr(e, name).items() if row.get("simulated")}
+    assert noted == {
+        ("STATES", "CONFIRMED"),
+        ("STATES", "ERP_RECORDED"),
+        ("OUTCOMES", "settled_and_recorded"),
+        ("CONFIRMATIONS", "CONFIRMED"),
+    }
+    for name, code in noted:
+        row = getattr(e, name)[code]
+        assert row["simulated"] == "The payment was simulated, so no money moved."
         text = row["plain"].lower()
-        assert "paid on chain" not in text
-        assert "chain accepted" not in text
-        assert "mock mode" in text
-        assert "simulat" in text or "no on-chain" in text
+        assert not any(words in text for words in ("simulated", "no money", "paid on chain", "chain accepted"))
 
 
 def test_inflight_words_describe_provider_confirmation_not_assumed_chain_activity():
@@ -217,7 +220,7 @@ def test_inflight_words_describe_provider_confirmation_not_assumed_chain_activit
 def test_testnet_words_distinguish_live_testnet_runs_from_offchain_mock_mode():
     text = e.CONCEPTS["testnet"]["plain"].lower()
     assert "worth nothing" in text
-    assert "in mock mode nothing is sent at all" in text
+    assert "with simulated payments nothing is sent at all" in text
 
 
 def _two_way_codes() -> set[str]:

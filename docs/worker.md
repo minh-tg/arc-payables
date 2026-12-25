@@ -19,6 +19,7 @@ A pass runs the enabled steps and stops:
 | `autopay` | Records a validated plan of invoices already `ELIGIBLE`/`PAY_NOW`, executes the first choice through fresh evaluation and normal authorization, then replans on the changed treasury. Off unless asked for. |
 | `cases` | Re-reads the accounting evidence for each open exception case. When it changed, the invoice is evaluated again and the result goes into the case history. It also evaluates unpaid invoices again after `SCREENING_POSITIVE_MATCH_POLICY` was changed to `block`, if a reviewer could accept, or had accepted, their sanctions match. It leaves an invoice a reviewer rejected alone until a reviewer reopens or approves it. It records, alerts once and re-evaluates; it never approves, waives or edits a record. |
 | `observe` | Reports the balance, the reserve headroom and the guard's budgets. Observation is not evidence, so this writes nothing. |
+| `compare` | Reads the payment contract's events on from the last saved block and counts payments this app has no record of. Skipped with mock payments. |
 
 `bash script/unattended-loop-demo.sh` runs one such pass against mock providers in a temporary directory and prints a short summary. It refuses to start if a live provider variable is set.
 
@@ -71,7 +72,11 @@ The metrics worth alerting on:
 | `arc_payables_payments_needing_attention{reason="unrecorded"}` | Money that left but is not in the ledger. |
 | `arc_payables_audit_chain_ok` | Zero means the audit chain no longer verifies, which outranks everything else here. |
 | `arc_payables_reserve_headroom_usdc` | Negative means the reserve floor is already breached. |
-| `arc_payables_guard_paused` | The operator stopped payments, or somebody else did. |
+| `arc_payables_unknown_payments` | The contract paid something this app has no record of. |
+| `arc_payables_wallet_gas_usdc` | What the paying wallet has left for gas. With a local key, `wallet_gas_low` is raised below 0.1 USDC. With Circle it is only a note, because Circle can pay the gas. |
+| `arc_payables_backup_overdue` | The newest good backup is too old, or there is none. |
+| `arc_payables_payments_stopped` | Someone stopped all payments in this app. |
+| `arc_payables_guard_paused` | The payment contract itself is paused, so nothing can settle. |
 
 Labels are deliberately bounded. States, statuses, kinds and outcomes are small vocabularies;
 supplier names and invoice ids are not, and a label whose value grows with the data is how a metrics

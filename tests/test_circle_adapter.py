@@ -259,11 +259,11 @@ def test_a_node_error_or_a_reply_without_data_is_never_read_as_an_answer():
         return httpx.Response(200, json={"error": {"message": "syncing"}, "result": "0x1"})
 
     with pytest.raises(CircleAdapterError, match="eth_call failed"):
-        _provider(rpc_handler=error_beside_a_result)._allowance()
+        _provider(rpc_handler=error_beside_a_result)._guard_used("0x" + "ab" * 32)
     for result in (None, "not hex", 7):
         provider = _provider(rpc_handler=lambda request, result=result: httpx.Response(200, json={"result": result}))
         with pytest.raises(CircleAdapterError, match="invalid eth_call result"):
-            provider._allowance()
+            provider._guard_used("0x" + "ab" * 32)
 
 
 @pytest.mark.parametrize(

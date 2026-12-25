@@ -5,6 +5,15 @@
 Circle and ledger records from reported historical workflow behavior. The original application's
 state/approval audit and production assurance remain unverified by that packet.
 
+**The payment contract is new.** `PaymentVault` holds the money itself. It has paid two real bills so far, 0.01 test
+USDC each on Arc Testnet, sent through Circle on 25 December 2026 and booked in the ERPNext sandbox (contract
+`0x6200109Fc1cf41Ff68Fbd7B01A71cfc68FC5b951`, tx `0x52aeb229270fda49faa6fb057d13b59cc0421b45f10a212c7b5fed3739849c19`
+and `0x48e2a23a6b0bbc792d1a3d0efdc4e72e500e72c6c72848e2e64657c8fead984f`).
+Between the two it was paused, started again and emptied there. During the pause the contract said it would refuse a
+signed payment (asked, not sent). The withdrawal moved 0.04 test USDC to the treasurer's address (tx
+`0xe501e1c6db54de0b5edd4b20f6cee9e3a1edad3e32a4f1a175f693a9ae9bccb5`). Everything below was paid with the first
+contract, `PaymentGuard`, which took the money from the wallet and is no longer in the repository.
+
 *Arc Testnet, test USDC.* `PaymentGuard` at
 `0xbe0477081f90e68b6699a585d5d31ad93d96f318` (deploy tx `0xb0e3b5fbc6a41db4dd6243b7454fe9dde31d305674f9e641f8f43d0d005139fe`, block 64882475) carries immutable budgets of 0.05 USDC per payment, 0.20 USDC per epoch and 0.05 USDC per recipient per epoch. An earlier guard at `0x79f4735b5cfb604bb7e3039b48e0e3f41892866b` held 2/5/2 USDC caps and settled three payments (2 USDC, 1 USDC, 0.01 USDC). Each recipient's ERC-20 balance rose by exactly the authorized amount, `arc-payables-verify-arc` read the deployed caps back off the chain and confirmed the chain id, the USDC bytecode, `decimals() == 6`, `symbol() == USDC`, the guard's policy signer and its payment token, and a 250 USDC invoice was refused by the preflight before anything was signed because the old contract's per-payment cap was 2 USDC.
 
@@ -36,9 +45,8 @@ which left the first Circle settlement unbookable.
 - The **Circle Developer-Controlled Wallet** path has now settled real testnet USDC and reached
   `ERP_RECORDED`, but only on Arc Testnet. Circle's own `transactionScreeningEvaluation` returns no
   verdict, so address screening stays unavailable and invoices still escalate for a human. The fee
-  recorded is the total Circle-reported cost of *every* operation that settled the payment, the
-  exact-allowance approval and the guarded call, with the per-operation split kept in
-  `fee_breakdown`, exactly as on the local-key path. Both providers run on mainnet only with
+  recorded is the total Circle-reported cost of *every* operation that settled the payment, with the
+  per-operation split kept in `fee_breakdown`, exactly as on the local-key path. Both providers run on mainnet only with
   `ARC_NETWORK=mainnet` and the unaudited-guard acknowledgement, and no mainnet payment has been made.
 - The fee we absorb is booked rounded up to the company currency's smallest unit, because a ledger in USD cannot represent a fraction of a cent. The entry's remark records the measured figure, and the rounding can overstate our own cost by less than one unit per payment. A company whose base currency is the stablecoin needs no rounding.
 - The live writeback above was verified on a **disposable local sandbox**. A production chart of accounts, a least-privilege runtime user, and an accountant's review of the mapping are still the operator's job; [docs/accounting.md](accounting.md) states exactly what evidence closes each of those.
