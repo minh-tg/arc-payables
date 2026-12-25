@@ -254,13 +254,20 @@ class APWorkflow:
 
     def import_invoice(self, external_id: str, idempotency_key: str) -> tuple[InvoiceRecord, bool]:
         try:
-            invoice, _ = self.accounting.import_invoice(external_id)
+            invoice, evidence = self.accounting.import_invoice(external_id)
         except LookupError as exc:
             raise WorkflowError(404, "accounting_invoice_not_found", "This Purchase Invoice was not found.") from exc
         except Exception as exc:
             raise WorkflowError(
                 502, "accounting_read_failed", "The invoice could not be read from ERPNext. Nothing was imported."
             ) from exc
+        if evidence.corrects_invoice_id:
+            # A corrected copy keeps the number, so it belongs to the invoice of the cancelled bill. A rejection
+            # or a payment there refuses the link, as it does for a person.
+            known = self.store.find_invoice_by_number(invoice.supplier_id, invoice.invoice_number)
+            if known and known.purchase_invoice_id == evidence.corrects_invoice_id:
+                self.link_to_purchase_invoice(known.id, external_id, "automatic import")
+                return self._invoice_or_404(known.id), False
         # Only the simulated ledger has payables that came from an uploaded file.
         uploader = getattr(self.accounting, "uploaded_by", None)
         return self.create_invoice(

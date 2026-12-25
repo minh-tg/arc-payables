@@ -1136,3 +1136,99 @@ def test_the_connector_owns_its_mapping_and_reports_what_blocks_writeback():
     assert (
         FrappeAccountingConnector(_settings(frappe_company=None)).writeback_blocker() == "ACCOUNTING_MAPPING_INCOMPLETE"
     )
+
+
+class ErpBills:
+    """An ERPNext with bills of one supplier, which answers a list request by its filters."""
+
+    def __init__(self, *bills: dict):
+        self.bills = {bill["name"]: bill for bill in bills}
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        path = _path(request)
+        name = path.rsplit("/", 1)[-1]
+        if name == "frappe.auth.get_logged_user":
+            return httpx.Response(200, json={"message": "ap-agent@example.test"})
+        if path == "/api/resource/Purchase Invoice":
+            filters = json.loads(request.url.params["filters"])
+            compare = {"=": lambda a, b: a == b, "!=": lambda a, b: a != b}
+            found = [
+                {"name": bill["name"]}
+                for bill in self.bills.values()
+                if all(compare[how](bill.get(field), value) for field, how, value in filters)
+            ]
+            return httpx.Response(200, json={"data": found})
+        if path.startswith("/api/resource/Purchase Invoice/"):
+            return httpx.Response(200, json={"data": self.bills[name]})
+        assert path == "/api/resource/Supplier/SUP-1"
+        wallet = {"custom_usdc_wallet_address": "0x" + "1" * 40, "custom_usdc_wallet_verified": 1}
+        return httpx.Response(200, json={"data": {"name": "SUP-1", "supplier_name": "Acme", **wallet}})
+
+    def connector(self) -> FrappeAccountingConnector:
+        return FrappeAccountingConnector(_settings(), httpx.Client(transport=httpx.MockTransport(self)))
+
+
+def _bill(name: str, amount: int = 250, **changed) -> dict:
+    items = [{"item_code": "FILTER", "qty": 1, "amount": amount}]
+    doc = _erp_invoice_doc(grand_total=amount)
+    return {**doc, "name": name, "company": COMPANY, "outstanding_amount": amount, "items": items, **changed}
+
+
+@pytest.mark.parametrize(("docstatus", "duplicate"), [(2, None), (1, "PINV-1"), (0, "PINV-1")])
+def test_only_a_bill_that_is_not_cancelled_is_a_duplicate(docstatus, duplicate):
+    erp = ErpBills(_bill("PINV-1", docstatus=docstatus), _bill("PINV-1-1", amended_from="PINV-1"))
+    connector = erp.connector()
+
+    invoice, evidence = connector.import_invoice("PINV-1-1")
+
+    assert evidence.duplicate_invoice_id == duplicate
+    assert connector.get_invoice_evidence(invoice).duplicate_invoice_id == duplicate
+
+
+def test_an_unlinked_invoice_finds_no_cancelled_bill_with_its_number():
+    connector = ErpBills(_bill("PINV-1", docstatus=2)).connector()
+
+    assert connector.get_invoice_evidence(_invoice(purchase_invoice_id=None)).duplicate_invoice_id is None
+
+
+def test_an_imported_invoice_moves_on_to_the_corrected_bill(runtime):
+    from arc_payables.service import WorkflowError
+
+    workflow, store = runtime["workflow"], runtime["store"]
+    erp = ErpBills(_bill("PINV-1"))
+    workflow.accounting = erp.connector()
+    first, _ = workflow.import_invoice("PINV-1", "first")
+    erp.bills["PINV-1"].update(docstatus=2, status="Cancelled")
+    erp.bills["PINV-1-1"] = _bill("PINV-1-1", 240, amended_from="PINV-1")
+
+    second, created = workflow.import_invoice("PINV-1-1", "second")
+
+    assert (second.id, created) == (first.id, False)
+    assert (second.purchase_invoice_id, second.amount_units) == ("PINV-1-1", 240 * USDC_SCALE)
+    failed = {check["code"] for check in store.get_decision(first.id)["policy_checks"] if not check["passed"]}
+    assert not failed & {"duplicate_invoice", "invoice_payable", "accounting_invoice_match"}
+    # A bill with the same number that corrects nothing is still a conflict.
+    erp.bills["PINV-9"] = _bill("PINV-9", 230)
+    with pytest.raises(WorkflowError) as refused:
+        workflow.import_invoice("PINV-9", "third")
+    assert refused.value.code == "duplicate_or_idempotency_conflict"
+
+
+def test_a_rejected_invoice_does_not_move_on_to_the_corrected_bill(runtime):
+    from arc_payables.service import WorkflowError
+
+    workflow = runtime["workflow"]
+    erp = ErpBills(_bill("PINV-1"))
+    workflow.accounting = erp.connector()
+    first, _ = workflow.import_invoice("PINV-1", "first")
+    workflow.evaluate(first.id)
+    assert workflow.get_invoice(first.id)["decision"]["action"] == "ESCALATE"
+    workflow.approve(first.id, {"reviewer": "R", "approved": False, "note": "Wrong price", "acknowledged_checks": []})
+    erp.bills["PINV-1"].update(docstatus=2, status="Cancelled")
+    erp.bills["PINV-1-1"] = _bill("PINV-1-1", 240, amended_from="PINV-1")
+
+    with pytest.raises(WorkflowError) as refused:
+        workflow.import_invoice("PINV-1-1", "second")
+
+    assert refused.value.code == "rejected_by_reviewer"
+    assert workflow.store.get_invoice(first.id).purchase_invoice_id == "PINV-1"

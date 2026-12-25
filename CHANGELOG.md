@@ -135,6 +135,9 @@ a release renames that section to the new version.
 - **Compare now** and the other reads gave up when the public Arc node limited requests with "rate limit exceeded" inside
   a normal answer. They now wait and ask again, as they already did after an HTTP 429.
 - A paid invoice still said "The invoice is not approved or paid yet." in the box about solved problems.
+- A bill corrected in ERPNext with **Cancel** and **Amend** could not be paid, because the cancelled original counted as
+  a duplicate. Cancelled bills no longer count. If the original was already imported, its invoice now moves on to the
+  corrected bill and runs all checks again. It stays as it is if a reviewer rejected it or it is already paid.
 - **Compare now** and `arc-payables-reconcile` said that everything matches when a payment had gone through but the app
   still counted it as open. They also said nothing when the app named another transaction than the one that paid. Both
   are reported now.

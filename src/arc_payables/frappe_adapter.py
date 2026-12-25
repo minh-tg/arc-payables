@@ -290,12 +290,7 @@ class FrappeAccountingConnector:
         )
         orders = tuple(self._purchase_order(order_id) for order_id in po_ids)
         receipts = tuple(self._receipt(receipt_id) for receipt_id in receipt_ids)
-        matches = self.list_documents(
-            "Purchase Invoice",
-            [["supplier", "=", supplier_id], ["bill_no", "=", invoice_number]],
-            ["name"],
-            limit=20,
-        )
+        matches = self._bills_with_number(supplier_id, invoice_number)
         duplicate = next((row["name"] for row in matches if row.get("name") != external_id), None)
         evidence = AccountingEvidence(
             supplier=supplier,
@@ -311,18 +306,14 @@ class FrappeAccountingConnector:
             source_supplier_id=supplier_id,
             source_invoice_id=str(raw.get("name") or external_id),
             source_invoice_lines=lines,
+            corrects_invoice_id=str(raw.get("amended_from") or "") or None,
         )
         return invoice, evidence
 
     def get_invoice_evidence(self, invoice: InvoiceRecord) -> AccountingEvidence:
         if not invoice.purchase_invoice_id:
             supplier = self._supplier(invoice.supplier_id)
-            matches = self.list_documents(
-                "Purchase Invoice",
-                [["supplier", "=", invoice.supplier_id], ["bill_no", "=", invoice.invoice_number]],
-                ["name"],
-                limit=20,
-            )
+            matches = self._bills_with_number(invoice.supplier_id, invoice.invoice_number)
             duplicate = next((row["name"] for row in matches), None)
             # Fail closed: without a linked Purchase Invoice there is no accounting source
             # of truth for amount, currency, lines, or payable state.
@@ -352,12 +343,7 @@ class FrappeAccountingConnector:
         source_number = str(
             raw.get("bill_no") or raw.get("supplier_invoice_no") or raw.get("name") or invoice.purchase_invoice_id
         )
-        matches = self.list_documents(
-            "Purchase Invoice",
-            [["supplier", "=", supplier_id], ["bill_no", "=", invoice.invoice_number]],
-            ["name"],
-            limit=20,
-        )
+        matches = self._bills_with_number(supplier_id, invoice.invoice_number)
         duplicate = next((row["name"] for row in matches if row.get("name") != invoice.purchase_invoice_id), None)
         return AccountingEvidence(
             supplier,
@@ -374,6 +360,14 @@ class FrappeAccountingConnector:
             str(raw.get("name") or invoice.purchase_invoice_id),
             source_lines,
         )
+
+    def _bills_with_number(self, supplier_id: str, invoice_number: str) -> list[dict]:
+        """The supplier's bills with this number, without cancelled ones.
+
+        ERPNext corrects a submitted bill by cancelling it and submitting a copy with the same number.
+        """
+        filters = [["supplier", "=", supplier_id], ["bill_no", "=", invoice_number], ["docstatus", "!=", 2]]
+        return self.list_documents("Purchase Invoice", filters, ["name"], limit=20)
 
     def list_open_payables(self) -> list[str]:
         """Submitted Purchase Invoices the company still owes money on.
