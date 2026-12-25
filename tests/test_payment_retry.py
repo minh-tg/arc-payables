@@ -617,6 +617,31 @@ def test_linking_while_another_request_confirms_the_payment_is_refused(runtime, 
     assert refused.value.code == "invoice_already_settled"
 
 
+@pytest.mark.parametrize("extra_units", [0, 10_000_000])
+def test_a_payment_for_a_bill_corrected_since_belongs_to_the_corrected_one(runtime, monkeypatch, extra_units):
+    """It is the same debt. Saying that the corrected bill is still open would get it paid twice."""
+    from dataclasses import replace
+
+    real = runtime["accounting"].import_invoice
+
+    def corrected(bill):
+        invoice, evidence = real(bill)
+        return invoice, replace(evidence, corrects_invoice_ids=("PINV-BETWEEN", "PINV-ACME-2026-001"))
+
+    monkeypatch.setattr(runtime["accounting"], "import_invoice", corrected)
+    invoice_id = _settles_after_linking_another_bill(runtime, extra_units=extra_units)
+
+    paid = runtime["workflow"].submit_payment(invoice_id)
+
+    if extra_units:
+        reason = _assert_left_for_a_person(runtime, invoice_id, "PAID_ANOTHER_AMOUNT")
+        assert "250 USDC was paid, but the invoice says 260 USDC" in reason
+        assert "another way" not in reason
+    else:
+        assert paid["state"] == WorkflowState.ERP_RECORDED.value
+        assert runtime["accounting"].payable("PINV-OTHER")["status"] == "PAID"
+
+
 def test_a_payment_from_before_the_bill_was_stored_is_compared_by_amount(runtime):
     invoice_id = _settles_after_linking_another_bill(runtime, extra_units=10_000_000)
     _forget_bill(runtime, invoice_id)

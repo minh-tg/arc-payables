@@ -863,7 +863,7 @@ class APWorkflow:
                     "The payment went through after all, so this invoice stays with the bill it paid. Reload the page.",
                 )
         try:
-            payable, _evidence = self.accounting.import_invoice(purchase_invoice_id)
+            payable, evidence = self.accounting.import_invoice(purchase_invoice_id)
         except LookupError as exc:
             raise WorkflowError(
                 404, "accounting_invoice_not_found", "This Purchase Invoice was not found in ERPNext."
@@ -957,6 +957,7 @@ class APWorkflow:
                         *(["invoice_payee_address"] if adopt_payee else []),
                     ],
                     "differences": sorted(differences),
+                    **({"corrects": list(evidence.corrects_invoice_ids)} if evidence.corrects_invoice_ids else {}),
                 },
                 unless_rejected=True,
             )
@@ -1920,11 +1921,21 @@ class APWorkflow:
         )
         return "RECORDED"
 
+    def _corrects(self, invoice: InvoiceRecord, bill: str) -> bool:
+        """Whether the invoice's bill is a corrected copy of `bill`, as the accounting system said when it was linked."""
+        return any(
+            event["type"] == "ERP_PAYABLE_LINKED"
+            and event["payload"].get("purchase_invoice_id") == invoice.purchase_invoice_id
+            and bill in event["payload"].get("corrects", ())
+            for event in self.store.events(invoice.id)
+        )
+
     def _booking_mismatch(self, invoice: InvoiceRecord, payment: dict) -> tuple[str, str] | None:
         """Why this payment must not be booked on the invoice's bill, as a code and a sentence, or None.
 
         A failed payment can turn out to be paid after its invoice was linked to another bill. Payments from
-        before the bill was stored with them can only be compared by amount.
+        before the bill was stored with them can only be compared by amount. A corrected copy of the bill that was
+        paid is the same debt, and the cancelled one takes no booking any more.
         """
         by_hand = " Nothing was booked. Book it by hand in the accounting system"
         then = ", then enter the number of that entry here."
@@ -1932,7 +1943,7 @@ class APWorkflow:
             then += " The app books the network fee itself after that."
         paid = int(payment["permit"]["amount_units"])
         bill = payment.get("purchase_invoice_id")
-        if bill and bill != invoice.purchase_invoice_id:
+        if bill and bill != invoice.purchase_invoice_id and not self._corrects(invoice, bill):
             return (
                 PAID_FOR_ANOTHER_BILL,
                 f"This payment of {units_to_usdc(paid)} USDC was made for bill {bill}, but the invoice is now linked "
