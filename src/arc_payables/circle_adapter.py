@@ -15,6 +15,7 @@ import httpx
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 
+from .contract_reads import PaymentContractReads
 from .crypto_utils import encrypt_circle_entity_secret
 from .domain import (
     PAYMENTS_STOPPED,
@@ -31,11 +32,9 @@ from .evm import (
     OLD_CONTRACT,
     SIGNER_IS_THE_WALLET,
     TREASURER_IS_THE_WALLET,
-    decode_bool,
     decode_uint256,
     encode_balance_of,
     encode_permit_call,
-    encode_used,
 )
 from .ports import PaymentProvider, PermitSigner
 from .settings import Settings
@@ -167,7 +166,7 @@ def verify_notification_signature(body: bytes, signature: str, public_key: str) 
     return True
 
 
-class CircleDeveloperControlledWalletProvider(PaymentProvider):
+class CircleDeveloperControlledWalletProvider(PaymentContractReads, PaymentProvider):
     """Circle W3S adapter constrained to one configured Arc smart wallet and guard on the configured network."""
 
     def __init__(
@@ -308,6 +307,9 @@ class CircleDeveloperControlledWalletProvider(PaymentProvider):
         balance = self.get_balance()
         if balance.balance_units < permit.amount_units:
             return self._refused(permit, "INSUFFICIENT_USDC_BALANCE")
+        refusal = self.guard_precondition_failure(permit)
+        if refusal:
+            return self._refused(permit, refusal)
         # No check of the wallet's own gas: Circle can pay it, and refuses the call if neither can.
         call_data = encode_permit_call(permit, payment["signature"])
         # Circle requires a fresh RSA-OAEP ciphertext for every mutating W3S request. It can take a request of its own,
@@ -490,9 +492,6 @@ class CircleDeveloperControlledWalletProvider(PaymentProvider):
         if self.signer.address.lower() == self.wallet_address.lower():
             raise CircleAdapterError(SIGNER_IS_THE_WALLET)
         self._guard_verified = True
-
-    def _guard_used(self, payment_id: str, guard: str | None = None) -> bool:
-        return decode_bool(self._eth_call(guard or self.guard_address, encode_used(payment_id)))
 
     def _eth_call(self, to: str, data: str) -> str:
         result = self._rpc("eth_call", [{"to": to, "data": data}, "latest"])

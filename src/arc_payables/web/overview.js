@@ -58,15 +58,13 @@ function contractLimits(caps, deployment) {
     ].filter(Boolean).join(' · ') || 'None set.';
   } else if (deployment?.payment_provider === 'mock') {
     text = 'None in the demo.';
-  } else if (deployment?.payment_provider === 'circle') {
-    text = ['Run the live checks in ', h('a', { href: '#/setup' }, 'Setup'), ' to see them.'];
   } else {
     text = 'Could not be read. Refresh to try again.';
   }
   return h('p', { class: 'contract-limits' },
     h('strong', {}, 'Payment limits '),
     text,
-    caps?.paused ? badge('Payments paused', 'bad') : null,
+    caps?.paused ? [' ', badge('Payments paused', 'bad')] : null,
   );
 }
 

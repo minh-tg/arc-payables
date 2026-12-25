@@ -647,6 +647,10 @@ def _autopay(workflow: APWorkflow, invoices, remaining: int) -> StepReport:
             if workflow.store.payments_stop() is not None:
                 step.detail["stopped_reason"] = "payments_stopped"
                 break
+            paused = getattr(workflow.payment_provider, "contract_paused", None)
+            if paused and paused():
+                step.detail["stopped_reason"] = "guard_paused"
+                break
             unresolved = [
                 invoice.id
                 for invoice, _state in workflow.store.list_invoices()
@@ -720,7 +724,8 @@ def _autopay(workflow: APWorkflow, invoices, remaining: int) -> StepReport:
                 reason="replan_before_next_payment",
             )
         except WorkflowError as exc:
-            step.failed += exc.code != "payments_stopped"  # The next round sees the stop and ends the step.
+            # The next round sees a stop and ends the step. A limit that is used up only means waiting.
+            step.failed += exc.code not in {"payments_stopped", "guard_paused", "contract_budget_used"}
             step.detail.setdefault("refusals", {})[exc.code] = step.detail.get("refusals", {}).get(exc.code, 0) + 1
             if plan_id:
                 # Recording failure is itself fail-closed; do not execute another plan without

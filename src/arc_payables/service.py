@@ -11,6 +11,7 @@ from decimal import Decimal
 from typing import Any
 
 from .cases import CLEARED, HUMAN_REVIEW, OPEN, case_items, draft_item, template_draft, validate_draft
+from .contract_reads import ABOVE_PAYMENT_LIMIT, ABOVE_PERIOD_LIMIT, PAUSED
 from .deliberation import build_case_draft_planner, build_decision_agent
 from .domain import (
     PAYMENTS_STOPPED,
@@ -90,6 +91,23 @@ def fee_stays_unknown(payment: dict) -> bool:
         and int(payment.get("erp_attempts") or 0) >= 2
     )
 
+
+#: What the payment contract does not allow now, as an error code and its text. By the provider's code.
+CONTRACT_REFUSALS = {
+    PAUSED: (
+        "guard_paused",
+        "The payment contract is paused. Nothing was paid. Whoever holds its treasurer key can start it again.",
+    ),
+    ABOVE_PAYMENT_LIMIT: (
+        "above_contract_limit",
+        "The amount is above the payment contract's limits, so it can't be paid from there. Nothing was paid.",
+    ),
+    ABOVE_PERIOD_LIMIT: (
+        "contract_budget_used",
+        "The amount is more than the payment contract still allows in this period. Nothing was paid. "
+        "Try again when the next period starts.",
+    ),
+}
 
 #: Checks an unsent payment does not have to pass again. When to pay was settled when it was authorized,
 #: and so were the reserve and the limits on a supplier and a day, with this payment's amount counted.
@@ -1157,6 +1175,7 @@ class APWorkflow:
                 "The supplier's wallet is this deployment's own paying wallet, payment guard or token address. "
                 "Correct it in the accounting system, then evaluate the invoice again.",
             )
+        self._refuse_what_the_contract_refuses(supplier.approved_wallet, amount)
         # 32 bytes: the permit field and the guard's replay mapping are bytes32. A shorter id
         # would be implicitly padded by the ABI encoder, which hides a layout mistake.
         payment_id = "0x" + secrets.token_hex(32)
@@ -1557,6 +1576,13 @@ class APWorkflow:
         return WorkflowError(
             409, "payments_stopped", "All payments are stopped. An approver can allow them again under Setup."
         )
+
+    def _refuse_what_the_contract_refuses(self, recipient: str, units: int) -> None:
+        """Say no before a payment is authorized. After that it could only fail, and a person would have to retry it."""
+        ask = getattr(self.payment_provider, "contract_refusal", None)
+        refusal = ask(recipient, units) if ask else None
+        if refusal in CONTRACT_REFUSALS:
+            raise WorkflowError(409, *CONTRACT_REFUSALS[refusal])
 
     def _may_send(self) -> bool:
         return self.store.payments_stop() is None
