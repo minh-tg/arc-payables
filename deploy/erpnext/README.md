@@ -4,11 +4,14 @@ Run these commands in your **normal host terminal**, not the restricted agent sh
 `sudo`, Podman migration, container pruning, or reboot is needed. This project has its own
 Compose name, volumes, and network; it does not reuse your existing application's data.
 
-This uses upstream ERPNext images, not a fork. ERPNext is pinned to `v15.121.5` (tag verified
+This uses upstream ERPNext images, not a fork. ERPNext is pinned to `v15.129.2` (tag verified
 against Docker Hub). The configuration follows the upstream
 [frappe_docker example](https://github.com/frappe/frappe_docker/blob/main/pwd.yml), with a
 manual site-creation step and a localhost-only port. The operator created the site, dashboard
 and USD company, and the bootstrap has since been run against that live instance:
+
+**Checked with v15.129.2** in separate containers: setup, simulated payment, Payment Entry and fee entry, on a
+new site and on a site updated from v15.121.5.
 
 **Verified on the live sandbox** (ERPNext v15.121.5, site `tameion.localhost`, company
 `Arc Demo Inc`/`ADI`, time zone `America/Moncton`):
@@ -321,6 +324,23 @@ Three requirements surfaced only by running it, each of which fails a mocked tes
 Next step is **not** live Circle/Arc money. It is a narrowly scoped runtime user plus the same
 verification over a real Circle credential path. Only then does the Arc Testnet credential work
 make sense.
+
+## Update an existing sandbox
+
+When the ERPNext version in `docker-compose.yml` has changed, run the setup script again from the repository root:
+
+```bash
+bash script/erpnext-sandbox-setup.sh
+```
+
+It starts the new version, backs up the site and updates its database. If the backup fails, it stops before the
+update. Each backup gets its own folder in the `sites` volume, `tameion.localhost/private/before-<version>-<time>`,
+and stays there until you delete it. Do not start the new version with `podman-compose up -d` alone: that skips
+the backup and the database update.
+
+If the sandbox was set up before v15.129.2, also run `bash script/erpnext-demo-reset.sh` once. ERPNext now
+refuses every change to a supplier in "All Supplier Groups", and the script moves the demo supplier to
+"Services".
 
 ## Troubleshooting
 

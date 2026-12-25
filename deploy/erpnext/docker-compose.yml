@@ -13,7 +13,7 @@
 name: tameion-erpnext-sandbox
 
 x-erpnext-common: &erpnext-common
-  image: docker.io/frappe/erpnext:v15.121.5
+  image: docker.io/frappe/erpnext:v15.129.2
   restart: unless-stopped
   volumes: &erpnext-volumes
     - sites:/home/frappe/frappe-bench/sites

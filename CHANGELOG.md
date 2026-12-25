@@ -87,6 +87,8 @@ a release renames that section to the new version.
 
 ### Changed
 
+- The ERPNext sandbox uses ERPNext 15.129.2. On an existing sandbox, `script/erpnext-sandbox-setup.sh` backs up the site
+  and updates its database. `deploy/erpnext/README.md` has the steps.
 - Overview no longer says that invoices passed all checks when nobody has run them yet. The amount is now called
   **Can be paid**, and the line below says why if nothing can be paid.
 - The demo guide stays open until all four steps are done. Before, it closed after the first payment and hid the second
@@ -129,6 +131,8 @@ a release renames that section to the new version.
 
 ### Fixed
 
+- Running `script/erpnext-sandbox-setup.sh` again on a finished sandbox no longer clears the account settings in
+  `.secret/erpnext-sandbox.env`. That happened once the demo bill was paid.
 - The ERPNext sandbox setup works with ERPNext 15.129.2 again. That version refuses a supplier in "All Supplier Groups",
   so the demo supplier is now in "Services". A demo supplier from an earlier setup is moved there by
   `script/erpnext-demo-reset.sh`.
