@@ -460,9 +460,11 @@ class LocalKeyPaymentProvider:
             return PaymentSubmission(PaymentStatus.UNCERTAIN, tx_hash, failure_code="RECEIPT_NOT_OBSERVED")
         if int(receipt.get("status", "0x0"), 16) != 1:
             return PaymentSubmission(PaymentStatus.FAILED, tx_hash, failure_code="TRANSACTION_REVERTED")
-        gas_used = int(receipt.get("gasUsed", "0x0"), 16)
-        price = int(receipt.get("effectiveGasPrice") or receipt.get("gasPrice") or "0x0", 16)
-        return PaymentSubmission(PaymentStatus.CONFIRMED, tx_hash, fee_units=self._fee_units(gas_used * price))
+        gas_used = receipt.get("gasUsed")
+        price = receipt.get("effectiveGasPrice") or receipt.get("gasPrice")
+        # A node that leaves one of them out has not said what the payment cost. A zero would be booked as the real fee.
+        fee_units = self._fee_units(int(gas_used, 16) * int(price, 16)) if gas_used and price else None
+        return PaymentSubmission(PaymentStatus.CONFIRMED, tx_hash, fee_units=fee_units)
 
     @staticmethod
     def _fee_units(wei: int) -> int:

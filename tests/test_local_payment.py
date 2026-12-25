@@ -113,6 +113,30 @@ def test_pays_the_supplier_exactly_and_reports_a_measured_fee(tmp_path, chain):
         provider.close()
 
 
+@pytest.mark.parametrize(
+    ("gas_used", "price", "fee"),
+    [
+        ("0x5208", "0x3b9aca00", 21),
+        ("0x5208", "0x0", 0),
+        (None, "0x3b9aca00", None),
+        ("0x5208", None, None),
+        (None, None, None),
+    ],
+)
+@pytest.mark.parametrize("left_out", [True, False], ids=["left out", "null"])
+def test_a_fee_the_node_does_not_name_is_unknown_and_not_zero(chain, monkeypatch, gas_used, price, fee, left_out):
+    receipt = {"status": "0x1", "gasUsed": gas_used, "effectiveGasPrice": price}
+    if left_out:
+        receipt = {name: value for name, value in receipt.items() if value is not None}
+    provider = _provider(chain)
+    try:
+        monkeypatch.setattr(provider, "_wait_receipt", lambda tx_hash: receipt)
+        found = provider._status_from_receipt("0x" + "ab" * 32)
+        assert (found.status.value, found.fee_units) == ("CONFIRMED", fee)
+    finally:
+        provider.close()
+
+
 def test_a_crash_after_broadcast_is_recovered_not_replayed(tmp_path, chain):
     settings, store, provider, workflow, invoice_id = _workflow(tmp_path, chain)
     try:
