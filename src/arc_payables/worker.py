@@ -467,21 +467,21 @@ def _needs_writeback(payment: dict, state: str) -> bool:
 def _book_failed_fees(workflow: APWorkflow, step: StepReport, remaining: int) -> int:
     """Book what payments cost that failed on the blockchain. Returns the actions that are left."""
     try:
-        failed_payments = workflow.store.unbooked_failed_fees()
+        due = workflow.store.due_failed_fees()
     except Exception as exc:
         step.error = _bounded(exc)
         step.failed += 1
         return remaining
-    for payment in failed_payments:
+    for failed in due:
         step.examined += 1
         if remaining <= 0:
             step.detail["deferred"] = step.detail.get("deferred", 0) + 1
             continue
         try:
-            outcome = workflow.book_failed_fee(payment)
+            outcome = workflow.book_failed_fee(failed)
         except Exception as exc:
             outcome = _bounded(exc)
-        if outcome in {"DISABLED", "IN_PROGRESS"}:
+        if outcome in {"DISABLED", "IN_PROGRESS", "FEE_UNKNOWN"}:
             step.skipped += 1
             continue
         remaining -= 1

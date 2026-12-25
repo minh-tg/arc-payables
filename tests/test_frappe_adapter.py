@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import json
 from dataclasses import replace
 from datetime import UTC, date, datetime
@@ -567,6 +568,10 @@ def _payment_handler(
             return httpx.Response(200, json={"data": [{"name": name} for name in entries]})
         if request.method == "GET" and path == "/api/resource/Journal Entry":
             return httpx.Response(200, json={"data": [{"name": name} for name in fee_entries]})
+        if request.method == "PUT" and path.startswith("/api/resource/Journal Entry/"):
+            entry = fee_entries[path.rsplit("/", 1)[-1]]
+            entry.update(json.loads(request.content))
+            return httpx.Response(200, json={"data": entry})
         if path.startswith("/api/resource/Journal Entry/"):
             return httpx.Response(200, json={"data": fee_entries[path.rsplit("/", 1)[-1]]})
         if path.startswith("/api/resource/Payment Entry/"):
@@ -825,6 +830,60 @@ def test_a_fee_entry_balances_after_erpnext_converted_it(rate, fee_units):
 def test_a_fee_is_not_booked_one_to_one_in_another_currency():
     assert fee_entry_amounts(2_000_000, smallest_unit=Decimal("0.01"), exchange_rate="1.35") == (2, Decimal("2.70"))
     assert fee_entry_amounts(2_000_000, smallest_unit=Decimal("0.01"), exchange_rate="1") == (2, 2)
+    # Dinars have three decimals, and ERPNext still rounds to two.
+    wallet, cost = fee_entry_amounts(3_130, smallest_unit=Decimal("0.001"), exchange_rate="0.31")
+    assert (wallet, cost) == (Decimal("0.02"), Decimal("0.01"))
+
+
+def _fee_connector(fee_entries, counters):
+    return FrappeAccountingConnector(
+        _settings(),
+        httpx.Client(transport=httpx.MockTransport(_payment_handler({}, counters, fee_entries=fee_entries))),
+    )
+
+
+def test_a_draft_erpnext_never_submits_is_written_again():
+    """What the previous version left behind at a rate other than 1: the same number on both lines."""
+    fee_entries: dict[str, dict] = {}
+    counters = {"create": 0, "submit": 0, "fee_create": 0}
+    connector = _fee_connector(fee_entries, counters)
+    mapping = replace(_mapping(), source_exchange_rate="1.35")
+    connector.create_fee_expense(_invoice(), "0x" + "ab" * 32, 2_000_000, mapping)
+    good = fee_entries["JV-1"]["accounts"]
+    old = [{**good[0], "debit_in_account_currency": 2}, good[1]]
+    fee_entries["JV-1"].update(accounts=old, docstatus=0, total_debit=2, total_credit=2.7)
+
+    result = connector.create_fee_expense(_invoice(), "0x" + "ab" * 32, 2_000_000, mapping)
+
+    assert result is not None and result.payment_entry_id == "JV-1"
+    assert fee_entries["JV-1"]["accounts"] == good
+    assert counters["fee_create"] == 1 and list(fee_entries) == ["JV-1"]
+
+
+def test_a_booked_fee_stays_valid_when_the_rate_setting_changes():
+    fee_entries: dict[str, dict] = {}
+    connector = _fee_connector(fee_entries, {"create": 0, "submit": 0, "fee_create": 0})
+    for rate in ("1.35", "1.40"):
+        mapping = replace(_mapping(), source_exchange_rate=rate)
+        result = connector.create_fee_expense(_invoice(), "0x" + "ab" * 32, 2_000_000, mapping)
+    assert result is not None and result.already_existed
+
+
+@pytest.mark.parametrize(("paid_units", "booked"), [(0, True), (250 * USDC_SCALE, False)])
+def test_the_fee_of_a_failed_payment_does_not_need_its_bill(paid_units, booked):
+    fee_entries: dict[str, dict] = {}
+    connector = _fee_connector(fee_entries, {"create": 0, "submit": 0, "fee_create": 0})
+    read = connector.get_document
+
+    def without_bill(doctype, name):
+        if doctype == "Purchase Invoice":
+            raise FrappeAdapterError(404, "REST request")
+        return read(doctype, name)
+
+    connector.get_document = without_bill
+    with contextlib.nullcontext() if booked else pytest.raises(FrappeAdapterError):
+        connector.create_fee_expense(_invoice(), "0x" + "ab" * 32, 10_000, _mapping(), paid_units=paid_units)
+    assert bool(fee_entries) == booked
 
 
 def test_a_simulated_fee_is_booked_under_a_simulated_reference():
@@ -1359,7 +1418,7 @@ def test_the_fee_entry_names_what_the_supplier_got(monkeypatch):
     )
     posted = []
     monkeypatch.setattr(connector, "find_fee_expense", lambda _reference: None)
-    monkeypatch.setattr(connector, "_verify_account_mapping", lambda *_: None)
+    monkeypatch.setattr(connector, "_verify_account_mapping", lambda *_, **_k: None)
     monkeypatch.setattr(connector, "_currency_smallest_unit", lambda _currency: Decimal("0.01"))
     monkeypatch.setattr(connector, "_account_currency", lambda _account: "USD")
     monkeypatch.setattr(connector, "_submit_document", lambda *_: None)

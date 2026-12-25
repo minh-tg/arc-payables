@@ -364,8 +364,8 @@ a release renames that section to the new version.
   is null without a rate. The Payments page and its CSV show what was paid, also when the invoice names another amount.
 - ERPNext entries are dated by the block the payment is in. Before, a payment the app noticed days later was booked on
   that later day.
-- The network fee of a payment that failed on the blockchain is booked too. Failed Circle payments from before this
-  version are caught up on by the worker, dated by their own transaction. If that day is in a closed period, ERPNext
+- The network fee of a payment that failed on the blockchain is booked too. The worker also catches up on
+  failed payments from before this version, dated by their own transaction. If that day is in a closed period, ERPNext
   refuses the entry, and the worker's report says so.
 - With an exchange rate other than 1, ERPNext refused the entry for the network fee because its two lines did not
   balance. The fee is now converted.

@@ -306,11 +306,12 @@ def payment_report(workflow: Any, reference: str) -> dict[str, Any]:
     # Without a payment it is what the invoice is worth in USDC, which is not known without an exchange rate.
     units, currency = _paid(invoice, payment) if payment else (workflow.owed_usdc(invoice), "USDC")
     fee_units = (payment or {}).get("fee_units")
+    failed_fee = workflow.store.failed_fee(payment) or {}
     ledger = {
         "status": (payment or {}).get("erp_status"),
-        "fee_status": (payment or {}).get("erp_fee_status"),
+        "fee_status": (payment or {}).get("erp_fee_status") or failed_fee.get("status"),
         "payment_entry": (payment or {}).get("erp_entry_id"),
-        "fee_entry": (payment or {}).get("erp_fee_entry_id"),
+        "fee_entry": (payment or {}).get("erp_fee_entry_id") or failed_fee.get("entry_id"),
         "attempts": (payment or {}).get("erp_attempts"),
         "next_attempt_at": (payment or {}).get("erp_next_attempt_at"),
         "error_code": (payment or {}).get("erp_error_code") or (payment or {}).get("erp_fee_error_code"),

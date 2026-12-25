@@ -52,11 +52,10 @@ so the USDC amount goes up by a cent where that is needed. This assumes that ERP
 
 A payment that fails on the blockchain costs its network fee too. That fee gets its own entry under the hash of the
 failed transaction, and the remark says that the supplier received nothing. A failure without a transaction costs
-nothing and books nothing. The local-key path did not record the fee of a failed payment before this version, so
-those older fees are not booked.
+nothing and books nothing.
 
-Entries are dated by the block of the transaction. If the node cannot be read at that moment, they are dated by when
-the app noticed the payment.
+Entries are dated by the block of the transaction. If the node cannot be read at that moment, a payment is dated by when
+the app noticed it, and the fee of a failed one by when that payment was authorized.
 
 `arc-payables-reconcile` reads these figures when comparing the books with the chain, and the
 Console's Payments view shows the booked fee per payment.

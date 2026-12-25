@@ -59,10 +59,8 @@ def test_the_fee_of_a_failed_payment_is_booked_once(runtime):
     assert _events(runtime, invoice_id) == ["FAILED_PAYMENT_FEE_BOOKED"]
 
 
-@pytest.mark.parametrize(
-    "result", [{"fee_units": 4_200}, {"transaction_hash": TX}, {"transaction_hash": TX, "fee_units": 0}]
-)
-def test_a_failure_that_cost_nothing_known_books_nothing(runtime, result):
+@pytest.mark.parametrize("result", [{"fee_units": 4_200}, {"transaction_hash": TX, "fee_units": 0}])
+def test_a_failure_that_cost_nothing_books_nothing(runtime, result):
     invoice_id = _fail(runtime, **result)
     assert _writeback(runtime).examined == 0
     assert runtime["accounting"].fee_entries == {}
@@ -114,9 +112,80 @@ def test_only_one_of_two_processes_books_the_fee(runtime):
     from arc_payables.store import SQLiteEvidenceStore
 
     invoice_id = runtime["legitimate_id"]
+    runtime["accounting"].fail_next_fee_write = True
+    assert _fail(runtime, transaction_hash=TX, fee_units=4_200) == invoice_id
+    _due_now(runtime)
     other = SQLiteEvidenceStore(runtime["settings"].database_path)
-    assert runtime["store"].claim_failed_fee("0x01", invoice_id, lease_seconds=60) == 0
-    assert other.claim_failed_fee("0x01", invoice_id, lease_seconds=60) is None
+    assert runtime["store"].claim_failed_fee(TX, lease_seconds=60) is True
+    assert other.claim_failed_fee(TX, lease_seconds=60) is False
+
+
+def test_a_fee_the_provider_could_not_name_is_asked_for_again(runtime):
+    asked = []
+    answer = PaymentSubmission(PaymentStatus.FAILED, TX)
+
+    def inspect(payment):
+        asked.append(payment["provider_transaction_id"])
+        return answer
+
+    runtime["payment"].inspect_payment = inspect
+    invoice_id = _fail(runtime, transaction_hash=TX)
+    assert (asked, _events(runtime, invoice_id)) == ([TX], [])
+
+    _due_now(runtime)
+    step = _writeback(runtime)
+    assert (step.failed, step.acted) == (0, 0), "not knowing yet is no fault"
+    answer = PaymentSubmission(PaymentStatus.FAILED, TX, fee_units=4_200)
+    _due_now(runtime)
+    assert _writeback(runtime).acted == 1
+    assert runtime["accounting"].fee_entries[TX]["fee_units"] == 4_200
+    shown = runtime["workflow"].get_invoice(invoice_id)["payment"]
+    assert (shown["fee_units"], shown["erp_fee_status"], shown["erp_fee_entry_id"]) == (
+        4_200,
+        "RECORDED",
+        "JV-MOCK-00001",
+    )
+
+
+def test_the_fee_is_booked_even_if_another_transaction_paid_in_the_end(runtime):
+    runtime["accounting"].fail_next_fee_write = True
+    invoice_id = _fail(runtime, transaction_hash=TX, fee_units=4_200)
+    other = "0x" + "cd" * 32
+    runtime["store"].update_payment(
+        invoice_id,
+        {"transaction_hash": other, "fee_units": 100, "confirmation_status": "CONFIRMED"},
+        WorkflowState.CONFIRMED.value,
+        "TEST",
+    )
+    _due_now(runtime)
+    _writeback(runtime)
+    assert {tx: entry["fee_units"] for tx, entry in runtime["accounting"].fee_entries.items()} == {
+        TX: 4_200,
+        other: 100,
+    }
+    assert runtime["workflow"].get_invoice(invoice_id)["payment"]["fee_units"] == 100
+
+
+def test_an_old_fee_is_not_dated_today_when_its_block_cannot_be_read(runtime):
+    booked = []
+    record = runtime["accounting"].record_fee
+    runtime["accounting"].fail_next_fee_write = True
+    invoice_id = _fail(runtime, transaction_hash=TX, fee_units=4_200)
+    authorized = utcnow() - timedelta(days=60)
+    with runtime["store"]._connect() as connection:
+        connection.execute(
+            "UPDATE failed_fee_bookings SET payment_json=json_set(payment_json,'$.authorized_at',?)",
+            (authorized.isoformat(),),
+        )
+    runtime["accounting"].record_fee = lambda invoice, settlement: (
+        booked.append(settlement.settled_at),
+        record(invoice, settlement),
+    )[1]
+    runtime["payment"].settled_at = lambda tx_hash: None
+    _due_now(runtime)
+    _writeback(runtime)
+    assert booked == [authorized]
+    assert runtime["store"].get_payment(invoice_id)["state"] == FAILED
 
 
 def test_a_connector_that_cannot_book_yet_is_not_asked(runtime):

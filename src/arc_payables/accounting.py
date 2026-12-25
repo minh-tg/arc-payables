@@ -253,8 +253,8 @@ def fee_entry_amounts(fee_units: int, *, smallest_unit: Decimal, exchange_rate: 
     if rate == 1:
         amount = bookable_fee_amount(fee_units, smallest_unit=smallest_unit)
         return amount, amount
-    # ERPNext keeps two decimals, also for a currency without cents.
-    unit = min(smallest_unit, LEDGER_UNIT) if smallest_unit > 0 else LEDGER_UNIT
+    # Whatever the currency's own smallest unit is: two decimals is what ERPNext rounds to.
+    unit = LEDGER_UNIT
     cost = Decimal(fee_units) / USDC_SCALE * rate
     amount = max(bookable_fee_amount(fee_units, smallest_unit=unit), unit)
     while True:

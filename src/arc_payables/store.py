@@ -1178,63 +1178,78 @@ class SQLiteEvidenceStore:
             ).fetchall()
         return [json.loads(row["record_json"]) for row in rows]
 
-    def unbooked_failed_fees(self, invoice_id: str | None = None) -> list[dict]:
-        """Failed payments that cost a network fee which is not in the books and is due for a try."""
-        with self._connect() as connection:
-            rows = connection.execute(
-                "SELECT failed.invoice_id, failed.record_json FROM ("
-                "SELECT payment_id,invoice_id,record_json FROM payment_attempts UNION ALL "
-                "SELECT payment_id,invoice_id,record_json FROM payments WHERE state='FAILED') AS failed "
-                "LEFT JOIN failed_fee_bookings AS booking ON booking.payment_id=failed.payment_id "
-                "WHERE json_extract(failed.record_json,'$.fee_units')>0 "
-                "AND json_extract(failed.record_json,'$.transaction_hash') IS NOT NULL "
-                "AND (booking.payment_id IS NULL OR (booking.status!='RECORDED' AND booking.next_attempt_at<=?)) "
-                "AND (? IS NULL OR failed.invoice_id=?)",
-                (utcnow().isoformat(), invoice_id, invoice_id),
-            ).fetchall()
-        return [{**json.loads(row["record_json"]), "invoice_id": row["invoice_id"]} for row in rows]
+    def due_failed_fees(self, invoice_id: str | None = None) -> list[dict]:
+        """Failed transactions whose network fee is not in the books and is due for a try, of one invoice or of all.
 
-    def claim_failed_fee(self, payment_id: str, invoice_id: str, *, lease_seconds: int) -> int | None:
-        """Reserve the booking of this fee. Returns the failures so far, or None if it is booked or someone is at it."""
+        Each is kept when it is first seen here, because the payment can still turn out to be paid by another one.
+        """
+        now = utcnow().isoformat()
+        with self._connect() as connection:
+            connection.execute(
+                "INSERT OR IGNORE INTO failed_fee_bookings"
+                "(transaction_hash,payment_id,invoice_id,payment_json,fee_units,status,next_attempt_at,updated_at) "
+                "SELECT json_extract(record_json,'$.transaction_hash'),payment_id,invoice_id,record_json,"
+                "json_extract(record_json,'$.fee_units'),'PENDING',?,? FROM ("
+                "SELECT payment_id,invoice_id,record_json FROM payment_attempts UNION ALL "
+                "SELECT payment_id,invoice_id,record_json FROM payments WHERE state='FAILED') "
+                "WHERE json_extract(record_json,'$.transaction_hash') IS NOT NULL "
+                "AND COALESCE(json_extract(record_json,'$.fee_units'),1)>0 AND (? IS NULL OR invoice_id=?)",
+                (now, now, invoice_id, invoice_id),
+            )
+            rows = connection.execute(
+                "SELECT * FROM failed_fee_bookings WHERE status!='RECORDED' AND next_attempt_at<=? "
+                "AND (? IS NULL OR invoice_id=?) ORDER BY rowid",
+                (now, invoice_id, invoice_id),
+            ).fetchall()
+        return [{**dict(row), "payment": json.loads(row["payment_json"])} for row in rows]
+
+    def claim_failed_fee(self, transaction_hash: str, *, lease_seconds: int) -> bool:
+        """Reserve the booking of this fee. False if it is booked, or another process is at it."""
         now = utcnow()
         with self._connect() as connection:
-            row = connection.execute(
-                "INSERT INTO failed_fee_bookings(payment_id,invoice_id,status,next_attempt_at,updated_at) "
-                "VALUES(?,?,'PENDING',?,?) ON CONFLICT(payment_id) DO UPDATE SET "
-                "next_attempt_at=excluded.next_attempt_at, updated_at=excluded.updated_at "
-                "WHERE status!='RECORDED' AND next_attempt_at<=excluded.updated_at RETURNING attempts",
-                (payment_id, invoice_id, (now + timedelta(seconds=lease_seconds)).isoformat(), now.isoformat()),
-            ).fetchone()
-        return int(row["attempts"]) if row else None
+            claimed = connection.execute(
+                "UPDATE failed_fee_bookings SET next_attempt_at=?, updated_at=? "
+                "WHERE transaction_hash=? AND status!='RECORDED' AND next_attempt_at<=?",
+                (
+                    (now + timedelta(seconds=lease_seconds)).isoformat(),
+                    now.isoformat(),
+                    transaction_hash,
+                    now.isoformat(),
+                ),
+            )
+            return claimed.rowcount == 1
 
-    def record_failed_fee(
-        self,
-        payment_id: str,
-        invoice_id: str,
-        *,
-        entry_id: str | None = None,
-        error_code: str | None = None,
-        attempts: int = 0,
-        next_attempt_at: str | None = None,
-        payload: dict,
-    ) -> None:
-        """How the booking of a failed payment's fee went. Without an error it is in the books."""
-        status = "FAILED" if error_code else "RECORDED"
+    def update_failed_fee(self, transaction_hash: str, updates: dict, event_type: str | None = None) -> None:
+        """Store how the booking of a failed transaction's fee went, with an entry in the history if one is named."""
+        columns = {**updates, "updated_at": utcnow().isoformat()}
         with self._connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
             connection.execute(
-                "UPDATE failed_fee_bookings SET status=?, entry_id=?, error_code=?, attempts=?, "
-                "next_attempt_at=COALESCE(?,next_attempt_at), updated_at=? WHERE payment_id=?",
-                (status, entry_id, error_code, attempts, next_attempt_at, utcnow().isoformat(), payment_id),
+                f"UPDATE failed_fee_bookings SET {','.join(f'{name}=?' for name in columns)} WHERE transaction_hash=?",
+                (*columns.values(), transaction_hash),
             )
-            self._append_event(
-                connection,
-                invoice_id,
-                "FAILED_PAYMENT_FEE_NOT_BOOKED" if error_code else "FAILED_PAYMENT_FEE_BOOKED",
-                self._state(connection, invoice_id),
-                {"payment_id": payment_id, "fee_entry_id": entry_id, "error_code": error_code, **payload},
-            )
+            if event_type:
+                row = connection.execute(
+                    "SELECT * FROM failed_fee_bookings WHERE transaction_hash=?", (transaction_hash,)
+                ).fetchone()
+                names = ("transaction_hash", "payment_id", "fee_units", "entry_id", "error_code")
+                self._append_event(
+                    connection,
+                    row["invoice_id"],
+                    event_type,
+                    self._state(connection, row["invoice_id"]),
+                    {name: row[name] for name in names},
+                )
             connection.commit()
+
+    def failed_fee(self, payment: dict | None) -> dict | None:
+        """The booking of the fee of this payment's transaction, if that transaction failed."""
+        with self._connect() as connection:
+            row = connection.execute(
+                "SELECT status,entry_id,fee_units FROM failed_fee_bookings WHERE transaction_hash=?",
+                ((payment or {}).get("transaction_hash"),),
+            ).fetchone()
+        return dict(row) if row else None
 
     def create_payment(
         self,
