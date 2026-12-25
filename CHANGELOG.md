@@ -130,6 +130,8 @@ a release renames that section to the new version.
 - A stop pressed while a payment was being prepared didn't always hold it.
 - A second click on **Pay** could mark a finished payment as unclear or failed. The second click now sends nothing, and a
   confirmed payment can't be taken back.
+- With a server clock that ran more than two minutes ahead, a permit could be closed while the contract still accepted it,
+  and a new payment could then pay the bill twice. The app now goes by the time of the blockchain too.
 - **Compare now** and the other reads gave up when the public Arc node limited requests with "rate limit exceeded" inside
   a normal answer. They now wait and ask again, as they already did after an HTTP 429.
 - A paid invoice still said "The invoice is not approved or paid yet." in the box about solved problems.

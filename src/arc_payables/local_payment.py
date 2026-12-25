@@ -189,6 +189,10 @@ class LocalKeyPaymentProvider:
     def native_gas_balance(self) -> int:
         return int(self._rpc("eth_getBalance", [self.payer_address, "latest"]), 16)
 
+    def chain_time(self) -> int:
+        """The time of the newest block. Contracts go by it."""
+        return int(self._rpc("eth_getBlockByNumber", ["latest", False])["timestamp"], 16)
+
     def screen_address(self, address: str | None) -> ScreeningStatus:  # pragma: no cover - mirrors Circle adapter
         # No independent screening integration is configured here either; fail closed to review.
         return ScreeningStatus.UNAVAILABLE

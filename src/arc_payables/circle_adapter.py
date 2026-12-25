@@ -221,6 +221,10 @@ class CircleDeveloperControlledWalletProvider(PaymentProvider):
     def native_gas_balance(self) -> int:
         return int(self._rpc("eth_getBalance", [self.wallet_address, "latest"]), 16)
 
+    def chain_time(self) -> int:
+        """The time of the newest block. Contracts go by it."""
+        return int(self._rpc("eth_getBlockByNumber", ["latest", False])["timestamp"], 16)
+
     def screen_address(self, address: str | None) -> ScreeningStatus:
         # Circle's wallet transfer compliance result is transaction-scoped. No independent
         # address-screening integration is configured in this MVP; fail closed to review.

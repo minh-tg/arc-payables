@@ -20,6 +20,7 @@ from arc_payables import service
 from arc_payables.domain import USDC_SCALE, PaymentPermit, WorkflowState
 from arc_payables.fake_circle import DEFAULT_POLICY_KEY, SINGLE_EPOCH_LENGTH, AnvilChain, FakeCircleApi
 from arc_payables.security import EIP712PermitSigner
+from arc_payables.service import WorkflowError
 
 pytestmark = pytest.mark.skipif(not shutil.which("anvil"), reason="anvil (Foundry) is required")
 
@@ -244,6 +245,29 @@ def test_a_slow_request_cannot_take_back_what_a_faster_one_finished(case, monkey
     record = case.store.get_payment(case.invoice_id)
     assert (record["state"], record["confirmation_status"], record["erp_status"]) == (PAID, "CONFIRMED", "RECORDED")
     assert record["transaction_hash"] and case.paid() == 1
+
+
+def test_a_server_clock_that_runs_ahead_does_not_close_a_permit_that_still_works(case, monkeypatch):
+    def never_arrives(what, send):
+        if what == "send":
+            raise httpx.ReadTimeout("lost")
+        return send()
+
+    case.on_request = never_arrives
+    assert case.pay() == OPEN
+    case.later(monkeypatch, 1_000, chain_too=False)
+    assert case.look() == OPEN
+    case.store.update_payment(case.invoice_id, {"confirmation_status": "FAILED"}, FAILED, "TEST")
+    with pytest.raises(WorkflowError, match="check the clock") as refused:
+        case.pay()
+    assert refused.value.code == "failed_permit_still_valid"
+    # Once the blockchain has passed the expiry too, a new payment is safe.
+    case.chain.rpc("evm_increaseTime", [1_000])
+    case.chain.rpc("evm_mine", [])
+    case.on_request = lambda what, send: send()
+    case.workflow.evaluate(case.invoice_id)
+    assert case.pay() == PAID
+    assert case.paid() == 1
 
 
 def test_a_stop_pressed_during_the_last_preparations_still_holds_the_payment(case):

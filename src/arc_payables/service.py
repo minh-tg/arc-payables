@@ -144,6 +144,11 @@ def _merged_fee(payment: dict, result: PaymentSubmission) -> dict[str, Any]:
 #: before the sending, and a process that died there does not hold the invoice up for long.
 SENDING_SECONDS = 60
 
+CLOCK_AHEAD = (
+    "By the blockchain's clock, the failed attempt could still go through, so nothing new was paid. "
+    "If this stays, check the clock of this server."
+)
+
 
 def _refuse_on_replaced_attempt(method):
     """Turn a write about an attempt that was replaced meanwhile into a 409, not a crash.
@@ -1158,6 +1163,7 @@ class APWorkflow:
                 f"{datetime.fromtimestamp(clear_at).astimezone().isoformat(timespec='seconds')}.",
             )
         try:
+            expired = self._expired_on_chain(expiry)
             inspected = self.payment_provider.inspect_payment(failed)
         except Exception as exc:
             raise WorkflowError(
@@ -1175,6 +1181,8 @@ class APWorkflow:
                     409, "payment_attempt_changed", "Someone else changed this payment. Reload the page."
                 ) from exc
         if inspected.status in {PaymentStatus.FAILED, PaymentStatus.NOT_FOUND}:
+            if not expired:
+                raise WorkflowError(409, "failed_permit_still_valid", CLOCK_AHEAD)
             return None
         # The provider cannot say the old permit is dead. Rewriting the row as uncertain would put it
         # back among the unresolved authorizations and stop every other payment, so the failure stays
@@ -1185,6 +1193,11 @@ class APWorkflow:
             f"The provider reports the failed attempt as {inspected.status.value}; no new attempt was authorized. Try again later.",
         )
 
+    def _expired_on_chain(self, expiry: int) -> bool:
+        """Whether the contract refuses the permit from now on. It goes by the time of the block, not by our clock."""
+        chain_time = getattr(self.payment_provider, "chain_time", None)
+        return chain_time is None or chain_time() >= expiry
+
     def _resume_payment(self, invoice: InvoiceRecord, payment: dict) -> dict[str, Any]:
         state = payment.get("state")
         if state in {WorkflowState.ERP_RECORDED.value, WorkflowState.CONFIRMED.value, WorkflowState.ERP_PENDING.value}:
@@ -1192,6 +1205,8 @@ class APWorkflow:
         if state == WorkflowState.FAILED.value:
             return self.get_invoice(invoice.id)
         try:
+            # Asked first: a permit that is unused after its expiry on the blockchain stays unused.
+            expired = self._expired_on_chain(int(payment["permit"]["expiry"]))
             inspected = self.payment_provider.inspect_payment(payment)
         except Exception as exc:
             self._update_payment(
@@ -1251,7 +1266,7 @@ class APWorkflow:
         expiry = int(payment["permit"]["expiry"])
         now = int(time.time())
         withheld = payment.get("withheld_reason")
-        if expiry + self.settings.permit_expiry_margin_seconds <= now:
+        if expired and expiry + self.settings.permit_expiry_margin_seconds <= now:
             # The guard rejects a permit once block time reaches its expiry, and the provider just
             # reported it unused, so it can never settle. Closing it as failed releases the queue,
             # which waits on unresolved authorizations, and lets a person authorize a new attempt.
