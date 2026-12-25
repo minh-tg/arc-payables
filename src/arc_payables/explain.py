@@ -202,6 +202,10 @@ ATTENTION: dict[str, dict[str, Any]] = {
         "Paid, but not in the accounting system yet.",
         "Read the error, then book the payment again. This never pays twice.",
     ),
+    "payments_to_book_by_hand": _row(
+        "Paid, but the invoice now has another bill or amount than the payment. The app doesn't book these.",
+        "Open the invoice. It says what was paid. Book that by hand in the accounting system.",
+    ),
     "audit_chain_broken": _row(
         "The history did not pass its check.",
         "Open History and run the check to see why. Do not pay anything until you know the cause.",
@@ -303,6 +307,14 @@ WRITEBACK: dict[str, dict[str, Any]] = {
     ),
     "ACCOUNTING_MAPPING_INCOMPLETE": _row(
         "Some accounting settings are missing.", "Complete them in the settings, then book the payment again."
+    ),
+    "PAID_FOR_ANOTHER_BILL": _row(
+        "The invoice was linked to another bill after this payment was made, so nothing was booked.",
+        "Book it by hand in the accounting system, on the bill it was made for. The invoice page names it.",
+    ),
+    "PAID_ANOTHER_AMOUNT": _row(
+        "The invoice says another amount than what was paid, so nothing was booked.",
+        "Book it by hand in the accounting system, with the amount that was paid.",
     ),
 }
 

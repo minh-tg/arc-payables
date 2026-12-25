@@ -70,6 +70,10 @@ WITHHELD_CHECK_UNAVAILABLE = "WITHHELD_CHECK_UNAVAILABLE"
 WITHHELD_CHECKS_FAILED = "WITHHELD_CHECKS_FAILED"
 WITHHELD_REJECTED = "WITHHELD_REJECTED"
 WITHHELD_STOPPED = "WITHHELD_STOPPED"
+#: Why a payment is never booked by the app: the invoice is not what was paid. By `erp_error_code`.
+PAID_FOR_ANOTHER_BILL = "PAID_FOR_ANOTHER_BILL"
+PAID_ANOTHER_AMOUNT = "PAID_ANOTHER_AMOUNT"
+BOOKING_MISMATCHES = {PAID_FOR_ANOTHER_BILL, PAID_ANOTHER_AMOUNT}
 #: Checks an unsent payment does not have to pass again. When to pay was settled when it was authorized,
 #: and so were the reserve and the limits on a supplier and a day, with this payment's amount counted.
 RECENT_LIMITS = {"supplier_week_limit", "day_limit"}
@@ -1683,6 +1687,19 @@ class APWorkflow:
                 {"payment_entry_id": payment["erp_entry_id"]},
             )
             return "ALREADY_RECORDED"
+        mismatch = None if payment.get("erp_entry_id") else self._booking_mismatch(invoice, payment)
+        if mismatch:
+            # Trying again changes nothing, so the worker leaves it and a person finds it under Needs attention.
+            code, reason = mismatch
+            self._update_payment(
+                invoice.id,
+                payment,
+                {"erp_status": "DISABLED", "erp_error_code": code, "erp_blocked": True},
+                WorkflowState.ERP_PENDING.value,
+                "ERP_WRITEBACK_DISABLED",
+                {"reason": reason, "error_code": code},
+            )
+            return "DISABLED"
         # Plug-in code, run after the money moved: a connector that raises here records a writeback
         # failure to retry, and one without the method is treated as ready.
         check = getattr(self.accounting, "writeback_blocker", None)
@@ -1828,6 +1845,30 @@ class APWorkflow:
         )
         return "RECORDED"
 
+    def _booking_mismatch(self, invoice: InvoiceRecord, payment: dict) -> tuple[str, str] | None:
+        """Why this payment must not be booked on the invoice's bill, as a code and a sentence, or None.
+
+        A failed payment can turn out to be paid after its invoice was linked to another bill. Payments from
+        before the bill was stored with them can only be compared by amount.
+        """
+        by_hand = " Nothing was booked. Book it by hand in the accounting system"
+        paid = int(payment["permit"]["amount_units"])
+        bill = payment.get("purchase_invoice_id")
+        if bill and bill != invoice.purchase_invoice_id:
+            return (
+                PAID_FOR_ANOTHER_BILL,
+                f"This payment of {units_to_usdc(paid)} USDC was made for bill {bill}, but the invoice is now linked "
+                f"to {invoice.purchase_invoice_id}.{by_hand}, on bill {bill}.",
+            )
+        owed = self.policy.converter.settlement_amount_usdc(invoice.amount_units, invoice.currency)
+        if owed is not None and owed != paid:
+            return (
+                PAID_ANOTHER_AMOUNT,
+                f"{units_to_usdc(paid)} USDC was paid, but the invoice says {units_to_usdc(owed)} USDC.{by_hand}, "
+                "with the amount that was paid.",
+            )
+        return None
+
     def _record_erp_failure(
         self, invoice: InvoiceRecord, payment: dict, exc: Exception, status_field: str, *, release_claim: bool = True
     ) -> str:
@@ -1970,6 +2011,9 @@ class APWorkflow:
         if state in {WorkflowState.ERP_RECORDED.value}:
             return []
         if payment and payment.get("confirmation_status") == "CONFIRMED" and payment.get("erp_status") != "RECORDED":
+            mismatch = self._booking_mismatch(self._invoice_or_404(invoice_id), payment)
+            if mismatch and payment.get("erp_error_code") in BOOKING_MISMATCHES:
+                return [{"action": "book_by_hand", "method": None, "path": None, "reason": mismatch[1]}]
             return [
                 {
                     "action": "retry_erp_writeback",

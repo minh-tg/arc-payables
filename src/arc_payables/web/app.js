@@ -551,6 +551,7 @@ const HUMAN_TERMS = {
   worker_never_ran: 'Automation has not started',
   settlements_unconfirmed: 'Payments without confirmation',
   payments_not_in_ledger: 'Paid, not booked yet',
+  payments_to_book_by_hand: 'Paid, to book by hand',
   exception_case: 'Invoice on hold',
 
   // Settlement outcomes

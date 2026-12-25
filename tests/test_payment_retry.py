@@ -477,3 +477,92 @@ def test_a_failure_a_retry_closed_does_not_count_as_needing_attention(runtime):
 
     assert totals["failed"] == 0
     assert totals["replaced_failures"] == 1
+
+
+def _settles_after_linking_another_bill(runtime, *, extra_units: int) -> str:
+    """The payment counts as failed, the invoice gets another bill, and then the payment turns out to be paid."""
+    from arc_payables.domain import PaymentStatus, PaymentSubmission
+
+    store, workflow = runtime["store"], runtime["workflow"]
+    invoice_id = _fail_first_attempt(runtime)
+    _expire_permit(runtime, invoice_id)
+    first = runtime["accounting"].payable(store.get_invoice(invoice_id).purchase_invoice_id)
+    lines = [dict(line) for line in first["lines"]]
+    lines[0]["amount_units"] += extra_units
+    amount = first["amount_units"] + extra_units
+    other = {"invoice_id": "PINV-OTHER", "invoice_number": "OTHER-9", "amount_units": amount, "lines": lines}
+    store.seed_fixture("erp_payable", "PINV-OTHER", {**first, **other})
+    workflow.link_to_purchase_invoice(invoice_id, "PINV-OTHER", "controller")
+    payment = store.get_payment(invoice_id)
+    runtime["payment"]._payments_by_id[payment["payment_id"]] = PaymentSubmission(
+        PaymentStatus.CONFIRMED, "0x" + "ab" * 32, "mock-op"
+    )
+    return invoice_id
+
+
+def _assert_left_for_a_person(runtime, invoice_id: str, code: str) -> str:
+    from arc_payables.attention import build_attention
+    from arc_payables.metrics import collect
+
+    store, workflow = runtime["store"], runtime["workflow"]
+    payment = store.get_payment(invoice_id)
+    assert runtime["accounting"].entries == {}
+    assert (payment["confirmation_status"], payment["erp_status"], payment["erp_error_code"]) == (
+        "CONFIRMED",
+        "DISABLED",
+        code,
+    )
+    items = {item["code"]: item for item in build_attention(workflow)["items"]}
+    assert [row["invoice_id"] for row in items["payments_to_book_by_hand"]["detail"]["payments"]] == [invoice_id]
+    assert collect(workflow)["payments_awaiting_ledger"] == 1  # An alert goes by this number.
+    # The worker leaves it alone, and a person who presses the button anyway books nothing either.
+    before = len(store.events(invoice_id))
+    worker.run_pass(workflow)
+    assert len(store.events(invoice_id)) == before
+    workflow.retry_erp_writeback(invoice_id)
+    assert runtime["accounting"].entries == {}
+    action = workflow.get_invoice(invoice_id)["next_actions"][0]
+    assert action["action"] == "book_by_hand"
+    return action["reason"]
+
+
+@pytest.mark.parametrize("extra_units", [0, 10_000_000])
+def test_a_payment_for_another_bill_is_never_booked(runtime, extra_units):
+    invoice_id = _settles_after_linking_another_bill(runtime, extra_units=extra_units)
+
+    runtime["workflow"].submit_payment(invoice_id)
+
+    reason = _assert_left_for_a_person(runtime, invoice_id, "PAID_FOR_ANOTHER_BILL")
+    assert "250 USDC was made for bill PINV-ACME-2026-001" in reason
+    assert "now linked to PINV-OTHER" in reason
+    assert runtime["accounting"].payable("PINV-OTHER")["status"] != "PAID"
+
+
+def test_a_payment_from_before_the_bill_was_stored_is_compared_by_amount(runtime):
+    invoice_id = _settles_after_linking_another_bill(runtime, extra_units=10_000_000)
+    _forget_bill(runtime, invoice_id)
+
+    runtime["workflow"].submit_payment(invoice_id)
+
+    reason = _assert_left_for_a_person(runtime, invoice_id, "PAID_ANOTHER_AMOUNT")
+    assert "250 USDC was paid, but the invoice says 260 USDC" in reason
+
+
+def test_a_payment_from_before_the_bill_was_stored_is_booked_when_the_amount_fits(runtime):
+    invoice_id = _fail_first_attempt(runtime)
+    _forget_bill(runtime, invoice_id)
+    payment = runtime["store"].get_payment(invoice_id)
+    runtime["store"].update_payment(
+        invoice_id,
+        {"confirmation_status": "CONFIRMED", "transaction_hash": "0x" + "ab" * 32},
+        "CONFIRMED",
+        "TEST_SETUP",
+    )
+
+    assert runtime["workflow"].retry_erp_writeback(invoice_id)["state"] == WorkflowState.ERP_RECORDED.value
+    assert payment["purchase_invoice_id"] is None
+
+
+def _forget_bill(runtime, invoice_id: str) -> None:
+    payment = runtime["store"].get_payment(invoice_id)
+    runtime["store"].update_payment(invoice_id, {"purchase_invoice_id": None}, payment["state"], "TEST_SETUP")

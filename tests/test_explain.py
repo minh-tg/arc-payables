@@ -70,8 +70,10 @@ def test_the_writeback_words_match_which_disables_are_permanent():
     the screen would tell someone to wait for something that has stopped happening.
     """
     from arc_payables import worker
+    from arc_payables.service import BOOKING_MISMATCHES
 
-    assert set(e.WRITEBACK) == {"NETWORK_FEE_UNAVAILABLE", "ACCOUNTING_MAPPING_INCOMPLETE"}
+    assert set(e.WRITEBACK) == {"NETWORK_FEE_UNAVAILABLE", "ACCOUNTING_MAPPING_INCOMPLETE"} | BOOKING_MISMATCHES
+    assert all("by hand" in e.WRITEBACK[code]["action"] for code in BOOKING_MISMATCHES)
     assert "ACCOUNTING_MAPPING_INCOMPLETE" in worker.PERMANENT_WRITEBACK_DISABLES
     assert "NETWORK_FEE_UNAVAILABLE" not in worker.PERMANENT_WRITEBACK_DISABLES
     assert "automatic run tries again" in e.WRITEBACK["NETWORK_FEE_UNAVAILABLE"]["action"]
