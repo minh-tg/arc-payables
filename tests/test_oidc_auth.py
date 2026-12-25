@@ -3,6 +3,7 @@
 import hashlib
 import json
 import time
+import uuid
 from datetime import UTC, datetime
 from decimal import Decimal
 from urllib.parse import urlencode
@@ -479,6 +480,34 @@ def reviewed_invoice(desk):
     scopes = [c["code"] for c in checks if not c["passed"] and c["requires_human"] and c["overridable"]]
     assert scopes
     return invoice_id, {"approved": True, "note": "Approved independent evidence", "acknowledged_checks": scopes}
+
+
+def test_an_operator_can_upload_an_invoice_and_a_reader_cannot(desk):
+    body = {
+        "document_content": "Invoice UP-1",
+        "supplier_id": "SUP-ACME-001",
+        "invoice_number": "UP-1",
+        "invoice_date": "2026-12-01",
+        "due_date": "2026-12-31",
+        "amount": "10",
+    }
+    key = {"Idempotency-Key": str(uuid.uuid4())}
+    assert signed(desk, "reader").post("/invoices/upload", json=body, headers=key).status_code == 403
+    uploaded = signed(desk, "operator").post("/invoices/upload", json=body, headers=key)
+    assert uploaded.status_code == 201, uploaded.text
+
+
+def test_every_route_that_changes_something_has_a_permission(desk):
+    """One without is refused for everyone, which is safe, but nobody notices until they need it."""
+    from arc_payables.auth import MUTATIONS
+
+    changing = {
+        route.name
+        for route in desk[0].routes
+        if {"POST", "PUT", "PATCH", "DELETE"} & (getattr(route, "methods", None) or set())
+    }
+    # These check the caller themselves: the session, the admin role and Circle's signature.
+    assert changing - MUTATIONS.keys() == {"auth_logout", "auth_revoke", "circle_webhook"}
 
 
 def test_approval_is_server_attributed_and_bound_in_signed_audit(desk):
