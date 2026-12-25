@@ -4,7 +4,7 @@ This drives the **real** payment adapter, the **real** guard contract and a **re
 no Circle account, no funded wallet and no network access beyond localhost:
 
 * ``AnvilChain`` runs ``anvil`` with chain id 5042002 (Arc Testnet's id), deploys the real
-  ``PaymentGuard`` bytecode and a 6-decimal USDC ERC-20, and signs/sends raw transactions.
+  ``PaymentVault`` bytecode and a 6-decimal USDC ERC-20, and signs/sends raw transactions.
 * ``FakeCircleApi`` speaks the Circle Developer-Controlled Wallets endpoints the adapter uses.
   It decrypts the RSA-OAEP entity-secret ciphertext with its own key, so a broken entity-secret
   flow fails here rather than silently passing a shape check. It honours Circle's idempotency
@@ -55,6 +55,8 @@ SINGLE_EPOCH_LENGTH = 2**40
 EPOCH_SPENT_SELECTOR = "0x" + selector("epochSpent(uint64)").hex()
 ARTIFACT_DIR = REPO_ROOT / "out"
 DEFAULT_WALLET_KEY = "0x" + "5c" * 32
+DEFAULT_TREASURER_KEY = "0x" + "7e" * 32
+DEFAULT_PAUSER_KEY = "0x" + "9a" * 32
 DEFAULT_ENTITY_SECRET = "ab" * 32
 DEFAULT_POLICY_KEY = "0x" + "11" * 32
 DEFAULT_FEE_UNITS = 10_000  # 0.01 USDC
@@ -90,6 +92,8 @@ class AnvilChain:
         self._request_id = 0
         self.deployer = Account.from_key(DEFAULT_WALLET_KEY)
         self.wallet = self.deployer  # the "Circle SCA" stand-in
+        self.pauser = Account.from_key(DEFAULT_PAUSER_KEY)
+        self.treasurer = Account.from_key(DEFAULT_TREASURER_KEY)
         self.token_address: str | None = None
         self.guard_address: str | None = None
 
@@ -225,9 +229,8 @@ class AnvilChain:
         epoch_cap: int = DEMO_EPOCH_CAP,
         recipient_epoch_cap: int = DEMO_RECIPIENT_EPOCH_CAP,
         epoch_length: int = DEMO_EPOCH_LENGTH,
-        pauser: str | None = None,
     ) -> tuple[str, str]:
-        """Present a 6-decimal USDC at Arc's documented address, then deploy the real guard.
+        """Present a 6-decimal USDC at Arc's documented address, then deploy the real payment contract, empty.
 
         The adapter deliberately targets the hardcoded Arc Testnet USDC address, so the local
         EVM exposes the test token at that exact address instead of the test bypassing it.
@@ -242,10 +245,11 @@ class AnvilChain:
         self.set_code(token, runtime_code)
         self.token_address = to_checksum_address(token)
         self.guard_address = self.deploy(
-            load_artifact("PaymentGuard"),
+            load_artifact("PaymentVault"),
             self.token_address,
             policy_signer,
-            pauser or self.wallet.address,
+            self.pauser.address,
+            self.treasurer.address,
             per_payment_cap,
             epoch_cap,
             recipient_epoch_cap,
@@ -254,10 +258,19 @@ class AnvilChain:
         return self.token_address, self.guard_address
 
     def set_guard_paused(self, paused: bool) -> str:
-        """Call the guard's pause control as the pauser, so a local run can exercise it."""
+        """Stop payments as the pauser, or start them again as the treasurer."""
+        key = self.pauser if paused else self.treasurer
+        self.fund_native(key.address, 10**18)
         signature = "pause()" if paused else "unpause()"
         data = "0x" + selector(signature).hex()
-        return self.wait_receipt(self.send(to=self.guard_address, data=data))["transactionHash"]
+        return self.wait_receipt(self.send(to=self.guard_address, data=data, private_key=key.key))["transactionHash"]
+
+    def withdraw(self, units: int) -> str:
+        """Take money out of the contract, as its treasurer."""
+        self.fund_native(self.treasurer.address, 10**18)
+        data = "0x" + selector("withdraw(uint256)").hex() + _word(hex(units))
+        sent = self.send(to=self.guard_address, data=data, private_key=self.treasurer.key)
+        return self.wait_receipt(sent)["transactionHash"]
 
     def guard_paused(self) -> bool:
         data = "0x" + selector("paused()").hex()
@@ -278,6 +291,10 @@ class AnvilChain:
         data = "0x40c10f19" + _word(to) + _word(hex(units))
         return self.wait_receipt(self.send(to=self.token_address, data=data))["transactionHash"]
 
+    def fund_payments(self, units: int) -> str:
+        """Put test money where payments come from: into the contract."""
+        return self.mint(self._deployed(self.guard_address), units)
+
     def transfer(self, to: str, units: int, token: str | None = None) -> str:
         data = "0xa9059cbb" + _word(to) + _word(hex(units))
         return self.wait_receipt(self.send(to=token or self.token_address, data=data))["transactionHash"]
@@ -286,10 +303,6 @@ class AnvilChain:
         token = token or self._deployed(self.token_address)
         result = self.call(token, "0x70a08231" + _word(owner))
         return int(result, 16)
-
-    def erc20_allowance(self, owner: str, spender: str, token: str | None = None) -> int:
-        token = token or self._deployed(self.token_address)
-        return int(self.call(token, "0xdd62ed3e" + _word(owner) + _word(spender)), 16)
 
     def guard_used(self, payment_id: str, guard: str | None = None) -> bool:
         guard = guard or self._deployed(self.guard_address)
@@ -495,7 +508,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Run a credential-free Circle/Arc test executor")
     parser.add_argument("--anvil-port", type=int, default=None)
     parser.add_argument("--api-port", type=int, default=None)
-    parser.add_argument("--usdc", type=float, default=5_000.0, help="Test USDC to mint to the fake SCA")
+    parser.add_argument("--usdc", type=float, default=5_000.0, help="Test USDC to put into the payment contract")
     args = parser.parse_args()
 
     chain = AnvilChain(port=args.anvil_port).start()
@@ -503,7 +516,7 @@ def main() -> None:
         policy_address = Account.from_key(os.environ.get("PERMIT_SIGNING_PRIVATE_KEY") or DEFAULT_POLICY_KEY).address
         token, guard = chain.deploy_suite(policy_address)
         chain.fund_native(chain.wallet.address, 10**18)
-        chain.mint(chain.wallet.address, int(args.usdc * USDC_SCALE))
+        chain.fund_payments(int(args.usdc * USDC_SCALE))
         api = FakeCircleApi(chain)
         if args.api_port:
             api.port = args.api_port
@@ -515,8 +528,8 @@ def main() -> None:
         print(f"  Fake SCA wallet    : {api.state.wallet_id}")
         print(f"  Fake SCA address   : {chain.wallet.address}")
         print(f"  Test USDC token    : {token}")
-        print(f"  PaymentGuard       : {guard}")
-        print(f"  ERC-20 balance     : {chain.erc20_balance(chain.wallet.address) / USDC_SCALE:,.2f} USDC")
+        print(f"  PaymentVault       : {guard}")
+        print(f"  Money for payments : {chain.erc20_balance(guard) / USDC_SCALE:,.2f} USDC, in that contract")
         print("")
         print("Point a local backend at it with:")
         print("  PAYMENT_PROVIDER=circle")

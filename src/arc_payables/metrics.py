@@ -87,6 +87,14 @@ def collect(workflow: APWorkflow, *, now: datetime | None = None) -> dict[str, A
         except Exception:
             guard = None
 
+    # The wallet pays for gas only. Without it nothing can be sent, however much money the contract holds.
+    gas_units: int | None = None
+    if hasattr(workflow.payment_provider, "native_gas_balance"):
+        try:
+            gas_units = workflow.payment_provider.native_gas_balance() // 10**12
+        except Exception:
+            gas_units = None
+
     # Screening ages, and how many counterparties are past their cadence.
     from .monitoring import open_invoices_by_supplier
 
@@ -124,6 +132,7 @@ def collect(workflow: APWorkflow, *, now: datetime | None = None) -> dict[str, A
         "reserve_headroom_usdc": (_usdc(balance_units) - float(workflow.settings.min_reserve_usdc))
         if balance_units is not None
         else None,
+        "wallet_gas_usdc": None if gas_units is None else _usdc(gas_units),
         "guard": {k: _usdc(v) for k, v in guard.items()} if guard else None,
         "guard_paused": bool(guard.get("paused")) if guard else None,
         "payments_stop": store.payments_stop(),
@@ -272,6 +281,13 @@ def render(snapshot: dict[str, Any]) -> str:
         "gauge",
         [_line("arc_payables_unknown_payments", len(snapshot["unknown_payments"]))],
     )
+    if snapshot["wallet_gas_usdc"] is not None:
+        lines += _block(
+            "arc_payables_wallet_gas_usdc",
+            "What the paying wallet has left for gas. Absent while it cannot be read.",
+            "gauge",
+            [_line("arc_payables_wallet_gas_usdc", snapshot["wallet_gas_usdc"])],
+        )
     backup = snapshot["backup"]
     if backup["age_seconds"] is not None:
         lines += _block(

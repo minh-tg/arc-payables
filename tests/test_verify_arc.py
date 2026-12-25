@@ -19,6 +19,7 @@ from arc_payables.verify_arc import (
     PER_PAYMENT_CAP_SELECTOR,
     POLICY_SIGNER_SELECTOR,
     RECIPIENT_EPOCH_CAP_SELECTOR,
+    TREASURER_SELECTOR,
     RpcClient,
     check_paymaster,
     provider_view,
@@ -53,6 +54,7 @@ def _rpc(
     recipient_cap: int = 5_000 * 10**6,
     epoch_length: int = 86_400,
     guard_paused: bool = False,
+    treasurer: str | None = "7e" * 20,
 ):
     def handler(request: httpx.Request) -> httpx.Response:
         payload = request.content.decode()
@@ -60,6 +62,10 @@ def _rpc(
             return httpx.Response(200, json={"jsonrpc": "2.0", "id": 1, "result": hex(chain_id)})
         if '"eth_getCode"' in payload:
             return httpx.Response(200, json={"jsonrpc": "2.0", "id": 1, "result": "0x6080"})
+        if TREASURER_SELECTOR in payload:
+            if treasurer is None:
+                return httpx.Response(200, json={"error": {"code": 3, "message": "execution reverted"}})
+            return httpx.Response(200, json={"jsonrpc": "2.0", "id": 1, "result": "0x" + treasurer.zfill(64)})
         if PAUSED_SELECTOR in payload:
             return httpx.Response(200, json={"jsonrpc": "2.0", "id": 1, "result": _word(1 if guard_paused else 0)})
         if PER_PAYMENT_CAP_SELECTOR in payload:
@@ -157,17 +163,19 @@ def test_a_configured_local_deployment_can_be_ready():
     from eth_account import Account
 
     wallet = Account.from_key(key).address
+    signing_key = "0x" + "22" * 32
+    signer = Account.from_key(signing_key).address
     settings = _settings(
         payment_provider="local",
         local_payment_private_key=key,
         local_payment_guard_address="0x" + "33" * 20,
         local_payment_rpc_url="https://rpc.invalid",
-        permit_signing_private_key=key,
+        permit_signing_private_key=signing_key,
     )
     # The deployed guard must be the one this policy key signs for.
-    guard_signer_word = "0x" + ZERO_PAD + wallet[2:]
+    guard_signer_word = "0x" + ZERO_PAD + signer[2:]
     ok, findings = verify(
-        _rpc(guard_signer=guard_signer_word), settings, signer_address=wallet, view=provider_view(settings)
+        _rpc(guard_signer=guard_signer_word), settings, signer_address=signer, view=provider_view(settings)
     )
     assert any("local key (EOA)" in line for line in findings)
     assert any(wallet.lower() in line.lower() for line in findings)
@@ -409,3 +417,18 @@ def test_a_client_waits_only_when_it_is_told_to(monkeypatch):
     with pytest.raises(httpx.HTTPStatusError):
         rpc.call("eth_getLogs", [])
     assert len(seen) == 1 and waits == []
+
+
+def test_verify_arc_names_the_treasurer_and_refuses_an_old_contract_or_a_shared_wallet():
+    wallet = "0x" + "11" * 20
+    settings = _settings(payment_provider="circle", circle_guard_address="0x" + "22" * 20, circle_wallet_address=wallet)
+
+    def lines(**kwargs):
+        return "\n".join(verify(_rpc(**kwargs), settings)[1])
+
+    assert "OK    only 0x7e7e" in lines()
+    assert "the contract holds 5,000.00 USDC" in lines()
+    assert "FAIL  the contract at the guard address is the old kind" in lines(treasurer=None)
+    assert "FAIL  the paying wallet is also the contract's treasurer" in lines(treasurer="11" * 20)
+    assert "FAIL  the paying wallet is also the key that signs permits" in lines(guard_signer="0x" + "11" * 20)
+    assert "key that signs permits" not in lines()

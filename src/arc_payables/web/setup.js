@@ -183,7 +183,7 @@ function emergencyControlsPanel(data) {
     guard.paused ? h('p', {}, `Stopped ${usesOIDC() ? `by ${guard.stopped_by}, ` : ''}${formatTimestamp(guard.stopped_at)}.`) : null,
     agreed.length ? h('p', {}, `${agreed.join(', ')} agreed to allow them again. A second person has to agree too.`)
       : guard.paused && guard.approvals_needed > 1 ? h('p', {}, 'Two people have to agree before payments are allowed again.') : null,
-    guard.contract_paused ? h('p', { class: 'warn-text' }, 'The payment contract itself is paused too. Whoever holds its pause key has to end that.') : null,
+    guard.contract_paused ? h('p', { class: 'warn-text' }, 'The payment contract itself is paused too. Whoever holds the contract\'s treasurer key has to end that.') : null,
     name && can('approve') ? h('label', { class: 'field', for: 'allow-reviewer' }, h('span', {}, 'Name'), name) : null,
     controls.length ? h('div', { class: 'credentials' }, controls)
       : h('p', { class: 'muted' }, guard.paused ? 'Only an approver can allow payments again.' : 'Only operators, approvers and admins can do this.'),

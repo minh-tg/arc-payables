@@ -342,7 +342,7 @@ class Settings(BaseSettings):
         if self.arc_network == "mainnet":
             if not self.arc_mainnet_acknowledge_unaudited_guard:
                 raise ValueError(
-                    "ARC_NETWORK=mainnet moves real USDC through a PaymentGuard contract that has not been "
+                    "ARC_NETWORK=mainnet moves real USDC through a PaymentVault contract that has not been "
                     "audited. Set ARC_MAINNET_ACKNOWLEDGE_UNAUDITED_GUARD=true to accept that."
                 )
             if self.payment_provider == "mock":

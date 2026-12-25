@@ -34,7 +34,7 @@ def chain():
     with AnvilChain() as running:
         running.deploy_suite(EIP712PermitSigner(DEFAULT_POLICY_KEY).address)
         running.fund_native(running.wallet.address, 10**18)
-        running.mint(running.wallet.address, 5_000 * USDC_SCALE)
+        running.fund_payments(5_000 * USDC_SCALE)
         yield running
 
 
@@ -71,7 +71,7 @@ def _chain_with_caps(**caps) -> AnvilChain:
     chain.start()
     chain.deploy_suite(EIP712PermitSigner(DEFAULT_POLICY_KEY).address, **caps)
     chain.fund_native(chain.wallet.address, 10**18)
-    chain.mint(chain.wallet.address, 5_000 * USDC_SCALE)
+    chain.fund_payments(5_000 * USDC_SCALE)
     return chain
 
 

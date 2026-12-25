@@ -76,7 +76,7 @@ def build_workflow(
         import logging
 
         logging.getLogger("arc_payables").warning(
-            "Running on Arc mainnet: payments move real USDC, and the PaymentGuard contract has not been audited."
+            "Running on Arc mainnet: payments move real USDC, and the PaymentVault contract has not been audited."
         )
     store = store or SQLiteEvidenceStore(settings.database_path)
     store.initialize()

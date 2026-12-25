@@ -1027,8 +1027,6 @@ class APWorkflow:
             "invoice_id": invoice.id,
             "state": WorkflowState.AUTHORIZED.value,
             "idempotency_key": str(uuid.uuid4()),
-            "approve_reset_idempotency_key": str(uuid.uuid4()),
-            "approve_idempotency_key": str(uuid.uuid4()),
             "payment_idempotency_key": str(uuid.uuid4()),
             "permit": permit.to_dict(),
             "signature": signature,
@@ -1425,7 +1423,7 @@ class APWorkflow:
             self.store.update_payment(
                 invoice.id,
                 {
-                    # The operation on record stays: it can be the allowance, which is looked up before a resend.
+                    # The operation on record stays. In payments from before PaymentVault it can be the allowance.
                     **(_merged_fee(current, result) if result else {}),
                     "confirmation_status": "UNCERTAIN",
                     "failure_code": WITHHELD_STOPPED,

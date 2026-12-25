@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from .alerting import gas_is_low
 from .domain import WorkflowState, units_to_usdc
 from .service import UNDECIDED_BY_A_PERSON
 
@@ -157,9 +158,12 @@ def build_attention(workflow: Any) -> dict[str, Any]:
             )
         )
     if not snapshot["treasury_available"]:
-        items.append(_item("treasury_unreadable", WARNING, "The wallet balance could not be read.", 1))
+        items.append(_item("treasury_unreadable", WARNING, "The balance could not be read.", 1))
     if snapshot["payments_stop"]:
         items.append(_item("payments_stopped", WARNING, "All payments are stopped.", 1))
+    if gas_is_low(snapshot):
+        text = f"The paying wallet has {snapshot['wallet_gas_usdc']:.6f} USDC left for gas."
+        items.append(_item("wallet_gas_low", WARNING, text, 1))
     if snapshot["backup"]["overdue"]:
         newest = snapshot["backup"]["newest_at"]
         text = "The newest backup is too old." if newest else "There is no backup."
