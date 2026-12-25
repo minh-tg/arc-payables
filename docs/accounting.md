@@ -46,6 +46,17 @@ The fee is still booked rounded **up** to the company currency's smallest unit, 
 USD cannot represent a fraction of a cent. The entry's remark records the measured figure; rounding
 can overstate our own cost by less than one unit per payment and never understates it.
 
+With an exchange rate other than 1, the wallet's line holds the fee in USDC and the fee account's line its value in the
+company currency. ERPNext converts and rounds the wallet's line itself and refuses an entry that then does not balance,
+so the USDC amount goes up by a cent where that is needed. This assumes that ERPNext keeps two decimals, its default.
+
+A payment that fails on the blockchain costs its network fee too. That fee gets its own entry under the hash of the
+failed transaction, and the remark says that the supplier received nothing. A failure without a transaction costs
+nothing and books nothing.
+
+Entries are dated by the block of the transaction. If the node cannot be read at that moment, a payment is dated by when
+the app noticed it, and the fee of a failed one by when that payment was authorized.
+
 `arc-payables-reconcile` reads these figures when comparing the books with the chain, and the
 Console's Payments view shows the booked fee per payment.
 

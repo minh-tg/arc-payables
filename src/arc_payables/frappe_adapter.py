@@ -10,9 +10,9 @@ import httpx
 
 from .accounting import (
     AccountingMappingError,
-    bookable_fee_amount,
     compute_fee_expense,
     compute_payment_entry_amounts,
+    fee_entry_amounts,
     journal_entry_fields,
     payload_fields,
 )
@@ -40,8 +40,8 @@ FEE_REFERENCE = "{prefix}-FEE:{tx_hash}"
 """Reference number on the network-fee Journal Entry for the same transaction."""
 
 SIMULATED_PAYMENT_REFERENCE = "SIMULATED:{tx_hash}"
-"""Reference number when the payment provider is the mock: the hash is made up and exists on no chain,
-so the books must not present it as an Arc transaction."""
+"""Reference number of a simulated payment: the hash is made up and exists on no chain, so the books must
+not present it as an Arc transaction."""
 
 SIMULATED_FEE_REFERENCE = "SIMULATED-FEE:{tx_hash}"
 
@@ -87,7 +87,7 @@ class FrappeAccountingConnector:
 
     @property
     def simulated(self) -> bool:
-        """True when payments come from the mock provider and no transaction exists on chain."""
+        """Whether payments made now are simulated. One made earlier says so itself: the setting may have changed."""
         return str(getattr(self.settings, "payment_provider", "") or "").lower() == "mock"
 
     def _reference_prefix(self, chain_id: int | None) -> str:
@@ -97,15 +97,17 @@ class FrappeAccountingConnector:
         network = network_for_chain_id(chain_id) if chain_id is not None else None
         return (network or self.settings.network).reference_prefix
 
-    def payment_reference(self, tx_hash: str, chain_id: int | None = None) -> str:
+    def payment_reference(self, tx_hash: str, chain_id: int | None = None, simulated: bool | None = None) -> str:
         """The Payment Entry reference for a settlement. Writing and finding use this one method."""
-        return (SIMULATED_PAYMENT_REFERENCE if self.simulated else PAYMENT_REFERENCE).format(
+        made_up = self.simulated if simulated is None else simulated
+        return (SIMULATED_PAYMENT_REFERENCE if made_up else PAYMENT_REFERENCE).format(
             prefix=self._reference_prefix(chain_id), tx_hash=tx_hash
         )
 
-    def fee_reference(self, tx_hash: str, chain_id: int | None = None) -> str:
+    def fee_reference(self, tx_hash: str, chain_id: int | None = None, simulated: bool | None = None) -> str:
         """The fee Journal Entry reference for a settlement."""
-        return (SIMULATED_FEE_REFERENCE if self.simulated else FEE_REFERENCE).format(
+        made_up = self.simulated if simulated is None else simulated
+        return (SIMULATED_FEE_REFERENCE if made_up else FEE_REFERENCE).format(
             prefix=self._reference_prefix(chain_id), tx_hash=tx_hash
         )
 
@@ -144,6 +146,7 @@ class FrappeAccountingConnector:
             settlement.settled_on,
             chain_id=settlement.chain_id,
             settled_at=settlement.settled_at,
+            simulated=settlement.simulated,
         )
 
     def record_fee(self, invoice: InvoiceRecord, settlement) -> ERPWriteResult | None:
@@ -156,15 +159,17 @@ class FrappeAccountingConnector:
             chain_id=settlement.chain_id,
             settled_at=settlement.settled_at,
             paid_units=settlement.amount_units,
+            simulated=settlement.simulated,
         )
 
-    def fee_source(self) -> str:
+    def fee_source(self, simulated: bool | None = None) -> str:
         """Where the fee figure comes from, for the remark on the fee entry."""
+        if self.simulated if simulated is None else simulated:
+            return "simulated, no transaction exists"
         provider = str(getattr(self.settings, "payment_provider", "") or "").lower()
         return {
             "circle": "the sum of the network fees Circle reported for this payment's operations",
             "local": "measured from this payment's transaction receipts on chain",
-            "mock": "simulated, no transaction exists",
         }.get(provider, "as reported by the payment provider")
 
     @property
@@ -478,8 +483,9 @@ class FrappeAccountingConnector:
         *,
         chain_id: int | None = None,
         settled_at: datetime | None = None,
+        simulated: bool | None = None,
     ) -> ERPWriteResult:
-        reference = self.payment_reference(tx_hash, chain_id)
+        reference = self.payment_reference(tx_hash, chain_id, simulated)
         existing = self.find_payment_entry(reference)
         if existing:
             self._verify_existing_entry(existing, invoice, mapping)
@@ -550,6 +556,7 @@ class FrappeAccountingConnector:
         chain_id: int | None = None,
         settled_at: datetime | None = None,
         paid_units: int | None = None,
+        simulated: bool | None = None,
     ) -> ERPWriteResult | None:
         """Book the Arc network fee as our own expense, keyed to the transaction.
 
@@ -561,9 +568,16 @@ class FrappeAccountingConnector:
         """
         if fee_units <= 0:
             return None
-        reference = self.fee_reference(tx_hash, chain_id)
+        reference = self.fee_reference(tx_hash, chain_id, simulated)
         existing = self.find_fee_expense(reference)
-        if existing:
+        # An earlier version left drafts with the same number on both lines at a rate other than 1. ERPNext never
+        # submits those, so the lines are written again.
+        unbalanced = bool(
+            existing
+            and int(existing.get("docstatus") or 0) == 0
+            and existing.get("total_debit") != existing.get("total_credit")
+        )
+        if existing and not unbalanced:
             self._verify_existing_fee_entry(existing, fee_units, mapping)
             name = str(existing["name"])
             if int(existing.get("docstatus") or 0) == 1:
@@ -572,7 +586,8 @@ class FrappeAccountingConnector:
             return ERPWriteResult(name, 1, already_existed=True)
         if not self.settings.frappe_accounting_ready:
             raise FrappeAdapterError(None, "account/currency/exchange-rate/fee mapping is incomplete")
-        self._verify_account_mapping(invoice, mapping)
+        # A failed payment leaves its bill open, so the bill can be cancelled or deleted. The fee does not depend on it.
+        self._verify_account_mapping(invoice, mapping, with_bill=paid_units != 0)
 
         booked_on = self._ledger_day(posting_date, settled_at)
         try:
@@ -583,7 +598,8 @@ class FrappeAccountingConnector:
                 smallest_unit=self._currency_smallest_unit(mapping.company_currency),
                 tx_hash=tx_hash,
                 supplier_amount_units=invoice.amount_units if paid_units is None else paid_units,
-                fee_source=self.fee_source(),
+                fee_source=self.fee_source(simulated),
+                exchange_rate=mapping.source_exchange_rate,
             )
         except AccountingMappingError as exc:
             raise FrappeAdapterError(None, f"network-fee expense is invalid: {exc}") from exc
@@ -598,7 +614,11 @@ class FrappeAccountingConnector:
             settlement_exchange_rate=mapping.source_exchange_rate,
             multi_currency=self._account_currency(mapping.paid_from).upper() != mapping.company_currency.upper(),
         )
-        created = self._request("POST", "/api/resource/Journal%20Entry", json_body=payload).get("data", {})
+        if existing:
+            path = f"/api/resource/Journal%20Entry/{quote(str(existing['name']), safe='')}"
+            created = self._request("PUT", path, json_body=payload).get("data", {})
+        else:
+            created = self._request("POST", "/api/resource/Journal%20Entry", json_body=payload).get("data", {})
         name = str(created.get("name") or "")
         if not name:
             raise FrappeAdapterError(None, "Journal Entry create response missing record name", uncertain=True)
@@ -639,20 +659,23 @@ class FrappeAccountingConnector:
     def _verify_existing_fee_entry(self, row: dict, fee_units: int, mapping: PaymentMapping) -> None:
         if row.get("company") != mapping.company:
             raise FrappeAdapterError(None, "existing network-fee Journal Entry belongs to another company")
-        try:
-            booked = bookable_fee_amount(
-                fee_units, smallest_unit=self._currency_smallest_unit(mapping.company_currency)
-            )
-        except AccountingMappingError as exc:
-            raise FrappeAdapterError(None, f"network-fee expense is invalid: {exc}") from exc
         lines = row.get("accounts") or []
         debits = [line for line in lines if line.get("account") == mapping.fee_account]
         credits = [line for line in lines if line.get("account") == mapping.paid_from]
         if len(debits) != 1 or len(credits) != 1:
             raise FrappeAdapterError(None, "existing network-fee Journal Entry conflicts with the fee account")
+        try:
+            settlement, booked = fee_entry_amounts(
+                fee_units,
+                smallest_unit=self._currency_smallest_unit(mapping.company_currency),
+                # The rate it was booked at. The one in the settings can be another by now.
+                exchange_rate=credits[0].get("exchange_rate") or mapping.source_exchange_rate,
+            )
+        except AccountingMappingError as exc:
+            raise FrappeAdapterError(None, f"network-fee expense is invalid: {exc}") from exc
         if Decimal(str(debits[0].get("debit_in_account_currency", "0"))) != booked:
             raise FrappeAdapterError(None, "existing network-fee Journal Entry conflicts with the booked fee")
-        if Decimal(str(credits[0].get("credit_in_account_currency", "0"))) != booked:
+        if Decimal(str(credits[0].get("credit_in_account_currency", "0"))) != settlement:
             raise FrappeAdapterError(None, "existing network-fee Journal Entry does not credit the settlement account")
 
     def _currency_smallest_unit(self, currency: str) -> Decimal:
@@ -791,21 +814,11 @@ class FrappeAccountingConnector:
                 uncertain=False,
             )
 
-    def _verify_account_mapping(self, invoice: InvoiceRecord, mapping: PaymentMapping) -> None:
-        if invoice.currency.upper() != mapping.source_currency.upper():
-            raise FrappeAdapterError(
-                None,
-                f"invoice currency {invoice.currency} is not the configured settlement currency "
-                f"{mapping.source_currency}",
-            )
-        invoice_doc = self.get_document("Purchase Invoice", invoice.purchase_invoice_id or "")
-        erp_currency = str(invoice_doc.get("currency") or "").upper()
-        if erp_currency != mapping.invoice_currency.upper():
-            raise FrappeAdapterError(
-                None,
-                f"Purchase Invoice currency {erp_currency} differs from the configured invoice currency "
-                f"{mapping.invoice_currency}",
-            )
+    def _verify_account_mapping(
+        self, invoice: InvoiceRecord, mapping: PaymentMapping, *, with_bill: bool = True
+    ) -> None:
+        if with_bill:
+            self._verify_bill_currency(invoice, mapping)
         if mapping.invoice_currency.upper() != mapping.company_currency.upper():
             raise FrappeAdapterError(None, "the invoice currency must equal the company currency for this mapping")
         for account_name, expected_currency, role in (
@@ -835,6 +848,22 @@ class FrappeAccountingConnector:
         if mapping.fee_currency.upper() != mapping.company_currency.upper():
             # ERPNext refuses a deduction whose account currency is not the company currency.
             raise FrappeAdapterError(None, "the network-fee account must be in the company currency")
+
+    def _verify_bill_currency(self, invoice: InvoiceRecord, mapping: PaymentMapping) -> None:
+        if invoice.currency.upper() != mapping.source_currency.upper():
+            raise FrappeAdapterError(
+                None,
+                f"invoice currency {invoice.currency} is not the configured settlement currency "
+                f"{mapping.source_currency}",
+            )
+        invoice_doc = self.get_document("Purchase Invoice", invoice.purchase_invoice_id or "")
+        erp_currency = str(invoice_doc.get("currency") or "").upper()
+        if erp_currency != mapping.invoice_currency.upper():
+            raise FrappeAdapterError(
+                None,
+                f"Purchase Invoice currency {erp_currency} differs from the configured invoice currency "
+                f"{mapping.invoice_currency}",
+            )
 
     def _payable_status(self, raw: dict) -> str:
         """The invoice status, or OTHER COMPANY when it is not this deployment's company's bill.

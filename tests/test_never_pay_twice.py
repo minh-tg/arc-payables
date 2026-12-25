@@ -212,6 +212,28 @@ def test_a_reverted_transaction_is_not_proof_that_the_bill_is_unpaid(local, monk
     assert local.paid() == 1
 
 
+def test_a_payment_the_contract_refused_still_books_its_fee(local):
+    """Someone pauses the contract while the transaction is on its way. No money moves, but the wallet paid for gas."""
+
+    def paused_on_the_way(what, send):
+        if what == "send":
+            local.chain.set_guard_paused(True)
+        return send()
+
+    local.on_request = paused_on_the_way
+    assert local.pay() == FAILED
+    assert local.paid() == 0
+
+    failed = local.store.get_payment(local.invoice_id)
+    receipt = local.chain.rpc("eth_getTransactionReceipt", [failed["transaction_hash"]])
+    assert receipt["status"] == "0x0"
+    fee = -(-int(receipt["gasUsed"], 16) * int(receipt["effectiveGasPrice"], 16) // 10**12)
+    booked = local.workflow.accounting.fee_entries
+    assert {tx: entry["fee_units"] for tx, entry in booked.items()} == {failed["transaction_hash"]: fee}
+    assert fee > 1
+    assert local.workflow.accounting.entries == {}
+
+
 def test_a_second_click_does_not_send_what_is_being_sent(case):
     clicked = []
 

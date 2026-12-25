@@ -17,9 +17,10 @@ import argparse
 import json
 import sys
 from dataclasses import asdict, dataclass, field
-from decimal import Decimal, InvalidOperation
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any
 
+from .accounting import LEDGER_UNIT
 from .frappe_adapter import FrappeAccountingConnector, FrappeAdapterError
 from .settings import get_settings
 
@@ -100,15 +101,23 @@ def verify_settlement(
     # The reference prefix is the configured network's. That equals the prefix the writeback used,
     # which comes from the payment's own chain: a database is bound to one Arc network
     # (store.bind_network), so every payment it holds was signed for the configured chain.
+    # Only the payment's own record says whether it was simulated, and this tool does not read it. So both
+    # references are looked up, starting with the one that fits the payment setting.
+    simulated = connector.simulated
     try:
-        entry = connector.find_payment_entry(connector.payment_reference(tx_hash))
+        entry = connector.find_payment_entry(connector.payment_reference(tx_hash, simulated=simulated))
+        if entry is None:
+            simulated = not simulated
+            entry = connector.find_payment_entry(connector.payment_reference(tx_hash, simulated=simulated))
     except FrappeAdapterError as exc:
         report.add("payment_entry_found", False, str(exc))
         return report
     if not report.add(
         "payment_entry_found",
         entry is not None,
-        "no Payment Entry carries this transaction hash" if entry is None else f"{entry.get('name')}",
+        "no Payment Entry carries this transaction hash"
+        if entry is None
+        else f"{entry.get('name')}" + (", a simulated payment" if simulated else ""),
     ):
         return report
     assert entry is not None
@@ -122,10 +131,18 @@ def verify_settlement(
     refs = [ref for ref in entry.get("references") or [] if ref.get("reference_doctype") == "Purchase Invoice"]
     allocated = sum((_number(ref.get("allocated_amount")) or Decimal(0) for ref in refs), Decimal(0))
     paid, received = _number(entry.get("paid_amount")), _number(entry.get("received_amount"))
+    # What left the wallet is in USDC. What the supplier's account got is in its own currency.
+    rate = _number(entry.get("source_exchange_rate") or 1) or Decimal(1)
+    value = None if paid is None else (paid * rate).quantize(LEDGER_UNIT, rounding=ROUND_HALF_UP)
     report.add(
         "payment_entry_amounts_agree",
-        paid is not None and paid > 0 and paid == received == allocated and not entry.get("deductions"),
-        f"paid {paid}, received {received}, allocated {allocated}, deductions {len(entry.get('deductions') or [])}",
+        paid is not None
+        and paid > 0
+        and received is not None
+        and (paid * rate == received or value == received)
+        and received == allocated
+        and not entry.get("deductions"),
+        f"paid {paid}, rate {rate}, received {received}, allocated {allocated}, deductions {len(entry.get('deductions') or [])}",
     )
     linked = report.add(
         "payment_entry_references_one_invoice", len(refs) == 1, f"{len(refs)} Purchase Invoice reference(s)"
@@ -152,7 +169,7 @@ def verify_settlement(
     _check_ledger(report, connector, "payment_entry", report.payment_entry)
 
     try:
-        fee = connector.find_fee_expense(connector.fee_reference(tx_hash))
+        fee = connector.find_fee_expense(connector.fee_reference(tx_hash, simulated=simulated))
     except FrappeAdapterError as exc:
         report.add("fee_entry_found", False, str(exc))
         return report

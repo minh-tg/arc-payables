@@ -7,6 +7,7 @@ against anything that is not Arc Testnet.
 
 from __future__ import annotations
 
+from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
 
@@ -165,6 +166,30 @@ def test_a_price_missing_in_the_receipt_is_read_from_the_mined_transaction(tmp_p
             change.update(case)
             found = provider._status_from_receipt(paid["transaction_hash"])
             assert (found.status.value, found.fee_units) == ("CONFIRMED", None)
+    finally:
+        provider.close()
+
+
+def test_a_payment_is_dated_by_its_block(tmp_path, chain, monkeypatch):
+    _settings_, store, provider, workflow, invoice_id = _workflow(tmp_path, chain)
+    try:
+        workflow.evaluate(invoice_id)
+        workflow.submit_payment(invoice_id)
+        paid = store.get_payment(invoice_id)
+        receipt = chain.rpc("eth_getTransactionReceipt", [paid["transaction_hash"]])
+        block = chain.rpc("eth_getBlockByNumber", [receipt["blockNumber"], False])
+        settled = provider.settled_at(paid["transaction_hash"])
+        assert settled.timestamp() == int(block["timestamp"], 16)
+        # A block ahead of this computer's clock counts as now.
+        assert datetime.fromisoformat(paid["settled_at"]) <= settled or paid["settled_at"] == settled.isoformat()
+
+        assert provider.settled_at("0x" + "ab" * 32) is None
+
+        def down(method, params, **options):
+            raise LocalPaymentError("the node is down")
+
+        monkeypatch.setattr(provider, "_rpc", down)
+        assert provider.settled_at(paid["transaction_hash"]) is None
     finally:
         provider.close()
 

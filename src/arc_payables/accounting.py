@@ -23,12 +23,15 @@ authorized supplier amount, so it balances on its own terms and the supplier's a
 from __future__ import annotations
 
 from dataclasses import dataclass
-from decimal import ROUND_CEILING, Decimal
+from decimal import ROUND_CEILING, ROUND_HALF_UP, Decimal
 from typing import Any
 
 from .domain import USDC_SCALE
 
 CENT = Decimal("0.000001")
+
+#: The smallest step ERPNext keeps in an amount, unless its currency precision is set to something else.
+LEDGER_UNIT = Decimal("0.01")
 
 
 class AccountingMappingError(RuntimeError):
@@ -214,11 +217,13 @@ class FeeExpenseAmounts:
     """The Arc network fee as our own expense, in the company currency."""
 
     measured_amount: Decimal
-    """Fee as the payment path stated it (see ``fee_source``), in the company currency. May be below
-    the smallest bookable unit."""
+    """Fee as the payment path stated it (see ``fee_source``), in USDC. May be below the smallest bookable unit."""
+
+    settlement_amount: Decimal
+    """What the wallet's line says, in USDC: ``measured_amount`` rounded up to an amount the books can hold."""
 
     booked_amount: Decimal
-    """Fee actually booked: ``measured_amount`` rounded up to a representable amount."""
+    """What the fee account's line says, in the company currency: ``settlement_amount`` at the exchange rate."""
 
     remark: str
     """What an accountant needs to reconcile the booked figure against the transaction."""
@@ -236,6 +241,32 @@ def bookable_fee_amount(fee_units: int, *, smallest_unit: Decimal) -> Decimal:
     return (fee / smallest_unit).to_integral_value(rounding=ROUND_CEILING) * smallest_unit
 
 
+def fee_entry_amounts(fee_units: int, *, smallest_unit: Decimal, exchange_rate: object) -> tuple[Decimal, Decimal]:
+    """The two lines of a fee entry: what leaves the wallet in USDC, and its value in the company currency.
+
+    ERPNext converts the wallet's line itself, rounds the result, and refuses an entry whose lines then differ. So
+    the value has to be the rounded product, and the wallet's amount goes up until that covers the measured fee.
+    """
+    rate = _decimal(exchange_rate, "exchange_rate")
+    if rate <= 0:
+        raise AccountingMappingError("Exchange rates must be positive")
+    if rate == 1:
+        amount = bookable_fee_amount(fee_units, smallest_unit=smallest_unit)
+        return amount, amount
+    # Whatever the currency's own smallest unit is: two decimals is what ERPNext rounds to.
+    unit = LEDGER_UNIT
+    cost = Decimal(fee_units) / USDC_SCALE * rate
+    amount = max(bookable_fee_amount(fee_units, smallest_unit=unit), unit)
+    while True:
+        units = amount * rate / unit
+        # Exactly half a unit is rounded up or down, depending on a setting in ERPNext.
+        if units % 1 != Decimal("0.5"):
+            value = units.to_integral_value(rounding=ROUND_HALF_UP) * unit
+            if value >= cost and value > 0:
+                return amount, value
+        amount += unit
+
+
 def compute_fee_expense(
     fee_units: int,
     *,
@@ -245,6 +276,7 @@ def compute_fee_expense(
     tx_hash: str,
     supplier_amount_units: int,
     fee_source: str = "as reported by the payment provider",
+    exchange_rate: object = "1",
 ) -> FeeExpenseAmounts:
     """Compute the separate expense entry for the network fee we absorbed.
 
@@ -259,24 +291,38 @@ def compute_fee_expense(
         raise AccountingMappingError("The company currency is required for the fee expense")
 
     measured = Decimal(fee_units) / USDC_SCALE
-    booked = bookable_fee_amount(fee_units, smallest_unit=smallest_unit)
+    settlement, booked = fee_entry_amounts(fee_units, smallest_unit=smallest_unit, exchange_rate=exchange_rate)
+    rate = _decimal(exchange_rate, "exchange_rate")
     supplier_amount = Decimal(supplier_amount_units) / USDC_SCALE
-    if booked < measured:  # defensive invariant
+    if settlement < measured or booked < measured * rate:  # defensive invariant
         raise AccountingMappingError("The booked network fee must never be less than the measured fee")
 
-    if booked == measured:
+    if rate != 1:
+        rounding = (
+            f"Booked as {_plain(settlement)} {source_currency}, which is {_plain(booked)} {company_currency} at a rate "
+            f"of {rate.normalize():f}. Both are rounded to amounts the books can hold."
+        )
+    elif booked == measured:
         rounding = "It is booked unchanged."
     else:
         rounding = (
             f"Booked as {_plain(booked)} {company_currency}, rounded up to the smallest unit "
             f"{company_currency} can represent."
         )
-    remark = (
-        f"Arc network fee for the payment in transaction {tx_hash}: {_plain(measured)} {source_currency}, {fee_source}. "
-        f"{rounding} The supplier received exactly {_plain(supplier_amount)} {source_currency}; "
+    failed = "" if supplier_amount else "failed "
+    outcome = (
+        f"The supplier received exactly {_plain(supplier_amount)} {source_currency}; "
         "this fee is absorbed by us and is not deducted from the supplier."
+        if supplier_amount
+        else "The supplier received nothing in this transaction, and the fee is our own cost."
     )
-    return FeeExpenseAmounts(measured_amount=measured, booked_amount=booked, remark=remark)
+    remark = (
+        f"Arc network fee for the {failed}payment in transaction {tx_hash}: {_plain(measured)} {source_currency}, "
+        f"{fee_source}. {rounding} {outcome}"
+    )
+    return FeeExpenseAmounts(
+        measured_amount=measured, settlement_amount=settlement, booked_amount=booked, remark=remark
+    )
 
 
 def journal_entry_fields(
@@ -296,7 +342,6 @@ def journal_entry_fields(
     ``cheque_no`` is the field ERPNext labels "Reference Number", and it carries the Arc transaction
     reference so a retry finds the entry it already wrote instead of booking the fee twice.
     """
-    amount = _number(amounts.booked_amount)
     payload: dict[str, Any] = {
         "doctype": "Journal Entry",
         "voucher_type": "Journal Entry",
@@ -310,11 +355,11 @@ def journal_entry_fields(
             {
                 "account": fee_account,
                 "cost_center": cost_center,
-                "debit_in_account_currency": amount,
+                "debit_in_account_currency": _number(amounts.booked_amount),
             },
             {
                 "account": settlement_account,
-                "credit_in_account_currency": amount,
+                "credit_in_account_currency": _number(amounts.settlement_amount),
                 # The wallet is not held in the company currency, and Frappe requires the rate on
                 # such a line rather than looking one up.
                 "exchange_rate": settlement_exchange_rate,

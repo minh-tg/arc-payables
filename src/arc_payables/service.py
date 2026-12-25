@@ -167,6 +167,10 @@ def _merged_fee(payment: dict, result: PaymentSubmission) -> dict[str, Any]:
         # report would either replace a fee that was really measured, or - when the provider can
         # report nothing at all - erase it and silently record no cost.
         breakdown["guard"] = int(payment["fee_units"])
+    failed_hash = payment.get("transaction_hash") if payment.get("state") == WorkflowState.FAILED.value else None
+    if failed_hash and result.transaction_hash and result.transaction_hash != failed_hash:
+        # Another transaction with the same permit paid. The failed one's fee is booked on its own.
+        breakdown.pop("guard", None)
     if result.fee_breakdown:
         breakdown.update(result.fee_breakdown)
     elif result.fee_units is not None:
@@ -1427,6 +1431,7 @@ class APWorkflow:
                 "PAYMENT_FAILED",
                 {"failure_code": inspected.failure_code},
             )
+            self._payment_failed(invoice)
             return self.get_invoice(invoice.id)
         if inspected.status == PaymentStatus.UNCERTAIN:
             self._update_payment(
@@ -1743,6 +1748,7 @@ class APWorkflow:
                     {"failure_code": result.failure_code},
                     unchanged_since=None if sent else payment,
                 )
+                self._payment_failed(invoice)
         else:
             # Also a refusal to send the permit again. The first transaction with it may still be waiting for its
             # block, so the payment stays open until it is found, or until the permit has expired unused.
@@ -1761,11 +1767,12 @@ class APWorkflow:
     def _confirm_and_writeback(
         self, invoice: InvoiceRecord, payment: dict, result: PaymentSubmission
     ) -> dict[str, Any]:
+        settled_at = self._settled_at(str(result.transaction_hash))
         self._update_payment(
             invoice.id,
             payment,
             self._submission_updates(result, payment)
-            | {"confirmation_status": "CONFIRMED", "settled_at": utcnow().isoformat(), "erp_status": "PENDING"},
+            | {"confirmation_status": "CONFIRMED", "settled_at": settled_at.isoformat(), "erp_status": "PENDING"},
             WorkflowState.CONFIRMED.value,
             "PAYMENT_CONFIRMED",
             {"transaction_hash": result.transaction_hash, "payment_id": payment["payment_id"]},
@@ -1773,6 +1780,19 @@ class APWorkflow:
         confirmed_payment = self.store.get_payment(invoice.id) or payment
         self._record_erp(invoice, confirmed_payment)
         return self.get_invoice(invoice.id)
+
+    def _settled_at(self, transaction_hash: str, otherwise: datetime | None = None) -> datetime:
+        """When the transaction happened, by the blockchain's clock: the books are dated by it.
+
+        The app can notice a payment days later. If the block cannot be read, `otherwise` or the time now has to do.
+        """
+        now = utcnow()
+        read = getattr(self.payment_provider, "settled_at", None)
+        try:
+            moved = read(transaction_hash) if read is not None else None
+        except Exception:  # The money moved. Nothing here may keep that from being recorded.
+            moved = None
+        return min(moved or otherwise or now, now)
 
     @_refuse_on_replaced_attempt
     def retry_erp_writeback(self, invoice_id: str) -> dict[str, Any]:
@@ -1961,7 +1981,7 @@ class APWorkflow:
             fee_units=fee_units,
             settled_on=local_day(payment.get("settled_at")),
             settled_at=recorded_moment(payment.get("settled_at")),
-            simulated=self.settings.payment_provider == "mock",
+            simulated=is_simulated(payment),
         )
 
         payment_entry_id = payment.get("erp_entry_id")
@@ -2039,6 +2059,82 @@ class APWorkflow:
             },
         )
         return "RECORDED"
+
+    def book_failed_fee(self, failed: dict) -> str:
+        """Book the network fee of a transaction that failed. The supplier got nothing, but it cost gas.
+
+        `failed` is a row of `due_failed_fees`. A connector that refuses does not raise here: the payment is over,
+        and the worker tries again.
+        """
+        tx_hash, payment = failed["transaction_hash"], failed["payment"]
+        invoice = self.store.get_invoice(failed["invoice_id"])
+        try:
+            check = getattr(self.accounting, "writeback_blocker", None)
+            if invoice is None or (check is not None and check()):
+                return "DISABLED"
+        except Exception:
+            return "FAILED"
+        if not self.store.claim_failed_fee(tx_hash, lease_seconds=self.settings.writeback_lease_seconds):
+            return "IN_PROGRESS"
+        tried = int(failed["attempts"]) + 1
+        again = {"attempts": tried, "next_attempt_at": self._next_writeback_attempt(tried)}
+        fee_units = failed["fee_units"]
+        if fee_units is None:
+            fee_units = self._failed_fee(payment)
+            if fee_units is None:
+                self.store.update_failed_fee(tx_hash, again)
+                return "FEE_UNKNOWN"
+            self.store.learn_failed_fee(tx_hash, fee_units)
+        failed_at = self._settled_at(tx_hash, otherwise=recorded_moment(payment.get("authorized_at")))
+        settlement = Settlement(
+            payment_id=payment["payment_id"],
+            transaction_hash=tx_hash,
+            chain_id=int(payment["permit"]["chain_id"]),
+            amount_units=0,
+            fee_units=fee_units,
+            settled_on=local_day(failed_at.isoformat()),
+            settled_at=failed_at,
+            simulated=is_simulated(payment),
+        )
+        try:
+            entry = self.accounting.record_fee(invoice, settlement) if fee_units else None
+        except Exception as exc:
+            code = str(getattr(exc, "status_code", None) or getattr(exc, "code", None) or type(exc).__name__)
+            # After a lost answer the claim runs out first. Then the entry is looked for before another is made.
+            wait = {} if getattr(exc, "uncertain", False) else again
+            self.store.update_failed_fee(
+                tx_hash,
+                {"status": "FAILED", "error_code": code, **wait},
+                "FAILED_PAYMENT_FEE_NOT_BOOKED",
+            )
+            return "FAILED"
+        self.store.update_failed_fee(
+            tx_hash,
+            {
+                "status": "RECORDED",
+                "error_code": None,
+                "entry_id": entry.payment_entry_id if entry else None,
+            },
+            "FAILED_PAYMENT_FEE_BOOKED" if entry else None,
+        )
+        return "RECORDED"
+
+    def _failed_fee(self, payment: dict) -> int | None:
+        """Ask the provider again for a fee it could not name when the payment failed."""
+        # The local-key path keeps only the hash of a failed transaction, and looks payments up by this field.
+        known = {
+            **payment,
+            "provider_transaction_id": payment.get("provider_transaction_id") or payment["transaction_hash"],
+        }
+        try:
+            found = self.payment_provider.inspect_payment(known)
+        except Exception:
+            return None
+        return found.fee_units if found.transaction_hash == payment["transaction_hash"] else None
+
+    def _payment_failed(self, invoice: InvoiceRecord) -> None:
+        for failed in self.store.due_failed_fees(invoice.id):
+            self.book_failed_fee(failed)
 
     def _corrects(self, invoice: InvoiceRecord, bill: str) -> bool:
         """Whether the invoice's bill is a corrected copy of `bill`, as the accounting system said when it was linked."""
@@ -2175,7 +2271,7 @@ class APWorkflow:
             "decision": decision,
             "evidence": self.store.get_evidence_snapshot(invoice_id),
             "approvals": self.store.get_approval(invoice_id) or [],
-            "payment": self._public_payment(payment),
+            "payment": self._public_payment(payment, self.store.failed_fee(payment)),
             "next_actions": self._next_actions(invoice_id, state),
             "rejected": self.rejected(invoice_id),
         }
@@ -2553,7 +2649,7 @@ class APWorkflow:
         }
 
     @staticmethod
-    def _public_payment(payment: dict | None) -> dict | None:
+    def _public_payment(payment: dict | None, failed_fee: dict | None = None) -> dict | None:
         if not payment:
             return None
         # Signatures are not secrets, but they are not needed by invoice readers. Do not
@@ -2579,6 +2675,9 @@ class APWorkflow:
             if key in payment
         }
         public["simulated"] = is_simulated(payment)
+        if failed_fee and payment.get("state") == WorkflowState.FAILED.value:
+            public["erp_fee_entry_id"] = failed_fee["entry_id"]
+            public["erp_fee_status"] = failed_fee["status"]
         permit = payment.get("permit") or {}
         if permit:
             public["permit_id"] = permit.get("payment_id")

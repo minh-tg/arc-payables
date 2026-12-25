@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 import time
-from datetime import date
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 
 import pytest
 from test_prioritisation import _ledger_with_history, _workspace
 
-from arc_payables.domain import USDC_SCALE, local_day
+from arc_payables.domain import USDC_SCALE, local_day, utcnow
 
 # POSIX names have the sign reversed: Etc/GMT+12 is twelve hours behind UTC.
 FAR_WEST, FAR_EAST = "Etc/GMT+12", "Etc/GMT-14"
@@ -67,6 +67,38 @@ def test_payments_settled_just_now_count_as_history_in_every_time_zone(zone, nam
 
     failed = {check["code"] for check in decided["policy_checks"] if not check["passed"]}
     assert "amount_outlier" in failed, "250 USDC, after five payments of 10"
+
+
+def test_a_payment_noticed_later_keeps_the_time_of_its_block(tmp_path, monkeypatch):
+    """The app was off for a week, or could not reach the node. The books are dated by when the money moved."""
+    _, store, workflow, _ = _workspace(tmp_path, balance_units=5_000 * USDC_SCALE, reserve=Decimal("0"))
+    moved = utcnow() - timedelta(days=7)
+    monkeypatch.setattr(workflow.payment_provider, "settled_at", lambda tx_hash: moved, raising=False)
+    workflow.evaluate("demo-invoice-legitimate")
+    workflow.submit_payment("demo-invoice-legitimate")
+
+    assert store.get_payment("demo-invoice-legitimate")["settled_at"] == moved.isoformat()
+
+
+def _raises(tx_hash):
+    raise RuntimeError("the node is down")
+
+
+@pytest.mark.parametrize(
+    "read",
+    [lambda tx_hash: None, _raises, lambda tx_hash: utcnow() + timedelta(days=2)],
+    ids=["none", "error", "later"],
+)
+def test_a_payment_whose_block_time_is_no_use_is_dated_now(tmp_path, monkeypatch, read):
+    _, store, workflow, _ = _workspace(tmp_path, balance_units=5_000 * USDC_SCALE, reserve=Decimal("0"))
+    monkeypatch.setattr(workflow.payment_provider, "settled_at", read, raising=False)
+    before = utcnow()
+    workflow.evaluate("demo-invoice-legitimate")
+    workflow.submit_payment("demo-invoice-legitimate")
+
+    payment = store.get_payment("demo-invoice-legitimate")
+    assert payment["state"] == "ERP_RECORDED"
+    assert before <= datetime.fromisoformat(payment["settled_at"]) <= utcnow()
 
 
 @pytest.mark.parametrize(

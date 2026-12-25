@@ -21,14 +21,14 @@ audit chain stay the same whatever ledger is behind it.
 | `requires_measured_fee` | `True` when the ledger books the network fee and must wait for the measured figure. |
 | `writeback_blocker()` | `None` when settlements can be recorded, otherwise a stable code such as `ACCOUNTING_MAPPING_INCOMPLETE`. The worker does not retry a blocker. |
 | `record_payment(invoice, settlement)` | Book the supplier payment for exactly `settlement.amount_units`. Idempotent by `settlement.transaction_hash`: a second call returns the first entry with `already_existed=True`. |
-| `record_fee(invoice, settlement)` | Book `settlement.fee_units` as this deployment's own expense, idempotently. Return `None` when the fee is 0. |
+| `record_fee(invoice, settlement)` | Book `settlement.fee_units` as this deployment's own expense, idempotently. Return `None` when the fee is 0. For a payment that failed on the blockchain only this is called, with `settlement.amount_units` 0. |
 | `probe()` | One harmless read that proves the ledger is reachable; the Setup screen calls it. Optional on testnet, required on mainnet. |
 | `configured` | Whether the connector has the settings it needs; `/ready` reports it. Optional on testnet, required on mainnet. |
 | `supports_mainnet` | `True` only once the conformance kit passes against a real sandbox of your ledger. Arc mainnet refuses a connector without it. |
 
 The protocol is `arc_payables.ports.AccountingConnector`. A `Settlement` carries the payment id,
 transaction hash, the chain id the permit was signed for, the amount and fee in USDC units
-(6 decimals), the settlement date and whether the payment was simulated. Use the chain id to name
+(6 decimals), the time of the block it settled in and whether the payment was simulated. Use the chain id to name
 the network in your references (Arc mainnet is `5042`, Arc Testnet `5042002`).
 
 Three things the policy expects from evidence:

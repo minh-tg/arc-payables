@@ -7,6 +7,7 @@ gives the reason in words.
 from __future__ import annotations
 
 import time
+from datetime import UTC, datetime
 from typing import Any
 
 from eth_abi.exceptions import DecodingError
@@ -59,6 +60,15 @@ class PaymentContractReads:
         try:
             return {**self._contract_caps(), "paused": 1 if self._guard_paused() else 0}
         except UNREADABLE:
+            return None
+
+    def settled_at(self, transaction_hash: str) -> datetime | None:
+        """The time of the block this transaction is in; None if it cannot be read."""
+        try:
+            receipt = self._rpc("eth_getTransactionReceipt", [transaction_hash]) or {}
+            block = self._rpc("eth_getBlockByNumber", [receipt["blockNumber"], False]) or {}
+            return datetime.fromtimestamp(int(block["timestamp"], 16), UTC)
+        except (*UNREADABLE, LookupError, OverflowError, OSError):
             return None
 
     def guard_epoch_spent(self) -> int | None:
