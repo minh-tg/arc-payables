@@ -250,3 +250,25 @@ await renderOverview(empty);
 assert.match(text(empty), /Can be paid now .*Nothing to pay right now/);
 """,
     )
+
+
+def test_the_demo_guide_stays_open_until_every_step_is_done(tmp_path):
+    _run(
+        tmp_path,
+        """
+const app = await import('./app.js');
+const { demoJourney } = await import('./journey.js');
+const failed = {policy_checks: [{passed: false, overridable: false}]};
+const good = (state, decision) => ({invoice: {id: 'demo-invoice-legitimate'}, state, decision});
+const bad = (decision) => ({invoice: {id: 'demo-invoice-suspicious'}, state: 'ESCALATED', decision});
+const guide = (...rows) => demoJourney(rows, {demo_available: true, mode: 'demo'});
+const paid = good('ERP_RECORDED', {policy_checks: []});
+assert.ok('open' in guide(good('RECEIVED', null), bad(null)).attributes);
+assert.ok('open' in guide(paid, bad(null)).attributes, 'paying the good invoice hid the bad one');
+assert.ok('open' in guide(paid, bad(failed)).attributes, 'the history step is still open');
+globalThis.sessionStorage = { getItem: (key) => (key === 'demo_audit_verified' ? 'true' : '') };
+const finished = guide(paid, bad(failed));
+assert.ok(!('open' in finished.attributes));
+assert.match(text(finished), /All four steps are done/);
+""",
+    )

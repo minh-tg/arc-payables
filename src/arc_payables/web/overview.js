@@ -96,7 +96,7 @@ export async function renderOverview(root) {
   root.append(contractLimits(forecast?.guard_caps_usdc, setup?.deployment));
   if (!setup) root.append(h('p', { class: 'warn-text', role: 'status' }, 'Could not tell whether payments are real or simulated. Refresh before you pay anything.'));
   const journey = demoJourney(invoices, setup?.deployment, invoiceCount);
-  if (journey) root.append(h('details', { class: 'demo-guide', open: !(invoices || []).some((row) => row.invoice.id === 'demo-invoice-legitimate' && row.state === 'ERP_RECORDED') }, h('summary', {}, 'Try it with two example invoices'), journey));
+  if (journey) root.append(journey);
   else root.append(panel('Before your first payment',
     h('p', { class: 'muted' }, 'Check that ERPNext is connected and the supplier wallets are verified.'),
     h('a', { class: 'btn', href: '#/setup' }, 'Open setup'),
