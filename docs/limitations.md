@@ -5,10 +5,11 @@
 Circle and ledger records from reported historical workflow behavior. The original application's
 state/approval audit and production assurance remain unverified by that packet.
 
-**The payment contract is new.** `PaymentVault` holds the money itself. It has paid one real bill so far: 0.01 test USDC
-on Arc Testnet, sent through Circle on 25 December 2026 and booked in the ERPNext sandbox (contract
-`0x6200109Fc1cf41Ff68Fbd7B01A71cfc68FC5b951`, tx `0x52aeb229270fda49faa6fb057d13b59cc0421b45f10a212c7b5fed3739849c19`).
-On the same day it was paused, started again and emptied there. During the pause the contract said it would refuse a
+**The payment contract is new.** `PaymentVault` holds the money itself. It has paid two real bills so far, 0.01 test
+USDC each on Arc Testnet, sent through Circle on 25 December 2026 and booked in the ERPNext sandbox (contract
+`0x6200109Fc1cf41Ff68Fbd7B01A71cfc68FC5b951`, tx `0x52aeb229270fda49faa6fb057d13b59cc0421b45f10a212c7b5fed3739849c19`
+and `0x48e2a23a6b0bbc792d1a3d0efdc4e72e500e72c6c72848e2e64657c8fead984f`).
+Between the two it was paused, started again and emptied there. During the pause the contract said it would refuse a
 signed payment (asked, not sent). The withdrawal moved 0.04 test USDC to the treasurer's address (tx
 `0xe501e1c6db54de0b5edd4b20f6cee9e3a1edad3e32a4f1a175f693a9ae9bccb5`). Everything below was paid with the first
 contract, `PaymentGuard`, which took the money from the wallet and is no longer in the repository.
