@@ -254,6 +254,45 @@ def test_with_the_signing_key_too_a_thief_gets_one_daily_budget(tmp_path):
         assert robbed.erc20_balance(robbed.guard_address) == 4_700 * USDC_SCALE
 
 
+def test_circle_may_pay_the_gas_of_an_empty_wallet(chain, circle, monkeypatch):
+    execute, received = circle.execute, chain.erc20_balance(SUPPLIER)
+
+    def sponsored(body):
+        chain.fund_native(chain.wallet.address, 10**18)
+        return execute(body)
+
+    def refused(body):
+        raise FakeExecutorError("Not enough funds to fulfill the withdraw request.")
+
+    chain.fund_native(chain.wallet.address, 0)
+    try:
+        monkeypatch.setattr(circle, "execute", refused)
+        with pytest.raises(CircleAdapterError) as failed:
+            _provider("circle", chain, circle).submit_authorized(_payment(chain, 20))
+        assert failed.value.uncertain is False and chain.erc20_balance(SUPPLIER) == received
+        monkeypatch.setattr(circle, "execute", sponsored)
+        paid = _provider("circle", chain, circle).submit_authorized(_payment(chain, 21))
+        assert paid.status == PaymentStatus.CONFIRMED and chain.erc20_balance(SUPPLIER) - received == USDC_SCALE
+        chain.fund_native(chain.wallet.address, 0)
+        own = _provider("local", chain, circle).submit_authorized(_payment(chain, 22))
+        assert own.failure_code == "INSUFFICIENT_ARC_NATIVE_USDC_FOR_GAS", "nobody pays for a local key"
+    finally:
+        chain.fund_native(chain.wallet.address, 10**18)
+
+
+def test_an_empty_circle_wallet_is_a_note_and_no_alert(runtime, monkeypatch):
+    workflow, provider = runtime["workflow"], runtime["payment"]
+    monkeypatch.setattr(provider, "native_gas_balance", lambda: 0, raising=False)
+    monkeypatch.setattr(provider, "gas_may_be_sponsored", True, raising=False)
+    snapshot = collect(workflow)
+    alerts = evaluate_alerts(outcome="ok", consecutive_failures=0, snapshot=snapshot, settings=workflow.settings)
+    assert "wallet_gas_low" not in {alert.code for alert in alerts}
+    item = next(item for item in build_attention(workflow)["items"] if item["code"] == "wallet_gas_low")
+    assert item["severity"] == "info" and "as long as Circle pays" in item["summary"]
+    assert CircleDeveloperControlledWalletProvider.gas_may_be_sponsored is True
+    assert not hasattr(LocalKeyPaymentProvider, "gas_may_be_sponsored")
+
+
 def test_someone_is_told_when_the_wallet_runs_out_of_gas(runtime, monkeypatch):
     workflow, provider = runtime["workflow"], runtime["payment"]
 

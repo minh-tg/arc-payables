@@ -206,16 +206,16 @@ def test_a_stop_reaches_circle_before_the_money_moves(tmp_path, chain, circle, m
     """Someone stops payments during the last checks. The payment itself is never requested."""
     _, store, provider, workflow, invoice_id, _ = _workflow(tmp_path, chain, api=circle)
     before = chain.erc20_balance(SUPPLIER)
-    read_gas = provider.native_gas_balance
+    was_used = provider._guard_used
 
-    def stop_then_read():
+    def stop_then_ask(*asked):
         workflow.stop_payments({"reviewer": "Dana"})
-        return read_gas()
+        return was_used(*asked)
 
     workflow.evaluate(invoice_id)
-    monkeypatch.setattr(provider, "native_gas_balance", stop_then_read)
+    monkeypatch.setattr(provider, "_guard_used", stop_then_ask)
     held = workflow.submit_payment(invoice_id)
-    monkeypatch.setattr(provider, "native_gas_balance", read_gas)
+    monkeypatch.setattr(provider, "_guard_used", was_used)
     payment = store.get_payment(invoice_id)
     assert (held["state"], payment["withheld_reason"]) == ("NEEDS_RECONCILIATION", "WITHHELD_STOPPED")
     workflow.reconcile_payment(invoice_id)

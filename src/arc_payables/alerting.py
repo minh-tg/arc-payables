@@ -115,7 +115,7 @@ def evaluate_alerts(
             )
         )
 
-    if gas_is_low(snapshot):
+    if gas_is_low(snapshot) and not snapshot.get("wallet_gas_sponsored"):
         alerts.append(
             Alert(
                 "wallet_gas_low",

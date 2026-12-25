@@ -89,7 +89,7 @@ def collect(workflow: APWorkflow, *, now: datetime | None = None) -> dict[str, A
         except Exception:
             guard = None
 
-    # The wallet pays for gas only. Without it nothing can be sent, however much money the contract holds.
+    # The wallet pays for gas only. Without it nothing can be sent, unless somebody else pays the gas.
     gas_units: int | None = None
     if hasattr(workflow.payment_provider, "native_gas_balance"):
         try:
@@ -136,6 +136,7 @@ def collect(workflow: APWorkflow, *, now: datetime | None = None) -> dict[str, A
         if balance_units is not None
         else None,
         "wallet_gas_usdc": None if gas_units is None else _usdc(gas_units),
+        "wallet_gas_sponsored": bool(getattr(workflow.payment_provider, "gas_may_be_sponsored", False)),
         "guard": {k: _usdc(v) for k, v in guard.items()} if guard else None,
         "guard_paused": bool(guard.get("paused")) if guard else None,
         "payments_stop": store.payments_stop(),

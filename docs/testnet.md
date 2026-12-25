@@ -51,6 +51,8 @@ cast send 0x3600000000000000000000000000000000000000 "transfer(address,uint256)"
   --rpc-url $RPC --interactive
 ```
 
+With Circle the wallet can stay empty here: Circle pays the gas on testnets, up to a daily limit.
+
 For a real deployment, use `AUTH_MODE=oidc` instead and read [docs/identity.md](identity.md);
 the shared-token mode is a testnet migration path, not production identity.
 

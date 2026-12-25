@@ -214,6 +214,9 @@ class CircleDeveloperControlledWalletProvider(PaymentProvider):
             f"arc_{self.network.name}_usdc_balanceOf",
         )
 
+    #: Circle's Gas Station pays on testnets by default, and on mainnet if the operator set up a policy there.
+    gas_may_be_sponsored = True
+
     def native_gas_balance(self) -> int:
         return int(self._rpc("eth_getBalance", [self.wallet_address, "latest"]), 16)
 
@@ -264,9 +267,7 @@ class CircleDeveloperControlledWalletProvider(PaymentProvider):
         balance = self.get_balance()
         if balance.balance_units < permit.amount_units:
             return PaymentSubmission(PaymentStatus.FAILED, failure_code="INSUFFICIENT_USDC_BALANCE")
-        if self.native_gas_balance() <= 0:
-            return PaymentSubmission(PaymentStatus.FAILED, failure_code="INSUFFICIENT_ARC_NATIVE_USDC_FOR_GAS")
-
+        # No check of the wallet's own gas: Circle can pay it, and refuses the call if neither can.
         call_data = encode_permit_call(permit, payment["signature"])
         if may_send and not may_send():
             return PaymentSubmission(PaymentStatus.NOT_FOUND, failure_code=PAYMENTS_STOPPED)

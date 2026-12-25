@@ -63,7 +63,8 @@ a release renames that section to the new version.
   wallet can no longer move the money for suppliers. Its pauser key can only stop payments; its treasurer key starts
   them again and can take the money out.
 - A warning, `wallet_gas_low`, when the paying wallet has less than 0.1 USDC left for gas, and the metric
-  `arc_payables_wallet_gas_usdc`.
+  `arc_payables_wallet_gas_usdc`. With Circle it is only a note, because Circle can pay the gas. For the same reason
+  an empty Circle wallet no longer blocks a payment.
 - Automatic backups: a job every 15 minutes, an alert and a warning when they stop, and `copy-backup.sh` for encrypted
   copies in another place.
 - **Stop all payments** under Setup now works with every payment provider, Circle included, and also stops the
@@ -125,7 +126,8 @@ a release renames that section to the new version.
 - After a change to another payment contract, a payment still open on the old one was looked up on the new one and
   reported as not sent. It is now looked up on the contract it was signed for. **Compare now** also checks older
   payments against that contract, and no longer calls an unclear one unpaid because the new contract doesn't know it.
-- `arc-payables-verify-arc` and `arc-payables-live-run` passed although the paying wallet had no USDC for gas.
+- `arc-payables-verify-arc` and `arc-payables-live-run` passed although the paying wallet of a local key had
+  no USDC for gas.
 - The service did not start with an unchanged copy of `.env.example`, because two empty lines in it could not be read.
 - The database file could be read by every user of the machine.
 - **Compare now** and `arc-payables-reconcile` looked at the newest 28 hours only, so an older payment without a

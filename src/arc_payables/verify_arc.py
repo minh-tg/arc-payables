@@ -294,7 +294,9 @@ def verify(
         findings.append(
             f"INFO  {view.label} payer {view.wallet_address} holds {native} wei native (Arc pays gas in USDC, 18 decimals)"
         )
-        if native <= 0:
+        if native <= 0 and view.name == "circle":
+            findings.append("INFO  that wallet has no USDC for gas. Payments work only if Circle pays the gas")
+        elif native <= 0:
             ok = False
             findings.append(f"FAIL  {NO_GAS}")
         elif native < LOW_GAS_USDC * 10**18:

@@ -66,6 +66,8 @@ reports degraded and alerts fire; nothing is paid.
 
     Send the money for suppliers to the contract with a normal USDC token transfer (the ERC-20 `transfer`), first a
     small amount. A plain native transfer is refused. The paying wallet only needs a little USDC for gas.
+    Circle can pay that for you, on mainnet only after you set up a Gas Station policy in its console. We have not
+    tested that on Arc mainnet, so keep some USDC in the wallet.
 
 2. Configure the service:
 

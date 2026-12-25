@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from pathlib import Path
 
 import httpx
@@ -433,5 +434,8 @@ def test_verify_arc_names_the_treasurer_and_refuses_an_old_contract_or_a_shared_
     assert "FAIL  the paying wallet is also the contract's treasurer" in lines(treasurer="11" * 20)
     assert "FAIL  the paying wallet is also the key that signs permits" in lines(guard_signer="0x" + "11" * 20)
     assert "key that signs permits" not in lines()
-    assert "FAIL  the paying wallet has no USDC for gas" in lines(native=0)
+    assert "INFO  that wallet has no USDC for gas" in lines(native=0) and "FAIL  the paying" not in lines(native=0)
+    view = replace(provider_view(settings), name="local")
+    ok, own = verify(_rpc(native=0), settings, view=view)
+    assert ok is False and any(line.startswith("FAIL  the paying wallet has no USDC for gas") for line in own)
     assert "less than 0.1 USDC" in lines(native=10**17 - 1) and "less than 0.1 USDC" not in lines(native=10**17)

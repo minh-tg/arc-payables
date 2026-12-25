@@ -167,7 +167,9 @@ def build_attention(workflow: Any) -> dict[str, Any]:
         items.append(_item("payments_stopped", WARNING, "All payments are stopped.", 1))
     if gas_is_low(snapshot):
         text = f"The paying wallet has {snapshot['wallet_gas_usdc']:.6f} USDC left for gas."
-        items.append(_item("wallet_gas_low", WARNING, text, 1))
+        if snapshot["wallet_gas_sponsored"]:
+            text += " That is fine as long as Circle pays the gas."
+        items.append(_item("wallet_gas_low", INFO if snapshot["wallet_gas_sponsored"] else WARNING, text, 1))
     if snapshot["backup"]["overdue"]:
         newest = snapshot["backup"]["newest_at"]
         text = "The newest backup is too old." if newest else "There is no backup."
