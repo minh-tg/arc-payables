@@ -189,7 +189,8 @@ class StubRpc:
         if method == "eth_getTransactionReceipt":
             return self.receipts.get(params[0])
         if method == "eth_getCode":
-            return "0x60" if int(params[1], 16) >= self.created else "0x"
+            created = self.created if params[0] == GUARD else 0  # USDC is as old as the chain.
+            return "0x60" if int(params[1], 16) >= created else "0x"
         if method == "eth_getBlockByNumber":
             return {"timestamp": hex(1_790_000_000 + int(params[0], 16) // 2)}
         raise AssertionError(f"unexpected RPC call {method}")

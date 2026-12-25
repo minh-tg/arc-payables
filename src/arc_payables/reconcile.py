@@ -230,15 +230,15 @@ def _patient_call(rpc: Any, method: str, params: list) -> Any:
     return rpc.call(method, params)
 
 
-def _creation_block(rpc: Any, guard: str, latest: int) -> int:
+def _creation_block(rpc: Any, guard: str, token: str, latest: int) -> int:
     """The block a contract was created in, found by asking for its code in about 27 blocks.
 
     A node that does not keep old state answers with an error. Then the search starts at block 0, which takes
     longer and proves the same. A refused or lost request says nothing about the node, so it is left to the next run.
     """
 
-    def exists(block: int) -> bool:
-        return len(str(_patient_call(rpc, "eth_getCode", [guard, hex(block)]) or "0x")) > 2
+    def exists(block: int, address: str = guard) -> bool:
+        return len(str(_patient_call(rpc, "eth_getCode", [address, hex(block)]) or "0x")) > 2
 
     if not exists(latest):
         raise ReconciliationUnavailable(f"there is no contract at {guard} on this network")
@@ -250,6 +250,10 @@ def _creation_block(rpc: Any, guard: str, latest: int) -> int:
                 last = middle
             else:
                 first = middle + 1
+        # A node can also answer "no code" for state it dropped. The token is older than the contract that pays
+        # it, so a node that does not know the token there either has forgotten that time.
+        if first > 0 and not exists(first - 1, token):
+            return 0
     except RuntimeError as exc:
         if not NO_OLD_STATE.search(str(exc)):
             raise
@@ -275,7 +279,7 @@ def read_history(
         raise ReconciliationUnavailable(f"the node is on chain {chain_id}, not on {settings.network.label}")
     latest = int(rpc.call("eth_blockNumber", []), 16)
     if store.contract_history(chain_id, guard) is None:
-        store.start_contract_history(chain_id, guard, _creation_block(rpc, guard, latest))
+        store.start_contract_history(chain_id, guard, _creation_block(rpc, guard, settings.network.usdc, latest))
     first = store.contract_history(chain_id, guard)["through_block"] + 1
     settled = latest - UNSAVED_TAIL_BLOCKS
     stop = min(settled, first + (MAX_SCAN_BLOCKS if max_blocks is None else max_blocks) - 1)

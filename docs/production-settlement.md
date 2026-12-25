@@ -68,7 +68,7 @@ guard's event for this payment or it does not, so that path needs no window at a
 The app saves every payment event of the contract and up to which block it has read. It starts at the block the
 contract was created in, so a comparison without a range covers everything the contract ever paid.
 
-The worker reads on with every pass, at most 200,000 blocks (about a day of Arc blocks). The first time, a contract
+The worker reads on with every pass, at most 50,000 blocks (about 7 hours of Arc blocks). The first time, a contract
 that is two months old takes a few hours that way, because the public node limits requests. **Compare now** on the Payments page does the same step and
 also looks at the newest day, and the page says up to which date everything was compared. The command reads to the
 end in one go, which can take an hour the first time. You can stop it and start it again, it goes on where it was.

@@ -127,12 +127,7 @@ def collect(workflow: APWorkflow, *, now: datetime | None = None) -> dict[str, A
         "guard": {k: _usdc(v) for k, v in guard.items()} if guard else None,
         "guard_paused": bool(guard.get("paused")) if guard else None,
         "payments_stop": store.payments_stop(),
-        "unknown_payments": [
-            # New for a day. A contract that was used with another database before has old payments that stay unknown
-            # here, and an alert that never ends is one nobody reads.
-            {**entry, "new": entry["found_at"] >= (now - timedelta(days=1)).isoformat()}
-            for entry in unknown_payments(store, workflow.settings)
-        ],
+        "unknown_payments": marked_unknown_payments(workflow, now),
         "backup": backup_status(workflow.settings, store.in_use_since()),
         "screenings_due": due,
         "screening_oldest_age_seconds": round(max(ages), 3) if ages else 0.0,
@@ -144,6 +139,18 @@ def collect(workflow: APWorkflow, *, now: datetime | None = None) -> dict[str, A
         "worker_consecutive_failures": int(worker["consecutive_failures"]),
         "worker_outcomes": worker["outcomes"],
     }
+
+
+def marked_unknown_payments(workflow: APWorkflow, now: datetime) -> list[dict[str, Any]]:
+    """The contract's payments without a record here, each marked as new for a day.
+
+    A contract that was used with another database before has old payments that stay unknown here, and an alert
+    that never ends is one nobody reads.
+    """
+    since = (now - timedelta(days=1)).isoformat()
+    return [
+        {**entry, "new": entry["found_at"] >= since} for entry in unknown_payments(workflow.store, workflow.settings)
+    ]
 
 
 def _escape(value: str) -> str:
