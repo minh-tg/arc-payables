@@ -85,6 +85,7 @@ class FakeFrappe:
             self.add("Cost Center", f"Main - {ABBR}", company=COMPANY, is_group=0)
             self.add("Warehouse", f"Stores - {ABBR}", company=COMPANY, is_group=0, disabled=0)
             self.add("Supplier Group", "All Supplier Groups", is_group=1)
+            self.add("Supplier Group", "Services", is_group=0)
             self.add("Item Group", "All Item Groups", is_group=1)
             self.add("UOM", "Nos", enabled=1)
 
@@ -169,6 +170,9 @@ class FakeFrappe:
                 name = payload[field]
             if name in self.docs.get(doctype, {}):
                 return httpx.Response(409)
+            if doctype == "Supplier" and self.docs["Supplier Group"][payload["supplier_group"]]["is_group"]:
+                # ERPNext 15.129.2 refuses this, 15.121.5 did not.
+                return httpx.Response(417, json={"exc_type": "ValidationError"})
             doc = self.add(doctype, name, **payload)
             if doctype in TRANSACTION_TYPES:
                 doc["items"] = [
@@ -214,6 +218,24 @@ def run(fake, *, dry_run=False, **overrides):
 
 def writes(fake):
     return [request for request in fake.requests if request.method != "GET"]
+
+
+def test_the_demo_supplier_is_in_a_group_that_newer_erpnext_versions_accept():
+    fake = FakeFrappe()
+    result = run(fake)
+    supplier = fake.docs["Supplier"][result["supplier"]]
+    assert fake.docs["Supplier Group"][supplier["supplier_group"]]["is_group"] == 0
+
+
+def test_a_supplier_from_an_earlier_setup_is_kept_in_its_group():
+    fake = FakeFrappe()
+    first = run(fake)
+    supplier = fake.docs["Supplier"][first["supplier"]]
+    supplier["supplier_group"] = "All Supplier Groups"
+    before = len(writes(fake))
+    assert run(fake)["supplier"] == first["supplier"]
+    assert len(writes(fake)) == before
+    assert supplier["supplier_group"] == "All Supplier Groups"
 
 
 def test_creates_explicit_usd_mapping_and_real_child_links_but_does_not_verify_a_wallet():

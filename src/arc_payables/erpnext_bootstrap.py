@@ -32,6 +32,8 @@ SUPPLIER_WALLET_FIELD = "custom_usdc_wallet_address"
 SUPPLIER_WALLET_VERIFIED_FIELD = "custom_usdc_wallet_verified"
 SEED_FIELD = "custom_arc_payables_seed_key"
 DEMO_SUPPLIER = "Arc Payables Demo Supplier"
+#: One of the groups every new ERPNext site has. Newer 15.x versions refuse a supplier in a parent group.
+DEMO_SUPPLIER_GROUP = "Services"
 DEMO_ITEM = "ARC-PAYABLES-DEMO-FILTER"
 TRANSACTION_TYPES = ("Purchase Order", "Purchase Receipt", "Purchase Invoice")
 
@@ -445,7 +447,7 @@ def bootstrap(
     check(client.require("Cost Center", cost_center), {"company": company_name, "is_group": 0}, "Cost Center")
     warehouse = f"Stores - {abbr}"
     check(client.require("Warehouse", warehouse), {"company": company_name, "is_group": 0, "disabled": 0}, "Warehouse")
-    client.require("Supplier Group", "All Supplier Groups")
+    check(client.require("Supplier Group", DEMO_SUPPLIER_GROUP), {"is_group": 0}, "Supplier Group")
     client.require("Item Group", "All Item Groups")
     # The UOM only has to exist and be enabled; the demo quantity is validated as a whole number
     # by this script, so requiring must_be_whole_number would be a spurious blocker (it defaults to 0).
@@ -509,7 +511,7 @@ def bootstrap(
     supplier_name = f"{DEMO_SUPPLIER} - {abbr}"
     supplier_payload = {
         "supplier_name": supplier_name,
-        "supplier_group": "All Supplier Groups",
+        "supplier_group": DEMO_SUPPLIER_GROUP,
         "supplier_type": "Company",
         "default_currency": "USD",
         "disabled": 0,
@@ -520,9 +522,9 @@ def bootstrap(
     supplier = client.one("Supplier", [["supplier_name", "=", supplier_name]])
     if supplier is None:
         supplier = client.insert("Supplier", supplier_payload)
-    expected_supplier = {
-        k: v for k, v in supplier_payload.items() if k not in (SUPPLIER_WALLET_FIELD, SUPPLIER_WALLET_VERIFIED_FIELD)
-    }
+    # The group may differ: earlier versions of this script put the supplier in "All Supplier Groups".
+    not_compared = (SUPPLIER_WALLET_FIELD, SUPPLIER_WALLET_VERIFIED_FIELD, "supplier_group")
+    expected_supplier = {k: v for k, v in supplier_payload.items() if k not in not_compared}
     check(supplier, expected_supplier, "Supplier")
     if str(supplier.get(SUPPLIER_WALLET_FIELD, "")).lower() != supplier_wallet.lower():
         raise BootstrapError("Existing Supplier wallet differs; refusing to change a trusted destination")
