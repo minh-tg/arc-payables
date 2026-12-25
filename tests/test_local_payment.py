@@ -128,9 +128,10 @@ def test_a_crash_after_broadcast_is_recovered_not_replayed(tmp_path, chain):
             inspected = restarted.inspect_payment(recovery_input)
             assert inspected.status.value == "CONFIRMED"
             assert inspected.transaction_hash == stored["transaction_hash"]
-            # And a fresh submission is refused rather than paying twice.
+            # And a fresh submission finds the first one rather than paying twice.
             retried = restarted.submit_authorized(recovery_input)
-            assert retried.status.value in {"UNCERTAIN", "FAILED"}
+            assert (retried.status.value, retried.transaction_hash) == ("CONFIRMED", stored["transaction_hash"])
+            assert retried.fee_units == stored["fee_units"]
             assert chain.erc20_balance(SUPPLIER) == settled
         finally:
             restarted.close()
@@ -146,11 +147,8 @@ def test_a_replayed_permit_is_refused_by_the_guard(tmp_path, chain):
         stored = store.get_payment(invoice_id)
         before = chain.erc20_balance(SUPPLIER)
         replay = provider.submit_authorized(stored)
-        assert replay.status.value in {"UNCERTAIN", "FAILED"}
-        assert replay.failure_code in {
-            "ONCHAIN_PAYMENT_ALREADY_USED",
-            "ONCHAIN_PAYMENT_USED_HASH_REQUIRES_RECONCILIATION",
-        }
+        # Nothing is sent again. The answer names the transaction that paid.
+        assert (replay.status.value, replay.transaction_hash) == ("CONFIRMED", stored["transaction_hash"])
         assert chain.erc20_balance(SUPPLIER) == before
     finally:
         provider.close()

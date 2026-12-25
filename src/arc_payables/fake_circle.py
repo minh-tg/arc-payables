@@ -30,6 +30,7 @@ from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
+from urllib.parse import parse_qs, urlsplit
 
 import httpx
 from Crypto.Cipher import PKCS1_OAEP
@@ -407,6 +408,11 @@ class FakeCircleApi:
                             }
                         },
                     )
+                if path.endswith("/transactions"):
+                    wanted = parse_qs(urlsplit(self.path).query).get("refId", [None])[0]
+                    ids = [r["id"] for r in api.state.transactions.values() if wanted in (None, r.get("refId"))]
+                    found = [api.transaction_payload(tx_id)["data"]["transaction"] for tx_id in ids]
+                    return self._send(200, {"data": {"transactions": found}})
                 if "/transactions/" in path:
                     tx_id = path.rsplit("/", 1)[-1]
                     return self._send(200, api.transaction_payload(tx_id))
@@ -495,14 +501,19 @@ class FakeCircleApi:
         record = next((item for item in self.state.transactions.values() if item["id"] == tx_id), None)
         if record is None:
             return {"data": {"transaction": {"id": tx_id, "state": "FAILED", "errorReason": "NOT_FOUND"}}}
+        named = {
+            "id": tx_id,
+            "refId": record["refId"],
+            "contractAddress": record["contract"],
+            "txHash": record["txHash"],
+        }
         if record["status"] != 1:
-            return {"data": {"transaction": {"id": tx_id, "state": "FAILED", "txHash": record["txHash"]}}}
+            return {"data": {"transaction": {**named, "state": "FAILED"}}}
         return {
             "data": {
                 "transaction": {
-                    "id": tx_id,
+                    **named,
                     "state": "COMPLETE",
-                    "txHash": record["txHash"],
                     # Explicit denomination and precision, as the adapter requires for ERPNext.
                     "networkFeeUsdc": {
                         "currency": "USDC",

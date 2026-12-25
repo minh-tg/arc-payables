@@ -148,7 +148,7 @@ def test_a_payment_without_a_signature_is_refused_unsent():
 def test_the_whole_balance_can_be_paid_but_not_without_gas(monkeypatch, balance, gas, code):
     provider = _provider({"eth_getBalance": hex(gas), "eth_call": f"0x{balance:064x}"})
     provider._chain_verified = True
-    monkeypatch.setattr(provider, "_guard_used", lambda _payment_id: False)
+    monkeypatch.setattr(provider, "_guard_used", lambda _payment_id, _guard=None: False)
     monkeypatch.setattr(provider, "guard_precondition_failure", lambda _permit: "REACHED_THE_CONTRACT_CHECKS")
     assert provider.submit_authorized(_payment(provider)).failure_code == code
 

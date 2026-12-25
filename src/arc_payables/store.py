@@ -133,6 +133,16 @@ class PaymentAttemptChanged(ValueError):
     """The invoice's live payment is no longer the attempt a write was about."""
 
 
+class PaymentAlreadySettled(PaymentAttemptChanged):
+    """Another request confirmed the payment. Its answer stands."""
+
+
+#: The money has moved. From here a payment only goes on to the books, whatever a slower request reports.
+SETTLED_STATES = frozenset(
+    {WorkflowState.CONFIRMED.value, WorkflowState.ERP_PENDING.value, WorkflowState.ERP_RECORDED.value}
+)
+
+
 def payment_progress(payment: dict) -> tuple:
     """What changes when a payment is sent, confirmed or recorded in the ledger."""
     return tuple(
@@ -1302,10 +1312,12 @@ class SQLiteEvidenceStore:
         expected_payment_id: str | None = None,
         unchanged_since: dict | None = None,
         reviewed_as: ReviewPosition | None = None,
+        keep_settled: bool = False,
     ) -> None:
         """Merge `updates` into the invoice's payment. `unchanged_since` is the payment as the caller read
         it: the write is refused if another request has moved that payment on in the meantime. `reviewed_as`
-        is a review_position() read earlier, and refuses the write if a reviewer has decided since."""
+        is a review_position() read earlier, and refuses the write if a reviewer has decided since. `keep_settled`
+        refuses to confirm a confirmed payment again, or to take it back."""
         with self._connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
             try:
@@ -1318,6 +1330,12 @@ class SQLiteEvidenceStore:
                     # Another request replaced the attempt this write was about.
                     raise PaymentAttemptChanged("The invoice's payment attempt changed before this update")
                 record = json.loads(row["record_json"])
+                if (
+                    keep_settled
+                    and record.get("state") in SETTLED_STATES
+                    and (state not in SETTLED_STATES or event_type == "PAYMENT_CONFIRMED")
+                ):
+                    raise PaymentAlreadySettled("The payment is confirmed already")
                 if unchanged_since is not None and payment_progress(record) != payment_progress(unchanged_since):
                     raise PaymentAttemptChanged("Another request moved this payment on before this update")
                 if (
