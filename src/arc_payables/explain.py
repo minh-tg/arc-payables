@@ -330,7 +330,13 @@ GUARD: dict[str, dict[str, Any]] = {
     "immutable": _row("The limits cannot be changed. New limits need a new contract."),
     "refund": _row("A refund does not free up the limit again.", "Wait for the next period."),
     "permit": _row("It fixes the wallet, the amount and the expiry date. The contract refuses anything else."),
-    "pauser": _row("One address can stop and allow payments. It cannot send money or change the limits."),
+    "pauser": _row(
+        "One key can stop payments in the contract. It can't start them again, send money or change limits."
+    ),
+    "treasurer": _row(
+        "Another key starts them again. It can also take all the money out of the contract, without a limit.",
+        "Keep it away from this server.",
+    ),
 }
 
 #: Setup states, for the settings a deployment can be missing.

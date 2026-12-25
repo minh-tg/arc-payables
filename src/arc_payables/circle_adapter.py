@@ -29,6 +29,7 @@ from .domain import (
 )
 from .evm import (
     OLD_CONTRACT,
+    SIGNER_IS_THE_WALLET,
     TREASURER_IS_THE_WALLET,
     decode_bool,
     decode_uint256,
@@ -422,6 +423,8 @@ class CircleDeveloperControlledWalletProvider(PaymentProvider):
             raise CircleAdapterError(OLD_CONTRACT)
         if treasurer[-40:].lower() == self.wallet_address[2:].lower():
             raise CircleAdapterError(TREASURER_IS_THE_WALLET)
+        if self.signer.address.lower() == self.wallet_address.lower():
+            raise CircleAdapterError(SIGNER_IS_THE_WALLET)
         self._guard_verified = True
 
     def _guard_used(self, payment_id: str, guard: str | None = None) -> bool:

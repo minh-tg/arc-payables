@@ -16,11 +16,17 @@ TREASURER_IS_THE_WALLET = (
     "the paying wallet is also the contract's treasurer, so whoever steals the wallet can take all the money out. "
     "Deploy the contract again with another treasurer"
 )
+SIGNER_IS_THE_WALLET = (
+    "the paying wallet is also the key that signs permits, so one stolen key is enough to pay out up to the limits. "
+    "Use another wallet"
+)
 
 
 def contract_problem(error: Exception) -> str | None:
     """What is wrong with the configured contract, if that is why the provider refused. Other errors stay in the log."""
-    return next((text for text in (OLD_CONTRACT, TREASURER_IS_THE_WALLET) if text in str(error)), None)
+    return next(
+        (text for text in (OLD_CONTRACT, TREASURER_IS_THE_WALLET, SIGNER_IS_THE_WALLET) if text in str(error)), None
+    )
 
 
 def selector(signature: str) -> bytes:

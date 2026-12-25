@@ -45,6 +45,7 @@ from .domain import (
 )
 from .evm import (
     OLD_CONTRACT,
+    SIGNER_IS_THE_WALLET,
     TREASURER_IS_THE_WALLET,
     decode_bool,
     decode_uint256,
@@ -166,6 +167,8 @@ class LocalKeyPaymentProvider:
             raise LocalPaymentError(OLD_CONTRACT)
         if treasurer[-40:].lower() == self.payer_address[2:].lower():
             raise LocalPaymentError(TREASURER_IS_THE_WALLET)
+        if self.signer.address.lower() == self.payer_address.lower():
+            raise LocalPaymentError(SIGNER_IS_THE_WALLET)
         self._chain_verified = True
 
     # The setup screen and older callers asked for this name; it checks the configured network.

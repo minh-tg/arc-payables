@@ -16,7 +16,7 @@ from arc_payables.api import create_app
 from arc_payables.attention import build_attention
 from arc_payables.circle_adapter import CircleAdapterError, CircleDeveloperControlledWalletProvider
 from arc_payables.domain import ARC_TESTNET_CHAIN_ID, ARC_TESTNET_USDC, USDC_SCALE, PaymentPermit, PaymentStatus
-from arc_payables.evm import OLD_CONTRACT, TREASURER_IS_THE_WALLET, encode_permit_call, selector
+from arc_payables.evm import OLD_CONTRACT, TREASURER_IS_THE_WALLET, contract_problem, encode_permit_call, selector
 from arc_payables.fake_circle import (
     DEFAULT_ENTITY_SECRET,
     DEFAULT_POLICY_KEY,
@@ -170,6 +170,20 @@ def test_the_paying_wallet_must_not_be_the_treasurer(chain, circle, kind):
     provider = _provider(kind, chain, circle, guard=_another_contract(chain, treasurer=chain.wallet.address))
     with pytest.raises((LocalPaymentError, CircleAdapterError), match="another treasurer"):
         provider.submit_authorized(_payment(chain, 8))
+
+
+@KINDS
+def test_the_paying_wallet_must_not_be_the_signing_key(chain, circle, kind, monkeypatch):
+    provider = _provider(kind, chain, circle)
+    wallet = EIP712PermitSigner(chain.wallet.key)
+    from arc_payables.fake_circle import load_artifact
+
+    limits = (1_000 * USDC_SCALE, 10_000 * USDC_SCALE, 5_000 * USDC_SCALE, 86_400)
+    roles = (chain.token_address, wallet.address, chain.pauser.address, chain.treasurer.address)
+    provider.signer, provider.guard_address = wallet, chain.deploy(load_artifact("PaymentVault"), *roles, *limits)
+    with pytest.raises((LocalPaymentError, CircleAdapterError), match="also the key that signs permits") as refused:
+        provider.get_balance()
+    assert contract_problem(refused.value)
 
 
 @KINDS

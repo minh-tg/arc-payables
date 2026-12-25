@@ -55,6 +55,7 @@ def _rpc(
     epoch_length: int = 86_400,
     guard_paused: bool = False,
     treasurer: str | None = "7e" * 20,
+    native: int = 10**18,
 ):
     def handler(request: httpx.Request) -> httpx.Response:
         payload = request.content.decode()
@@ -83,7 +84,7 @@ def _rpc(
         if DECIMALS_SELECTOR in payload:
             return httpx.Response(200, json={"jsonrpc": "2.0", "id": 1, "result": f"{decimals:064x}"})
         if '"eth_getBalance"' in payload:
-            return httpx.Response(200, json={"jsonrpc": "2.0", "id": 1, "result": _word(10**18)})
+            return httpx.Response(200, json={"jsonrpc": "2.0", "id": 1, "result": _word(native)})
         if "70a08231" in payload:  # balanceOf(address)
             return httpx.Response(200, json={"jsonrpc": "2.0", "id": 1, "result": _word(5_000 * 10**6)})
         if "95d89b41" in payload:
@@ -432,3 +433,5 @@ def test_verify_arc_names_the_treasurer_and_refuses_an_old_contract_or_a_shared_
     assert "FAIL  the paying wallet is also the contract's treasurer" in lines(treasurer="11" * 20)
     assert "FAIL  the paying wallet is also the key that signs permits" in lines(guard_signer="0x" + "11" * 20)
     assert "key that signs permits" not in lines()
+    assert "FAIL  the paying wallet has no USDC for gas" in lines(native=0)
+    assert "less than 0.1 USDC" in lines(native=10**17 - 1) and "less than 0.1 USDC" not in lines(native=10**17)
