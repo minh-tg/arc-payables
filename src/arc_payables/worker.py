@@ -795,7 +795,9 @@ def _observe(workflow: APWorkflow) -> StepReport:
     if hasattr(workflow.payment_provider, "guard_limits"):
         limits = workflow.payment_provider.guard_limits()
         if limits:
-            step.detail["guard"] = {key: round(value / 1_000_000, 6) for key, value in limits.items()}
+            step.detail["guard"] = {
+                key: round(value / 1_000_000, 6) if key.endswith("_cap") else value for key, value in limits.items()
+            }
     return step
 
 
