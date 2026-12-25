@@ -96,6 +96,8 @@ a release renames that section to the new version.
   the hosted demo is one line.
 - The table on **Payments** shows one status per payment. **Details** opens a payment on its own page, with the wallet,
   the transaction and the booking. A failed attempt that was paid again opens its own details.
+- In the demo, **Setup** keeps every complete group closed. Elsewhere a group with an example value still starts open.
+  Its accounting group is called simulated, like everywhere else.
 - The ERPNext sandbox uses ERPNext 15.129.2. On an existing sandbox, `script/erpnext-sandbox-setup.sh` backs up the site
   and updates its database. `deploy/erpnext/README.md` has the steps.
 - Overview no longer says that invoices passed all checks when nobody has run them yet. The amount is now called

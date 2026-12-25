@@ -412,3 +412,30 @@ assert.match(text(paymentRow({...row, simulated: true})), /Simulated/, 'a simula
 assert.doesNotMatch(text(paymentRow(row)), /Simulated/);
 """,
     )
+
+
+def test_setup_folds_example_values_only_in_the_demo(tmp_path):
+    _run(
+        tmp_path,
+        """
+globalThis.document.getElementById = () => null;
+globalThis.document.body = new El('body');
+El.prototype.querySelectorAll = () => [];
+let mode = 'demo';
+const group = (name, state, value, complete = true) => ({name, summary: '', complete, requirements: [{env: name, state, value, breaks: ''}]});
+globalThis.fetch = async () => ({ok: true, status: 200, headers: {get: () => null}, text: async () => JSON.stringify({
+  ready: true, missing: [], demo_defaults: [], guard: {}, deployment: {mode},
+  groups: [group('LIMIT', 'demo_default', 1000), group('UNUSED', 'off', null), group('FINE', 'set', 3), group('STAND_IN', 'set', 'mock'), group('GONE', 'missing', null, false)],
+}), json: async () => ({})});
+const { renderSetup } = await import('./setup.js');
+const open = async () => {
+  const root = new El('main');
+  await renderSetup(root);
+  return root.children.filter((node) => node.tag === 'section').map((node) => text(node)).filter((said) => /Without it/.test(said))
+    .map((said) => said.match(/LIMIT|UNUSED|FINE|STAND_IN|GONE/)[0]);
+};
+assert.deepEqual(await open(), ['GONE']);
+mode = 'testnet';
+assert.deepEqual(await open(), ['LIMIT', 'UNUSED', 'STAND_IN', 'GONE']);
+""",
+    )
