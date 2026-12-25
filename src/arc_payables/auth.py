@@ -31,13 +31,14 @@ DEV_LOGIN_COOKIE = "arc_payables_login"
 LOGIN_SECONDS = 300
 ROLE_PERMISSIONS = {
     "reader": {"read"},
-    "operator": {"read", "operate"},
-    "approver": {"read", "approve"},
+    "operator": {"read", "operate", "stop"},
+    "approver": {"read", "approve", "stop"},
     "payer": {"read", "pay"},
-    "admin": {"read", "admin"},
+    "admin": {"read", "admin", "stop"},
 }
 MUTATIONS = {
     "create_invoice": "operate",
+    "upload_invoice": "operate",
     "import_invoice": "operate",
     "import_csv": "operate",
     "evaluate": "operate",
@@ -48,6 +49,7 @@ MUTATIONS = {
     # Reconcile never signs a new permit, but resuming can resend an existing one, so it needs a payer.
     "reconcile_payment": "pay",
     "retry_erp_writeback": "operate",
+    "booked_by_hand": "operate",
     "rescreen": "operate",
     "start_demo": "operate",
     # Each of these reaches a system outside the database (the chain, the accounting system, a
@@ -58,8 +60,9 @@ MUTATIONS = {
     "sync_receivables": "operate",
     "collect_receivable": "operate",
     "send_test_alert": "operate",
-    "pause_guard": "operate",
-    "unpause_guard": "operate",
+    # Stopping is easy on purpose. Starting again is a decision about money.
+    "pause_guard": "stop",
+    "unpause_guard": "approve",
     # Live probes reach the chain, Circle and the accounting system. They change nothing, but they
     # do make this service call outward, so they need the role that owns operations rather than any
     # reader.

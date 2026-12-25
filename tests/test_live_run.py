@@ -34,7 +34,7 @@ def chain():
     with AnvilChain() as running:
         running.deploy_suite(EIP712PermitSigner(DEFAULT_POLICY_KEY).address)
         running.fund_native(running.wallet.address, 10**18)
-        running.mint(running.wallet.address, 5_000 * USDC_SCALE)
+        running.fund_payments(5_000 * USDC_SCALE)
         yield running
 
 
@@ -71,7 +71,7 @@ def _chain_with_caps(**caps) -> AnvilChain:
     chain.start()
     chain.deploy_suite(EIP712PermitSigner(DEFAULT_POLICY_KEY).address, **caps)
     chain.fund_native(chain.wallet.address, 10**18)
-    chain.mint(chain.wallet.address, 5_000 * USDC_SCALE)
+    chain.fund_payments(5_000 * USDC_SCALE)
     return chain
 
 
@@ -110,6 +110,20 @@ def test_preflight_refuses_a_reserve_breach(tmp_path, chain):
         assert any("breach the configured treasury reserve" in line for line in result.findings)
     finally:
         provider.close()
+
+
+def test_preflight_refuses_a_wallet_without_gas(tmp_path, chain, monkeypatch):
+    settings, _, provider, workflow, invoice_id = _workspace(tmp_path, chain)
+    workflow.evaluate(invoice_id)
+    chain.rpc("anvil_setBalance", [chain.wallet.address, "0x0"])
+    try:
+        refused = preflight(workflow, settings, invoice_id)
+        chain.rpc("anvil_setBalance", [chain.wallet.address, hex(10**17 - 1)])
+        low = preflight(workflow, settings, invoice_id)
+    finally:
+        chain.rpc("anvil_setBalance", [chain.wallet.address, hex(10**18)])
+    assert refused.ok is False and any("no USDC for gas" in line for line in refused.findings)
+    assert low.ok is True and any("less than 0.1 USDC" in line for line in low.findings)
 
 
 def test_preflight_refuses_a_payment_the_guard_would_reject(tmp_path):

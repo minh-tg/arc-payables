@@ -13,8 +13,9 @@ from __future__ import annotations
 
 from typing import Any
 
-from .domain import WorkflowState, units_to_usdc
-from .service import UNDECIDED_BY_A_PERSON
+from .alerting import gas_is_low
+from .domain import WorkflowState, is_simulated, units_to_usdc
+from .service import BOOKING_MISMATCHES, UNDECIDED_BY_A_PERSON, fee_stays_unknown
 
 CRITICAL = "critical"
 WARNING = "warning"
@@ -93,6 +94,7 @@ def build_attention(workflow: Any) -> dict[str, Any]:
     # Money that moved or may have moved, and the ledger's view of it.
     uncertain: list[dict[str, Any]] = []
     unrecorded: list[dict[str, Any]] = []
+    by_hand: list[dict[str, Any]] = []
     for invoice, _state in store.list_invoices():
         payment = store.get_payment(invoice.id)
         if not payment:
@@ -101,6 +103,7 @@ def build_attention(workflow: Any) -> dict[str, Any]:
             "invoice_id": invoice.id,
             "invoice_number": invoice.invoice_number,
             "transaction_hash": payment.get("transaction_hash"),
+            "simulated": is_simulated(payment),
             "erp_status": payment.get("erp_status"),
             "erp_attempts": payment.get("erp_attempts"),
             "erp_next_attempt_at": payment.get("erp_next_attempt_at"),
@@ -108,11 +111,11 @@ def build_attention(workflow: Any) -> dict[str, Any]:
         }
         if str(payment.get("confirmation_status") or "") in {"UNCERTAIN", "PENDING"}:
             uncertain.append(record)
-        if payment.get("confirmation_status") == "CONFIRMED" and str(payment.get("erp_status") or "") in {
-            "PENDING",
-            "UNKNOWN",
-        }:
+        not_booked = str(payment.get("erp_status") or "") in {"PENDING", "UNKNOWN"}
+        if (payment.get("confirmation_status") == "CONFIRMED" and not_booked) or fee_stays_unknown(payment):
             unrecorded.append(record)
+        if payment.get("erp_status") == "DISABLED" and payment.get("erp_error_code") in BOOKING_MISMATCHES:
+            by_hand.append(record)
 
     if uncertain:
         items.append(
@@ -132,6 +135,16 @@ def build_attention(workflow: Any) -> dict[str, Any]:
                 f"{_count(len(unrecorded), 'payment')} not in the accounting system yet.",
                 len(unrecorded),
                 payments=unrecorded[:MAX_ITEMS],
+            )
+        )
+    if by_hand:
+        items.append(
+            _item(
+                "payments_to_book_by_hand",
+                CRITICAL,
+                f"{_count(len(by_hand), 'payment')} to book by hand, because the invoice has another bill or amount now.",
+                len(by_hand),
+                payments=by_hand[:MAX_ITEMS],
             )
         )
     if snapshot["audit_chain_ok"] == 0:
@@ -156,10 +169,37 @@ def build_attention(workflow: Any) -> dict[str, Any]:
                 reserve_usdc=snapshot["reserve_usdc"],
             )
         )
-    if not snapshot["treasury_available"]:
-        items.append(_item("treasury_unreadable", WARNING, "The wallet balance could not be read.", 1))
+    if snapshot["contract_problem"]:
+        # What is wrong. The steps out of it are in the explanation of this code.
+        reason = snapshot["contract_problem"].split(". ")[0]
+        items.append(_item("wrong_contract", CRITICAL, f"Nothing can be paid: {reason}.", 1))
+    elif not snapshot["treasury_available"]:
+        items.append(_item("treasury_unreadable", WARNING, "The balance could not be read.", 1))
+    if snapshot["payments_stop"]:
+        items.append(_item("payments_stopped", WARNING, "All payments are stopped.", 1))
+    if gas_is_low(snapshot):
+        text = f"The paying wallet has {snapshot['wallet_gas_usdc']:.6f} USDC left for gas."
+        if snapshot["wallet_gas_sponsored"]:
+            text += " That is fine as long as Circle pays the gas."
+        items.append(_item("wallet_gas_low", INFO if snapshot["wallet_gas_sponsored"] else WARNING, text, 1))
+    if snapshot["backup"]["overdue"]:
+        newest = snapshot["backup"]["newest_at"]
+        text = "The newest backup is too old." if newest else "There is no backup."
+        items.append(_item("backup_overdue", CRITICAL, text, 1))
+    if snapshot["unknown_payments"]:
+        count = len(snapshot["unknown_payments"])
+        new = any(entry["new"] for entry in snapshot["unknown_payments"])
+        items.append(
+            _item(
+                "unknown_payments",
+                CRITICAL if new else WARNING,
+                f"{_count(count, 'payment')} on the blockchain that this app doesn't know.",
+                count,
+            )
+        )
     if snapshot["guard_paused"]:
-        items.append(_item("guard_paused", WARNING, "All payments are stopped.", 1))
+        items.append(_item("guard_paused", WARNING, "The payment contract is paused.", 1))
+    if snapshot["screenings_due"]:
         count = snapshot["screenings_due"]
         items.append(
             _item(
@@ -200,6 +240,6 @@ def build_attention(workflow: Any) -> dict[str, Any]:
         "warning": sum(1 for item in items if item["severity"] == WARNING),
         "items": items,
         "alerts": alerts,
-        "treasury_usdc": snapshot["treasury_usdc"],
+        "treasury_usdc": snapshot["treasury_usdc"] if snapshot["treasury_available"] else None,
         "audit_entries": snapshot["audit_entries"],
     }

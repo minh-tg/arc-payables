@@ -312,7 +312,7 @@ class ErpList:
         page = sorted(name for name in self.names if name > after)[: int(request.url.params["limit_page_length"])]
         self.pages += 1
         self.between_pages()
-        row = {"customer": "C", "currency": "USD", "grand_total": 1, "due_date": "2026-12-24"}
+        row = {"customer": "C", "currency": "USD", "outstanding_amount": 1, "due_date": "2026-12-24"}
         return httpx.Response(200, json={"data": [{"name": name, **row} for name in page]})
 
     def between_pages(self):
@@ -358,8 +358,54 @@ def test_a_list_that_repeats_a_page_is_an_error_and_not_endless():
         return httpx.Response(200, json={"data": [{"name": f"ACC-PINV-{number:05}"} for number in range(200)]})
 
     connector = FrappeAccountingConnector(_settings(), httpx.Client(transport=httpx.MockTransport(same_page)))
-    with pytest.raises(FrappeAdapterError, match="could not be read to the end"):
+    with pytest.raises(FrappeAdapterError, match="reading every Purchase Invoice .the same page came twice. failed"):
         connector.list_open_payables()
+
+
+def test_customer_invoices_of_another_company_are_left_out():
+    """One ERPNext often holds several companies, and their income does not pay this one's bills."""
+    invoices = {"SINV-1": COMPANY, "SINV-2": "Another Company"}
+
+    def handler(request):
+        if _path(request) == "/api/method/frappe.auth.get_logged_user":
+            return httpx.Response(200, json={"message": "ap-agent@example.test"})
+        assert _path(request) == "/api/resource/Sales Invoice"
+        wanted = [value for name, how, value in json.loads(request.url.params["filters"]) if name == "company"]
+        row = {"customer": "C", "currency": "USD", "outstanding_amount": 1, "due_date": "2026-12-24"}
+        found = [{"name": name, **row} for name, company in invoices.items() if not wanted or company in wanted]
+        return httpx.Response(200, json={"data": found})
+
+    connector = FrappeAccountingConnector(_settings(), httpx.Client(transport=httpx.MockTransport(handler)))
+    assert [item.external_id for item in connector.list_receivables()] == ["SINV-1"]
+
+
+def test_only_what_a_customer_still_owes_is_expected():
+    """A part that was paid is already in the balance, and a full credit note leaves nothing to come in."""
+    row = {"customer": "C", "currency": "USD", "grand_total": 1000, "due_date": "2026-12-30", "docstatus": 1}
+    invoices = [
+        {**row, "name": "SINV-PART", "outstanding_amount": 100, "status": "Partly Paid"},
+        {**row, "name": "SINV-CREDITED", "outstanding_amount": 0, "status": "Credit Note Issued"},
+        {**row, "name": "SINV-RETURN", "outstanding_amount": -50, "status": "Return"},
+        {**row, "name": "SINV-EURO", "outstanding_amount": 90, "party_account_currency": "EUR", "status": "Unpaid"},
+        {**row, "name": "SINV-DRAFT", "outstanding_amount": 1000, "docstatus": 0, "status": "Draft"},
+    ]
+    compare = {"=": lambda a, b: a == b, ">": lambda a, b: a > b, "not in": lambda a, b: a not in b}
+
+    def handler(request):
+        if _path(request) == "/api/method/frappe.auth.get_logged_user":
+            return httpx.Response(200, json={"message": "ap-agent@example.test"})
+        fields = json.loads(request.url.params["fields"])
+        filters = [rule for rule in json.loads(request.url.params["filters"]) if rule[0] != "company"]
+        found = [
+            {field: invoice.get(field) for field in fields}
+            for invoice in invoices
+            if all(compare[how](invoice[field], value) for field, how, value in filters)
+        ]
+        return httpx.Response(200, json={"data": found})
+
+    connector = FrappeAccountingConnector(_settings(), httpx.Client(transport=httpx.MockTransport(handler)))
+    expected = [(item.external_id, item.amount_units) for item in connector.list_receivables()]
+    assert expected == [("SINV-PART", 100 * USDC_SCALE)]
 
 
 def test_discovery_is_empty_while_the_connector_is_unconfigured():
@@ -1119,3 +1165,183 @@ def test_the_connector_owns_its_mapping_and_reports_what_blocks_writeback():
     assert (
         FrappeAccountingConnector(_settings(frappe_company=None)).writeback_blocker() == "ACCOUNTING_MAPPING_INCOMPLETE"
     )
+
+
+class ErpBills:
+    """An ERPNext with bills of one supplier, which answers a list request by its filters."""
+
+    def __init__(self, *bills: dict):
+        self.bills = {bill["name"]: bill for bill in bills}
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        path = _path(request)
+        name = path.rsplit("/", 1)[-1]
+        if name == "frappe.auth.get_logged_user":
+            return httpx.Response(200, json={"message": "ap-agent@example.test"})
+        if path == "/api/resource/Purchase Invoice":
+            filters = json.loads(request.url.params["filters"])
+            compare = {"=": lambda a, b: a == b, "!=": lambda a, b: a != b}
+            found = [
+                {"name": bill["name"]}
+                for bill in self.bills.values()
+                if all(compare[how](bill.get(field), value) for field, how, value in filters)
+            ]
+            return httpx.Response(200, json={"data": found})
+        if path.startswith("/api/resource/Purchase Invoice/"):
+            return httpx.Response(200, json={"data": self.bills[name]})
+        assert path == "/api/resource/Supplier/SUP-1"
+        wallet = {"custom_usdc_wallet_address": "0x" + "1" * 40, "custom_usdc_wallet_verified": 1}
+        return httpx.Response(200, json={"data": {"name": "SUP-1", "supplier_name": "Acme", **wallet}})
+
+    def connector(self, **settings) -> FrappeAccountingConnector:
+        return FrappeAccountingConnector(_settings(**settings), httpx.Client(transport=httpx.MockTransport(self)))
+
+    def correct(self, name: str, new_name: str, **changed) -> None:
+        """What Cancel and Amend do in ERPNext."""
+        self.bills[name].update(docstatus=2, status="Cancelled")
+        self.bills[new_name] = {**_bill(new_name, amended_from=name), **changed}
+
+
+def _bill(name: str, amount: int = 250, **changed) -> dict:
+    items = [{"item_code": "FILTER", "qty": 1, "amount": amount}]
+    doc = _erp_invoice_doc(grand_total=amount)
+    return {**doc, "name": name, "company": COMPANY, "outstanding_amount": amount, "items": items, **changed}
+
+
+@pytest.mark.parametrize(("docstatus", "duplicate"), [(2, None), (1, "PINV-1"), (0, "PINV-1")])
+def test_only_a_bill_that_is_not_cancelled_is_a_duplicate(docstatus, duplicate):
+    erp = ErpBills(_bill("PINV-1", docstatus=docstatus), _bill("PINV-1-1", amended_from="PINV-1"))
+    connector = erp.connector()
+
+    invoice, evidence = connector.import_invoice("PINV-1-1")
+
+    assert evidence.duplicate_invoice_id == duplicate
+    assert connector.get_invoice_evidence(invoice).duplicate_invoice_id == duplicate
+
+
+def test_an_unlinked_invoice_finds_no_cancelled_bill_with_its_number():
+    connector = ErpBills(_bill("PINV-1", docstatus=2)).connector()
+
+    assert connector.get_invoice_evidence(_invoice(purchase_invoice_id=None)).duplicate_invoice_id is None
+
+
+def test_an_imported_invoice_moves_on_to_the_corrected_bill(runtime):
+    from arc_payables.service import WorkflowError
+
+    workflow, store = runtime["workflow"], runtime["store"]
+    erp = ErpBills(_bill("PINV-1"))
+    workflow.accounting = erp.connector()
+    first, _ = workflow.import_invoice("PINV-1", "first")
+    erp.bills["PINV-1"].update(docstatus=2, status="Cancelled")
+    erp.bills["PINV-1-1"] = _bill("PINV-1-1", 240, amended_from="PINV-1")
+
+    second, created = workflow.import_invoice("PINV-1-1", "second")
+
+    assert (second.id, created) == (first.id, False)
+    assert (second.purchase_invoice_id, second.amount_units) == ("PINV-1-1", 240 * USDC_SCALE)
+    failed = {check["code"] for check in store.get_decision(first.id)["policy_checks"] if not check["passed"]}
+    assert not failed & {"duplicate_invoice", "invoice_payable", "accounting_invoice_match"}
+    # A bill with the same number that corrects nothing is still a conflict.
+    erp.bills["PINV-9"] = _bill("PINV-9", 230)
+    with pytest.raises(WorkflowError) as refused:
+        workflow.import_invoice("PINV-9", "third")
+    assert refused.value.code == "duplicate_or_idempotency_conflict"
+
+
+def test_a_rejected_invoice_does_not_move_on_to_the_corrected_bill(runtime):
+    from arc_payables.service import WorkflowError
+
+    workflow = runtime["workflow"]
+    erp = ErpBills(_bill("PINV-1"))
+    workflow.accounting = erp.connector()
+    first, _ = workflow.import_invoice("PINV-1", "first")
+    workflow.evaluate(first.id)
+    assert workflow.get_invoice(first.id)["decision"]["action"] == "ESCALATE"
+    workflow.approve(first.id, {"reviewer": "R", "approved": False, "note": "Wrong price", "acknowledged_checks": []})
+    erp.bills["PINV-1"].update(docstatus=2, status="Cancelled")
+    erp.bills["PINV-1-1"] = _bill("PINV-1-1", 240, amended_from="PINV-1")
+
+    with pytest.raises(WorkflowError) as refused:
+        workflow.import_invoice("PINV-1-1", "second")
+
+    assert refused.value.code == "rejected_by_reviewer"
+    assert workflow.store.get_invoice(first.id).purchase_invoice_id == "PINV-1"
+
+
+def test_a_bill_corrected_twice_still_finds_its_invoice(runtime):
+    workflow = runtime["workflow"]
+    erp = ErpBills(_bill("PINV-1"))
+    workflow.accounting = erp.connector()
+    first, _ = workflow.import_invoice("PINV-1", "first")
+    # The first correction had another mistake: a currency the app cannot convert.
+    erp.correct("PINV-1", "PINV-1-1", currency="JPY")
+    erp.correct("PINV-1-1", "PINV-1-2")
+
+    second, created = workflow.import_invoice("PINV-1-2", "second")
+
+    assert (second.id, created, second.purchase_invoice_id) == (first.id, False, "PINV-1-2")
+
+
+def test_the_fee_entry_names_what_the_supplier_got(monkeypatch):
+    """The invoice can name another amount by now, when a person booked the payment by hand."""
+    connector = FrappeAccountingConnector(_settings())
+    settlement = Settlement(
+        payment_id="p",
+        transaction_hash="0x" + "ab" * 32,
+        chain_id=5042002,
+        amount_units=100 * USDC_SCALE,
+        fee_units=10_000,
+        settled_on=date(2026, 12, 1),
+        settled_at=None,
+        simulated=False,
+    )
+    posted = []
+    monkeypatch.setattr(connector, "find_fee_expense", lambda _reference: None)
+    monkeypatch.setattr(connector, "_verify_account_mapping", lambda *_: None)
+    monkeypatch.setattr(connector, "_currency_smallest_unit", lambda _currency: Decimal("0.01"))
+    monkeypatch.setattr(connector, "_account_currency", lambda _account: "USD")
+    monkeypatch.setattr(connector, "_submit_document", lambda *_: None)
+    monkeypatch.setattr(
+        connector, "_request", lambda *_a, json_body=None, **_k: posted.append(json_body) or {"data": {"name": "JV-1"}}
+    )
+
+    connector.record_fee(_invoice(amount_units=120 * USDC_SCALE), settlement)
+
+    assert "exactly 100" in str(posted[0]) and "120" not in str(posted[0])
+
+
+def test_bills_that_name_each_other_do_not_loop(runtime):
+    from arc_payables.service import WorkflowError
+
+    workflow = runtime["workflow"]
+    erp = ErpBills(_bill("PINV-1"))
+    workflow.accounting = erp.connector()
+    workflow.import_invoice("PINV-1", "first")
+    erp.bills["PINV-8"] = _bill("PINV-8", amended_from="PINV-9")
+    erp.bills["PINV-9"] = _bill("PINV-9", amended_from="PINV-8")
+
+    with pytest.raises(WorkflowError) as refused:
+        workflow.import_invoice("PINV-9", "second")
+    assert refused.value.code == "duplicate_or_idempotency_conflict"
+
+
+@pytest.mark.parametrize(
+    ("changed", "expected"),
+    [({}, "new"), ({"invoice_payee_address": "0x" + "3" * 40}, "kept"), ({"source_document_hash": "ab" * 32}, "kept")],
+)
+def test_the_wallet_on_a_corrected_bill_replaces_only_one_read_from_the_old_bill(runtime, changed, expected):
+    from dataclasses import replace
+
+    workflow, store = runtime["workflow"], runtime["store"]
+    old, new = "0x" + "2" * 40, "0x" + "1" * 40
+    erp = ErpBills(_bill("PINV-1", pay_to=old))
+    workflow.accounting = erp.connector(frappe_invoice_payee_field="pay_to")
+    first, _ = workflow.import_invoice("PINV-1", "first")
+    assert first.invoice_payee_address == old
+    store.update_invoice_record(replace(first, **changed), "TEST_SETUP", {})
+    erp.correct("PINV-1", "PINV-1-1", pay_to=new)
+
+    second, _ = workflow.import_invoice("PINV-1-1", "second")
+
+    assert second.purchase_invoice_id == "PINV-1-1"
+    assert second.invoice_payee_address == (new if expected == "new" else changed.get("invoice_payee_address", old))

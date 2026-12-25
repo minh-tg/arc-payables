@@ -1,6 +1,6 @@
 """Paying on Arc mainnet, against a local chain that carries mainnet's chain id (5042).
 
-The real PaymentGuard bytecode, both executors and the full workflow run here; nothing touches a
+The real PaymentVault bytecode, both executors and the full workflow run here; nothing touches a
 real network. The same tests pin the refusals that keep testnet and mainnet apart: a permit is
 signed for the configured network, and an executor refuses a node of the other one.
 """
@@ -46,7 +46,7 @@ def _chain(chain_id: int):
     running.__enter__()
     running.deploy_suite(EIP712PermitSigner(DEFAULT_POLICY_KEY).address)
     running.fund_native(running.wallet.address, 10**18)
-    running.mint(running.wallet.address, 5_000 * USDC_SCALE)
+    running.fund_payments(5_000 * USDC_SCALE)
     return running
 
 

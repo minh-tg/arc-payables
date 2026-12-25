@@ -7,6 +7,7 @@ import hmac
 import json
 import logging
 import re
+import sys
 import threading
 import time
 import uuid
@@ -15,7 +16,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Annotated, Any
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, status
+from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Query, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, PlainTextResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -26,10 +27,17 @@ from .attention import build_attention
 from .audit_log import list_payments, payment_report, verify_payment
 from .auth import MUTATIONS, OIDCAuth, mount_auth
 from .auth import fail as auth_fail
-from .circle_adapter import CircleNotificationKeys, CircleNotificationKeyUnavailable, verify_notification_signature
+from .circle_adapter import (
+    CircleAdapterError,
+    CircleNotificationKeys,
+    CircleNotificationKeyUnavailable,
+    verify_notification_signature,
+)
 from .deliberation import build_order_planner
 from .domain import InvoiceLine, InvoiceRecord, WorkflowState, usdc_to_units
+from .evm import contract_problem
 from .forecast import build_forecast
+from .local_payment import LocalPaymentError
 from .metrics import collect, render
 from .monitoring import rescreen_suppliers, supplier_risk_overview
 from .prioritisation import PaymentPrioritiser
@@ -44,6 +52,7 @@ ADDRESS_RE = re.compile(r"^0x[a-fA-F0-9]{40}$")
 HASH_RE = re.compile(r"^(?:0x)?[a-fA-F0-9]{64}$")
 
 webhook_log = logging.getLogger("arc_payables.webhook")
+logger = logging.getLogger("arc_payables.api")
 
 #: The only notification types this receiver acts on. An unrecognised type is recorded and ignored:
 #: a notification must never change local state because it was not understood.
@@ -193,11 +202,49 @@ class ApprovalInput(StrictModel):
     approved: bool
     note: str = Field(min_length=1, max_length=1000)
     acknowledged_checks: list[str] = Field(default_factory=list, max_length=30)
+    review_hash: str | None = Field(
+        default=None,
+        max_length=66,
+        description="`decision.review_hash` of the result you looked at. If the invoice, the supplier, the wallet or "
+        "the screening changed since, the answer is 409 `result_changed` and nothing is approved. Without it, the "
+        "approval counts for the newest result, whatever that is.",
+    )
+    evidence_hash: str | None = Field(
+        default=None,
+        max_length=66,
+        description="`decision.evidence_hash` of the result you looked at. Like `review_hash`, but a changed balance "
+        "counts too. Send it when you accept `cash_reserve`.",
+    )
+
+
+class PaymentInput(StrictModel):
+    review_hash: str | None = Field(
+        default=None,
+        max_length=66,
+        description="`decision.review_hash` of the result you looked at. If the amount, the supplier or the wallet "
+        "changed since, the answer is 409 `result_changed` and nothing is paid. Without it, the newest result is paid.",
+    )
+    evidence_hash: str | None = Field(
+        default=None,
+        max_length=66,
+        description="`decision.evidence_hash` of the result you looked at. Like `review_hash`, but a changed balance "
+        "counts too. For results from before `review_hash` existed.",
+    )
 
 
 class ReopenInput(StrictModel):
     reviewer: str | None = Field(default=None, min_length=1, max_length=120)
     note: str = Field(min_length=1, max_length=1000)
+
+
+class BookedByHandInput(StrictModel):
+    entry_id: str = Field(
+        min_length=1, max_length=140, pattern=r"\S", description="The number of the entry in the accounting system."
+    )
+
+
+class AllowPaymentsInput(StrictModel):
+    reviewer: str | None = Field(default=None, min_length=1, max_length=120)
 
 
 class RestoreDrillInput(StrictModel):
@@ -411,6 +458,19 @@ def create_app(
     async def workflow_error_handler(request: Request, exc: WorkflowError):
         return JSONResponse(status_code=exc.status_code, content={"error": {"code": exc.code, "message": str(exc)}})
 
+    @app.exception_handler(CircleAdapterError)
+    @app.exception_handler(LocalPaymentError)
+    async def payment_provider_error_handler(request: Request, exc: Exception):
+        # The provider's own words can name hosts and accounts, so they go to the log and not into the answer.
+        logger.warning("%s %s: the payment provider failed: %s", request.method, request.url.path, exc)
+        problem = contract_problem(exc)
+        message = (
+            f"Nothing can be paid: {problem}." if problem else "The payment provider could not be read. Try again."
+        )
+        return JSONResponse(
+            status_code=503, content={"error": {"code": "payment_provider_unavailable", "message": message}}
+        )
+
     @app.exception_handler(RequestValidationError)
     async def request_validation_handler(request: Request, exc: RequestValidationError):
         # Do not echo request bodies: invoice/OCR text is untrusted and may contain PII.
@@ -442,15 +502,7 @@ def create_app(
         """
         from . import explain as plain_words
 
-        return JSONResponse(
-            {
-                name.lower(): {
-                    code: {"plain": row["plain"], "action": row.get("action")}
-                    for code, row in getattr(plain_words, name).items()
-                }
-                for name in plain_words.PUBLISHED
-            }
-        )
+        return JSONResponse({name.lower(): getattr(plain_words, name) for name in plain_words.PUBLISHED})
 
     @app.get("/ready", tags=["health"])
     def ready() -> dict[str, Any]:
@@ -507,12 +559,14 @@ def create_app(
         """
         from .cases import add_case_summaries
 
-        result = add_case_summaries(workflow, build_attention(workflow))
-        simulated = settings.payment_provider == "mock"
-        for item in result.get("items", []):
-            for payment in item.get("detail", {}).get("payments", []):
-                payment["simulated"] = simulated
-        return result
+        return add_case_summaries(workflow, build_attention(workflow))
+
+    def signed_in(request: Request) -> dict[str, Any] | None:
+        """Who sent this request, for the history. A shared token names nobody."""
+        return request.state.identity.record() if oidc else None
+
+    def person(actor: dict[str, Any]) -> str:
+        return str((actor.get("reviewer_identity") or {}).get("subject") or actor["reviewer"])
 
     @app.get("/setup", tags=["health"], dependencies=[Depends(require_api_key)])
     def setup() -> dict[str, Any]:
@@ -549,17 +603,17 @@ def create_app(
             guard = limits() if limits else None
         except Exception:
             guard = None
-        can_pause = hasattr(workflow.payment_provider, "set_guard_paused")
-        if guard:
-            body["guard"] = {
-                "paused": bool(guard.get("paused", 0)),
-                "can_pause": can_pause,
-            }
-        elif can_pause:
-            body["guard"] = {
-                "paused": bool(getattr(workflow.payment_provider, "_guard_paused", False)),
-                "can_pause": True,
-            }
+        stop = store.payments_stop()
+        body["guard"] = {
+            "paused": stop is not None,
+            "contract_paused": bool(guard and guard.get("paused")),
+            "stopped_at": stop["stopped_at"] if stop else None,
+            "stopped_by": person(stop["stopped_by"]) if stop else None,
+            "start_agreed_by": [person(given) for given in stop["start_agreed_by"] if workflow.still_approver(given)]
+            if stop
+            else [],
+            "approvals_needed": workflow.approvals_to_allow_payments(),
+        }
         return body
 
     @app.post("/demo/start", tags=["console"], dependencies=[Depends(require_api_key)])
@@ -669,12 +723,13 @@ def create_app(
         "/invoices", status_code=status.HTTP_201_CREATED, tags=["invoices"], dependencies=[Depends(require_api_key)]
     )
     def create_invoice(
+        request: Request,
         body: InvoiceCreateInput,
         idempotency_key: Annotated[str, Header(alias="Idempotency-Key")],
     ) -> dict[str, Any]:
         key = validate_idempotency_key(idempotency_key)
         invoice = _domain_invoice(body)
-        created, is_new = workflow.create_invoice(invoice, key)
+        created, is_new = workflow.create_invoice(invoice, key, uploaded_by=signed_in(request))
         response = workflow.get_invoice(created.id)
         response["created"] = is_new
         return response
@@ -686,11 +741,16 @@ def create_app(
         dependencies=[Depends(require_api_key)],
     )
     def import_invoice(
+        request: Request,
         body: InvoiceImportInput,
         idempotency_key: Annotated[str, Header(alias="Idempotency-Key")],
     ) -> dict[str, Any]:
         key = validate_idempotency_key(idempotency_key)
         invoice, is_new = workflow.import_invoice(body.external_invoice_id, key)
+        actor = signed_in(request)
+        if actor:
+            # The path names no invoice, so require_api_key() could not record who asked.
+            store.record_identity_action(invoice.id, "import_invoice", actor)
         response = workflow.get_invoice(invoice.id)
         response["created"] = is_new
         return response
@@ -740,6 +800,7 @@ def create_app(
         dependencies=[Depends(require_api_key)],
     )
     def upload_invoice(
+        request: Request,
         body: InvoiceUploadInput,
         idempotency_key: Annotated[str, Header(alias="Idempotency-Key")],
     ) -> dict[str, Any]:
@@ -769,7 +830,7 @@ def create_app(
             untrusted_text=body.document_content,
         )
         invoice = _domain_invoice(create_body)
-        created, is_new = workflow.create_invoice(invoice, key)
+        created, is_new = workflow.create_invoice(invoice, key, uploaded_by=signed_in(request))
         response = workflow.get_invoice(created.id)
         response["created"] = is_new
         response["document_hash"] = doc_hash
@@ -826,9 +887,11 @@ def create_app(
         return workflow.reopen(invoice_id, record)
 
     @app.post("/invoices/{invoice_id}/payment", tags=["payments"], dependencies=[Depends(require_api_key)])
-    def submit_payment(request: Request, invoice_id: str) -> dict[str, Any]:
+    def submit_payment(request: Request, invoice_id: str, body: PaymentInput | None = None) -> dict[str, Any]:
         return workflow.submit_payment(
             invoice_id,
+            review_hash=body.review_hash if body else None,
+            evidence_hash=body.evidence_hash if body else None,
             authorization_identity=request.state.identity.record() if oidc else None,
             authorization_session_hash=request.state.session_hash if oidc else None,
             authorized_by=None if oidc else {"kind": settings.auth_mode},
@@ -844,6 +907,16 @@ def create_app(
     )
     def retry_erp_writeback(invoice_id: str) -> dict[str, Any]:
         return workflow.retry_erp_writeback(invoice_id)
+
+    @app.post(
+        "/invoices/{invoice_id}/payment/booked-by-hand", tags=["accounting"], dependencies=[Depends(require_api_key)]
+    )
+    def booked_by_hand(invoice_id: str, body: BookedByHandInput) -> dict[str, Any]:
+        """Say that you booked a payment by hand, for a payment the app must not book on the invoice's bill.
+
+        The app does not look the entry up. It books the network fee, if there is one.
+        """
+        return workflow.booked_by_hand(invoice_id, body.entry_id.strip())
 
     @app.get("/invoices/{invoice_id}/case", tags=["invoices"], dependencies=[Depends(require_api_key)])
     def invoice_case(invoice_id: str):
@@ -904,7 +977,7 @@ def create_app(
                 "epoch_days": round(guard.get("epoch_length", 0) / 86400, 2),
                 "epoch_seconds": guard.get("epoch_length", 0),
                 "epoch_spent": epoch_spent / 10**6,
-                "paused": bool(guard.get("paused", 0)),
+                "paused": bool(guard.get("paused", 0)) or store.payments_stop() is not None,
             }
         return body
 
@@ -931,25 +1004,34 @@ def create_app(
 
     @app.get("/payments", tags=["audit"], dependencies=[Depends(require_api_key)])
     def list_payments_endpoint(confirmation: str | None = None, ledger: str | None = None) -> dict[str, Any]:
-        """Every payment the agent authorized, newest first, with what became of each one.
+        """Every payment the agent authorized, with what became of each one. Open ones come first, then the failed
+        ones nobody has paid again, then the rest, newest first. `count` says how many there are, `shown` how many
+        of them are in `payments`.
 
         The settlement log. A payment that failed is in here too, with the reason, because a log
         that only records successes cannot answer the question an operator actually has.
         """
-        return list_payments(workflow, confirmation=confirmation, ledger=ledger)
+        return list_payments(workflow, confirmation=confirmation, ledger=ledger, open_first=True)
 
     @app.get("/payments/export", tags=["audit"], dependencies=[Depends(require_api_key)])
     def export_payments(confirmation: str | None = None, ledger: str | None = None) -> Response:
         """The settlement log as a CSV an accountant can open.
 
-        Same rows as GET /payments, flattened one per line. Amounts are plain decimals, the recipient
+        Every payment GET /payments counts, also the ones it leaves out of a long list, one per line. Amounts are plain decimals, the recipient
         and transaction hash are included for reconciliation against the chain, and the outcome
         column says in one word whether this payment succeeded. Read-only; it never invents a row.
+        A text a spreadsheet would run as a formula gets a leading apostrophe.
         """
         import csv
         import io
 
-        log = list_payments(workflow, confirmation=confirmation, ledger=ledger)
+        def text(value: str | None) -> str:
+            # Suppliers choose their invoice numbers. A plain number such as -123 is no formula.
+            value = value or ""
+            formula = value.startswith(("=", "+", "-", "@", "\t", "\r", "\n"))
+            return f"'{value}" if formula and not re.fullmatch(r"[+-][0-9]+([.,][0-9]+)?", value) else value
+
+        log = list_payments(workflow, confirmation=confirmation, ledger=ledger, limit=None)
         buffer = io.StringIO()
         writer = csv.writer(buffer)
         writer.writerow(
@@ -973,9 +1055,9 @@ def create_app(
             invoice = workflow.store.get_invoice(row["invoice_id"])
             writer.writerow(
                 [
-                    row["invoice_number"],
-                    row["supplier_id"],
-                    (invoice.purchase_invoice_id if invoice else ""),
+                    text(row["invoice_number"]),
+                    text(row["supplier_id"]),
+                    text(invoice.purchase_invoice_id if invoice else ""),
                     row["amount_usdc"],
                     row["recipient"] or "",
                     row["outcome"]["code"],
@@ -983,8 +1065,8 @@ def create_app(
                     row["erp_status"] or "",
                     row["fee_usdc"] or "",
                     row["transaction_hash"] or "",
-                    row["erp_entry_id"] or "",
-                    row["erp_fee_entry_id"] or "",
+                    text(row["erp_entry_id"]),
+                    text(row["erp_fee_entry_id"]),
                     # A replaced attempt repeats the invoice's amount; summing only live rows counts it once.
                     "replaced" if row.get("replaced") else "live",
                 ]
@@ -1034,6 +1116,20 @@ def create_app(
             return reconcile(store, settings).to_dict()
         except ReconciliationUnavailable as exc:
             raise HTTPException(status_code=503, detail={"code": "chain_unreadable", "message": str(exc)}) from exc
+
+    @app.get("/reconciliation/status", tags=["audit"], dependencies=[Depends(require_api_key)])
+    def reconciliation_status() -> dict[str, Any]:
+        """How far the payments on the blockchain were compared. Reads the database, not the blockchain."""
+        from .reconcile import unknown_payments
+        from .verify_arc import provider_view
+
+        guard = provider_view(settings).guard_address
+        history = store.contract_history(settings.network.chain_id, guard) if guard else None
+        return {
+            "compared_through": history["through_time"] if history else None,
+            "caught_up": bool(history and history["caught_up"]),
+            "unknown_payments": len(unknown_payments(store, settings)),
+        }
 
     @app.post("/webhooks/circle", tags=["webhooks"])
     async def circle_webhook(request: Request) -> JSONResponse:
@@ -1129,49 +1225,56 @@ def create_app(
         webhook_log.info("circle webhook %s %s", notification_id, outcome)
         return JSONResponse(status_code=200, content={"status": outcome})
 
+    def tell_someone(code: str, summary: str, detail: dict[str, Any]) -> None:
+        """Send one alert now. The worker repeats it, but only while payments are stopped, and only if it runs."""
+        from .alerting import WARNING, Alert, WebhookSink, log_alerts
+
+        alert = Alert(code, WARNING, summary, detail)
+        log_alerts([alert])
+        if settings.alert_webhook_url and WebhookSink(
+            settings.alert_webhook_url, min_interval_seconds=0, timeout=10.0
+        ).send([alert]):
+            print(f"alert {code} could not be delivered", file=sys.stderr, flush=True)
+
     @app.post("/guard/pause", tags=["operations"], dependencies=[Depends(require_api_key)])
-    def pause_guard() -> dict[str, Any]:
-        """Emergency stop: pause the payment guard contract to halt all settlements immediately."""
-        setter = getattr(workflow.payment_provider, "set_guard_paused", None)
-        if setter is None:
-            raise HTTPException(
-                status_code=501,
-                detail={
-                    "code": "guard_pause_unsupported",
-                    "message": "Payments cannot be stopped or allowed from here with this payment provider.",
-                },
-            )
-        try:
-            tx = setter(True)
-            return {"ok": True, "paused": True, "transaction": tx if isinstance(tx, str) else None}
-        except Exception as exc:
-            raise HTTPException(status_code=500, detail={"code": "guard_pause_failed", "message": str(exc)}) from exc
+    def pause_guard(request: Request, background: BackgroundTasks) -> dict[str, Any]:
+        """Stop all payments, with every payment provider. Payments that already started can still go through."""
+        actor: dict[str, Any] = {"reviewer": "shared key"}
+        if oidc is not None:
+            actor = {"reviewer": request.state.identity.id, "reviewer_identity": request.state.identity.record()}
+        started = workflow.stop_payments(actor)
+        background.add_task(tell_someone, "payments_stopped", "all payments were stopped", {"already_started": started})
+        return {"ok": True, "paused": True, "already_started": started}
 
     @app.post("/guard/unpause", tags=["operations"], dependencies=[Depends(require_api_key)])
-    def unpause_guard() -> dict[str, Any]:
-        """Resume settlements through the payment guard contract."""
-        setter = getattr(workflow.payment_provider, "set_guard_paused", None)
-        if setter is None:
-            raise HTTPException(
-                status_code=501,
-                detail={
-                    "code": "guard_pause_unsupported",
-                    "message": "Payments cannot be stopped or allowed from here with this payment provider.",
-                },
-            )
-        try:
-            tx = setter(False)
-            return {"ok": True, "paused": False, "transaction": tx if isinstance(tx, str) else None}
-        except Exception as exc:
-            raise HTTPException(status_code=500, detail={"code": "guard_unpause_failed", "message": str(exc)}) from exc
+    def unpause_guard(
+        request: Request,
+        background: BackgroundTasks,
+        body: AllowPaymentsInput | None = None,
+        x_approval_token: Annotated[str | None, Header(alias="X-Approval-Token")] = None,
+    ) -> dict[str, Any]:
+        """Allow payments again. It takes an approver, or two different ones with the second approver rule on."""
+        named = body.reviewer if body else None
+        if oidc is not None or settings.approval_token:
+            require_human_approval_token(request, x_approval_token)
+            named = reviewer(request, named)
+        elif workflow.approvals_to_allow_payments() > 1:
+            named = reviewer(request, named)
+        actor: dict[str, Any] = {"reviewer": named or "shared key"}
+        if oidc is not None:
+            actor["reviewer_identity"] = request.state.identity.record()
+        if workflow.allow_payments(actor) is not None:
+            return {"ok": True, "paused": True, "waiting_for_second_person": True}
+        background.add_task(tell_someone, "payments_allowed", "payments are allowed again", {})
+        return {"ok": True, "paused": False}
 
     @app.get("/backups", tags=["operations"], dependencies=[Depends(require_api_key)])
     def list_backup_files() -> dict[str, Any]:
         """Backups held on this host, newest first. A file without a manifest is shown as incomplete."""
-        from .backup import list_backups
+        from .backup import backup_status, list_backups
 
         rows = list_backups(settings.backup_directory)
-        return {"backups": rows, "count": len(rows)}
+        return {"backups": rows, "count": len(rows), "status": backup_status(settings, store.in_use_since())}
 
     @app.post(
         "/backups", status_code=status.HTTP_201_CREATED, tags=["operations"], dependencies=[Depends(require_api_key)]
@@ -1185,7 +1288,12 @@ def create_app(
         from .backup import BackupError, create_backup, data_reaches
 
         try:
-            result = create_backup(settings.database_path, settings.backup_directory, keep=settings.backup_keep)
+            result = create_backup(
+                settings.database_path,
+                settings.backup_directory,
+                keep=settings.backup_keep,
+                keep_days=settings.backup_keep_days,
+            )
         except BackupError as exc:
             raise HTTPException(status_code=409, detail={"code": "backup_failed", "message": str(exc)}) from exc
         manifest = result.manifest
@@ -1243,8 +1351,8 @@ def create_app(
     def sync_receivables() -> dict[str, Any]:
         """Read open Sales Invoices from the accounting system and record them as expected inflows.
 
-        Re-running this replaces a row by its external id, so it never double counts. Nothing here
-        authorizes or moves anything.
+        Re-running this replaces a row by its external id, so it never double counts, and drops open rows
+        that are no longer reported. Nothing here authorizes or moves anything.
         """
         try:
             receivables = accounting.list_receivables()
@@ -1268,6 +1376,8 @@ def create_app(
                     "source": receivable.source,
                 }
             )
+        if getattr(accounting, "configured", True):
+            store.drop_open_receivables_except([receivable.external_id for receivable in receivables])
         return {"recorded": len(receivables)}
 
     @app.post("/receivables/{external_id}/collect", tags=["planning"], dependencies=[Depends(require_api_key)])
@@ -1314,8 +1424,7 @@ def create_app(
         )
         failures = WebhookSink(url, min_interval_seconds=0, timeout=10.0).send([alert])
         if failures:
-            reason = str(failures[0].get("error", "unknown error")).replace(url, host)
-            return {"delivered": False, "destination": host, "error": reason}
+            return {"delivered": False, "destination": host, "error": failures[0].get("error", "unknown error")}
         return {"delivered": True, "destination": host}
 
     return app

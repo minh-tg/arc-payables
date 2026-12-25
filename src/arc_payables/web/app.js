@@ -137,9 +137,8 @@ function uuid4() {
 
 export class ApiError extends Error {
   constructor(status, detail) {
-    const code = detail && detail.code ? detail.code : `HTTP ${status}`;
-    const message = detail && detail.message ? detail.message : JSON.stringify(detail);
-    super(`${code}: ${message}`);
+    // The code stays in `detail` for the program. A person reads the sentence.
+    super(detail && detail.message ? String(detail.message) : `HTTP ${status}: ${JSON.stringify(detail)}`);
     this.status = status;
     this.detail = detail;
   }
@@ -489,6 +488,7 @@ const HUMAN_TERMS = {
   PAYMENT_CONFIRMED: 'Payment confirmed',
   ERP_WRITEBACK_CLAIMED: 'Booking started',
   ERP_WRITEBACK_RECORDED: 'Booked',
+  ERP_BOOKED_BY_HAND: 'Booked by hand',
   EVALUATED: 'Checked',
 
   // Case history
@@ -514,6 +514,8 @@ const HUMAN_TERMS = {
   missing_receipt: 'Goods receipt',
   settlement_currency: 'Currency',
   amount_limit: 'Automatic limit',
+  supplier_week_limit: 'Limit per supplier and week',
+  day_limit: 'Limit per day',
   cash_reserve: 'Reserve',
   treasury_fresh: 'Balance',
   address_screening: 'Supplier screening',
@@ -534,13 +536,32 @@ const HUMAN_TERMS = {
   invoice_failed: 'Payment failed',
   audit_chain_broken: 'Problem in the history',
   treasury_unreadable: 'Balance could not be read',
-  guard_paused: 'Payments are paused',
+  payments_stopped: 'Payments are stopped',
+  unknown_payments: 'Payments this app does not know',
+  range_truncated: 'Not everything read yet',
+  backup_overdue: 'No recent backup',
+  wallet_gas_low: 'Little money left for gas',
+  wrong_contract: 'Wrong payment contract',
+  guard_paused: 'Payment contract is paused',
+  above_contract_limit: 'Above the payment contract\'s limits',
+  contract_budget_used: 'More than the payment contract still allows in this period',
+  pending_settlement: 'An earlier payment is still open',
+  replan_limit_reached: 'Too much changed during this run',
+  // Why the automation made a new pay plan. The codes are in worker.py.
+  candidate_no_longer_payable: 'The invoice can no longer be paid',
+  no_payable_candidates: 'No invoice to pay',
+  action_budget_exhausted: 'The rest waits for the next run',
+  planning_inputs_changed: 'Something changed during planning',
+  prepayment_evidence_changed: 'Something changed just before paying',
+  replan_before_next_payment: 'A new plan is made after every payment',
+  execution_or_recording_failed: 'Paying or saving went wrong',
   screenings_due: 'Supplier screening due',
   worker_failing: 'Automation is failing',
   reserve_breached: 'Balance below the reserve',
   worker_never_ran: 'Automation has not started',
   settlements_unconfirmed: 'Payments without confirmation',
   payments_not_in_ledger: 'Paid, not booked yet',
+  payments_to_book_by_hand: 'Paid, to book by hand',
   exception_case: 'Invoice on hold',
 
   // Settlement outcomes
@@ -555,6 +576,7 @@ const HUMAN_TERMS = {
   writeback: 'Book payments',
   intake: 'Import invoices',
   autopay: 'Pay invoices',
+  cases: 'Recheck invoices on hold',
   rescreen: 'Screen suppliers',
   observe: 'Read the balance',
 
@@ -754,9 +776,10 @@ const explanationsReady = fetch('/explanations.json')
   })
   .catch(() => {});
 
-export function explain(kind, code) {
+export function explain(kind, code, simulated = false) {
   const entry = (explanations && explanations[kind] && explanations[kind][code]) || null;
-  return entry && entry.plain ? entry.plain : '';
+  if (!entry || !entry.plain) return '';
+  return simulated && entry.simulated ? `${entry.plain} ${entry.simulated}` : entry.plain;
 }
 
 export function explainAction(kind, code) {
@@ -767,8 +790,8 @@ export function explainAction(kind, code) {
 // The service's plain words for one code, shown always rather than only while the explanations are
 // on. Reading a screen should not require decoding NEEDS_RECONCILIATION first, whether or not the
 // reader is new here, so this is part of the console rather than part of the guided layer.
-export function plainWords(kind, code) {
-  const text = explain(kind, code);
+export function plainWords(kind, code, simulated = false) {
+  const text = explain(kind, code, simulated);
   return text ? h('div', { class: 'muted' }, text) : null;
 }
 
@@ -792,6 +815,25 @@ export function humanizeCode(code) {
   const words = code.replace(/[_-]+/g, ' ').trim();
   const isCode = /[_-]/.test(code) || !/\s/.test(code);
   return words.charAt(0).toUpperCase() + (isCode ? words.slice(1).toLowerCase() : words.slice(1));
+}
+
+// What became of a saved pay plan, for the pages that list them.
+const PLAN_RESULTS = {
+  recorded: ['Result unknown', 'warn'], executed: ['Tried to pay', ''],
+  invalidated: ['Planned again', 'warn'], deferred: ['Postponed', 'warn'],
+  failed: ['Stopped by an error', 'bad'], empty: ['Nothing to pay', ''],
+};
+
+export function planResult(status, reason) {
+  const [label, tone] = PLAN_RESULTS[status] || [humanizeCode(status) || 'Result unknown', ''];
+  // These two always come with the same reason, and it adds nothing to the label.
+  const why = ['executed', 'empty'].includes(status) ? '' : humanizeCode(reason);
+  return { label, tone, why };
+}
+
+/** Who put the invoices in order. */
+export function orderedBy(name) {
+  return { heuristics: 'Fixed rules', planner: 'Language model' }[name] || humanizeCode(name);
 }
 
 const views = new Map();

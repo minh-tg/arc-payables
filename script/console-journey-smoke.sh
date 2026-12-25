@@ -52,7 +52,7 @@ browser wait 'button[data-action=review-payment]'
 # Metadata failure must not create a dialog or a payment.
 check "window.originalFetch=window.fetch; window.fetch=async(path,options)=>path==='/setup'?new Response('{}',{status:200}):window.originalFetch(path,options);"
 browser click 'button[data-action=review-payment]'
-browser wait --text 'environment_unknown'
+browser wait --text 'Could not tell whether payments are real or simulated'
 check "if(document.querySelector('dialog')) throw Error('Unknown mode offered confirmation'); window.fetch=window.originalFetch;"
 assert_no_payment
 # M06/M07/M13: keyboard review, focus visibility, Escape and the visible Cancel control.
@@ -78,7 +78,7 @@ browser press Enter
 browser wait 'dialog[open]'
 browser click 'button[data-action=confirm-payment]'
 browser wait --text 'Paid and booked'
-check "const summary=document.querySelector('.invoice-summary')?.textContent.toLowerCase(); if(!summary?.includes('mock mode')||!summary.includes('simulated')||summary.includes('paid on chain')) throw Error('Mock result copy implies a real on-chain payment');"
+check "const summary=document.querySelector('.invoice-summary')?.textContent.toLowerCase(); if(!summary?.includes('the payment was simulated, so no money moved')||summary.includes('paid on chain')) throw Error('Mock result copy implies a real on-chain payment');"
 curl -fsS "http://127.0.0.1:$PORT/payments" | python3 -c 'import json,sys; assert json.load(sys.stdin)["count"] == 1'
 check "const detail=await(await fetch('/invoices/demo-invoice-legitimate')).json(); if(detail.state!=='ERP_RECORDED') throw Error('Ledger state not recorded');"
 check "if(document.querySelector('[data-action=review-payment]')) throw Error('Duplicate payment control'); if(!document.querySelector('main').textContent.includes('Booking entry')) throw Error('Ledger entries missing');"

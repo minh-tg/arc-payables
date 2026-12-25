@@ -1,14 +1,14 @@
 # Managed policy signing and key recovery
 
 The policy signer is the one key that turns a decision into an authorization. It is separate from
-the payer: `PaymentGuard` executes only a transfer described by a permit this key signed, and the
-guard's `policySigner` is immutable. This PR moves that key from the environment onto a PKCS#11
-token and documents key rotation, compromise recovery and historical audit verification.
+the payer: `PaymentVault` executes only a transfer described by a permit this key signed, and the
+contract's `policySigner` is immutable. This page covers keeping that key on a PKCS#11 token instead of in
+the environment, changing the key, recovering from a stolen one, and checking the old audit history.
 
-It does **not** make the deployment production-ready. Arc Testnet enforcement, USDC-only settlement
-and every existing contract limit are unchanged. Independent security review, real-HSM exercises,
-production settlement assurance, restore drills and validated accounting/screening remain separate
-release gates. No live payment was executed while building this.
+A key on a token does **not** make a deployment production-ready, and it changes neither the network nor the
+contract's limits. Arc Testnet is the default. Mainnet has to be switched on separately, see
+[Running on Arc mainnet](mainnet.md). An independent security review, a test with a real HSM, production settlement
+assurance, restore drills and validated accounting and screening are still open.
 
 ## Two backends, one boundary
 
@@ -102,8 +102,8 @@ never need to open the token.
 by the factory outright. It exists to make "this is not a real HSM" explicit rather than implicit.
 
 `ENVIRONMENT=production` refuses `SIGNER_BACKEND=env` and requires `PERMIT_SIGNING_ADDRESS`. That is
-a configuration rule, not a claim of production readiness: the other production gates below still
-apply, and nothing here enables mainnet.
+a configuration rule, not a claim of production readiness: the other production gates still apply. It does
+not choose the network either. `ARC_NETWORK=mainnet` does that, with [its own conditions](mainnet.md).
 
 The same key signs the audit history. Set it before the first invoice: entries written without a key
 stay unsigned, and `GET /audit/verify` fails on them with `signature_is_missing` once a key is
@@ -113,14 +113,15 @@ never continued without a key: the service refuses to start.
 ## Rotation and compromise recovery
 
 `policySigner` is immutable in the guard, so **rotating the policy key requires deploying a new
-guard** with the new signer and moving the treasury/budget to it. Application-side, rotation is:
+contract** with the new signer. The treasurer key then moves the money there. Application-side, rotation is:
 
 1. Stop the worker. Rotation is a maintenance action, never a hot swap while payments may be in
-   flight. Pause the old guard if that is the agreed control.
+   flight. Pause the old contract if that is the agreed control.
 2. Generate the new key on the HSM. Required attributes: `CKA_SIGN=true`, `CKA_SENSITIVE=true`,
    `CKA_EXTRACTABLE=false`, curve secp256k1. Keep a token backup/restore procedure for the HSM
    itself; that is HSM-vendor work, not application work.
-3. Deploy the new guard bound to the new signer, with an explicit budget.
+3. Deploy the new contract bound to the new signer and change to it as described in
+   [docs/operations.md](operations.md#changing-to-another-payment-contract).
 4. Set `PKCS11_KEY_LABEL`/`PKCS11_KEY_ID_HEX` to the new key and `PERMIT_SIGNING_ADDRESS` to its
    address. Move the previous address into `PERMIT_SIGNING_RETIRED_ADDRESSES`.
 5. Restart the API and worker with the same configuration and restart the worker's automatic
@@ -138,8 +139,8 @@ explicitly retired.
 
 **Compromise recovery is different in kind.** If the policy key itself is believed compromised:
 
-* Treat any permit the key could have signed as suspect. Rotate the guard immediately; do not wait
-  for a maintenance window.
+* Treat any permit the key could have signed as suspect. Pause the contract, withdraw the money with the
+  treasurer key and deploy a new one. Do not wait for a maintenance window.
 * Do **not** add the compromised address to `PERMIT_SIGNING_RETIRED_ADDRESSES`. Retiring an address
   means "I still trust what this key signed"; a compromised key must not be trusted, so its entries
   are expected to fail verification and the operator must record that history as untrusted rather

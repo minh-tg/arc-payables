@@ -12,8 +12,10 @@ services:
       - ../../.secret
     environment:
       DATABASE_PATH: /app/data/arc_payables.sqlite3
+      BACKUP_DIRECTORY: /app/backups
     volumes:
       - arc-payables-data:/app/data
+      - arc-payables-backups:/app/backups
     ports:
       - "127.0.0.1:8000:8000"
     healthcheck:
@@ -36,8 +38,10 @@ services:
       - ../../.secret
     environment:
       DATABASE_PATH: /app/data/arc_payables.sqlite3
+      BACKUP_DIRECTORY: /app/backups
     volumes:
       - arc-payables-data:/app/data
+      - arc-payables-backups:/app/backups
     depends_on:
       api:
         condition: service_healthy
@@ -48,5 +52,27 @@ services:
       retries: 3
       start_period: 60s
 
+  # A verified copy every 15 minutes. It gets no keys and no network, because it needs neither.
+  backup:
+    image: localhost/arc-payables:local
+    command:
+      - arc-payables-backup
+      - --destination=/app/backups
+      - --every-minutes=15
+      - --keep=48
+      - --keep-days=14
+    restart: unless-stopped
+    init: true
+    network_mode: none
+    environment:
+      DATABASE_PATH: /app/data/arc_payables.sqlite3
+    volumes:
+      - arc-payables-data:/app/data
+      - arc-payables-backups:/app/backups
+    depends_on:
+      api:
+        condition: service_healthy
+
 volumes:
   arc-payables-data:
+  arc-payables-backups:

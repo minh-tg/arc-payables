@@ -12,15 +12,19 @@ from datetime import date
 from decimal import Decimal
 from pathlib import Path
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 
+from arc_payables import receivables_cli
+from arc_payables.alerting import WebhookSink
 from arc_payables.api import create_app
 from arc_payables.auth import MUTATIONS
 from arc_payables.ports import Receivable
 from arc_payables.seed import seed_demo
 from arc_payables.settings import Settings
 from arc_payables.store import SQLiteEvidenceStore
+from arc_payables.worker import run_pass
 
 WEB_DIR = Path(__file__).resolve().parents[1] / "src" / "arc_payables" / "web"
 KEY = {"X-API-Key": "ops-key"}
@@ -103,7 +107,11 @@ def test_reconciliation_reports_a_mock_deployment_as_nothing_to_compare(tmp_path
 
 def test_a_backup_is_listed_complete_and_restores_without_exposing_paths(tmp_path):
     client, _ = _app(tmp_path)
-    assert client.get("/backups", headers=KEY).json() == {"backups": [], "count": 0}
+    assert client.get("/backups", headers=KEY).json() == {
+        "backups": [],
+        "count": 0,
+        "status": {"newest_at": None, "age_seconds": None, "overdue": False},
+    }
 
     created = client.post("/backups", headers=KEY)
     assert created.status_code == 201
@@ -184,6 +192,34 @@ def test_receivables_sync_is_idempotent_and_collection_stops_counting_them(tmp_p
     assert client.post("/receivables/SINV-1/collect", headers=KEY).status_code == 404
 
 
+@pytest.mark.parametrize("load", ["api", "command"])
+def test_loading_again_removes_invoices_that_are_no_longer_reported(tmp_path, monkeypatch, load):
+    """They were paid meanwhile, or belong to another company that an older version still loaded."""
+    client, app = _app(tmp_path)
+    accounting, store = app.state.workflow.accounting, app.state.store
+    invoices = [_receivable(f"SINV-{number}", 1_000_000, date(2026, 10, 20)) for number in (1, 2, 3)]
+    monkeypatch.setattr(accounting, "list_receivables", lambda: invoices)
+    client.post("/receivables/sync", headers=KEY)
+    client.post("/receivables/SINV-3/collect", headers=KEY)
+    invoices[:] = invoices[:1]
+    if load == "api":
+        client.post("/receivables/sync", headers=KEY)
+    else:
+        monkeypatch.setattr(receivables_cli, "create_app", lambda settings: app)
+        monkeypatch.setattr("sys.argv", ["arc-payables-receivables"])
+        with pytest.raises(SystemExit):
+            receivables_cli.main()
+    assert [row["external_id"] for row in store.list_open_receivables()] == ["SINV-1"]
+    # One marked as received by hand is history and stays.
+    with store._connect() as connection:
+        assert connection.execute("SELECT COUNT(*) FROM receivables").fetchone()[0] == 2
+    # A connector that is not set up yet reports nothing, which says nothing about the invoices.
+    invoices.clear()
+    monkeypatch.setattr(accounting, "configured", False, raising=False)
+    client.post("/receivables/sync", headers=KEY)
+    assert len(store.list_open_receivables()) == 1
+
+
 def test_an_unreadable_accounting_system_records_nothing(tmp_path, monkeypatch):
     client, app = _app(tmp_path)
 
@@ -218,17 +254,32 @@ def test_a_delivered_test_alert_names_only_the_host_of_its_destination(tmp_path,
     assert "secret-token" not in response.text
 
 
-def test_a_failed_test_alert_reports_the_failure_without_the_credential(tmp_path, monkeypatch):
-    client, _ = _app(tmp_path, alert_webhook_url=WEBHOOK)
-    monkeypatch.setattr(
-        "arc_payables.alerting.WebhookSink.send",
-        lambda self, alerts: [{"error": f"HTTP 500 from {WEBHOOK}"}],
-    )
+def _webhook_answers_404(monkeypatch):
+    monkeypatch.setattr(httpx, "post", lambda url, **_: httpx.Response(404, request=httpx.Request("POST", url)))
+
+
+# httpx drops the default port from the address, so its error names one that is spelled differently.
+@pytest.mark.parametrize("webhook", [WEBHOOK, WEBHOOK.replace(".test/", ".test:443/")])
+def test_a_failed_test_alert_reports_the_failure_without_the_credential(tmp_path, monkeypatch, webhook):
+    client, _ = _app(tmp_path, alert_webhook_url=webhook)
+    _webhook_answers_404(monkeypatch)
     response = client.post("/alerts/test", headers=KEY)
-    body = response.json()
-    assert body["delivered"] is False
-    assert body["destination"] == "hooks.example.test"
-    assert "error" in body and "secret-token" not in response.text
+    assert response.json() == {
+        "delivered": False,
+        "destination": "hooks.example.test",
+        "error": "HTTPStatusError: HTTP 404",
+    }
+
+
+def test_a_failed_alert_of_the_worker_does_not_show_the_credential_to_readers(tmp_path, monkeypatch):
+    client, app = _app(tmp_path)
+    _webhook_answers_404(monkeypatch)
+    app.state.workflow.stop_payments({"reviewer": "Dana"})
+    run_pass(app.state.workflow, alerts_sink=WebhookSink(WEBHOOK))
+    response = client.get("/worker/status", headers=KEY)
+    assert {"code": "payments_stopped", "error": "HTTPStatusError: HTTP 404"} in response.json()["alert_delivery"]
+    assert "secret-token" not in response.text
+    assert b"secret-token" not in (tmp_path / "ops.sqlite3").read_bytes()
 
 
 # --------------------------------------------------------------------------------------
@@ -269,8 +320,6 @@ def test_guard_pause_and_unpause_controls(tmp_path):
         "sync_receivables",
         "collect_receivable",
         "send_test_alert",
-        "pause_guard",
-        "unpause_guard",
     ],
 )
 def test_each_new_action_requires_the_operations_role(route):

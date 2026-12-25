@@ -1,7 +1,7 @@
 """End-to-end Circle/Arc path with no credentials.
 
 These tests exercise the real ``CircleDeveloperControlledWalletProvider``, the real
-``PaymentGuard`` bytecode and a real EVM (anvil, chain id 5042002) through the full AP
+``PaymentVault`` bytecode and a real EVM (anvil, chain id 5042002) through the full AP
 workflow. Nothing here touches Circle, Arc Testnet, or any real funds.
 """
 
@@ -25,7 +25,6 @@ from arc_payables.domain import (
     PaymentStatus,
     WorkflowState,
 )
-from arc_payables.evm import encode_approve
 from arc_payables.fake_circle import (
     DEFAULT_ENTITY_SECRET,
     DEFAULT_POLICY_KEY,
@@ -38,7 +37,7 @@ from arc_payables.mock_adapters import MockAccountingConnector
 from arc_payables.policy import DeterministicPolicy
 from arc_payables.security import EIP712PermitSigner
 from arc_payables.seed import seed_demo
-from arc_payables.service import APWorkflow
+from arc_payables.service import APWorkflow, WorkflowError
 from arc_payables.settings import Settings
 from arc_payables.store import SQLiteEvidenceStore
 
@@ -55,7 +54,7 @@ def chain():
     with AnvilChain() as running:
         running.deploy_suite(EIP712PermitSigner(DEFAULT_POLICY_KEY).address)
         running.fund_native(running.wallet.address, 10**18)
-        running.mint(running.wallet.address, 5_000 * USDC_SCALE)
+        running.fund_payments(5_000 * USDC_SCALE)
         yield running
 
 
@@ -68,12 +67,7 @@ def circle(chain):
         api.stop()
         if chain.token_address:
             # Keep each test's balance predictable.
-            chain.mint(chain.wallet.address, 5_000 * USDC_SCALE)
-            # An attempt that stopped halfway leaves its allowance, and the next payment would skip that step.
-            reset = chain.send(
-                to=chain.token_address, data=encode_approve(chain.guard_address, 0), private_key=chain.wallet.key
-            )
-            chain.wait_receipt(reset)
+            chain.fund_payments(5_000 * USDC_SCALE)
 
 
 class _RefundableError(Exception):
@@ -130,7 +124,7 @@ def _workflow(tmp: Path, chain, api, *, failure_injection=False, **overrides):
 def test_adapter_reads_balance_and_verifies_the_guard_and_wallet(chain, circle):
     provider = _provider(chain, circle)
     snapshot = provider.get_balance()
-    assert snapshot.balance_units == chain.erc20_balance(chain.wallet.address)
+    assert snapshot.balance_units == chain.erc20_balance(chain.guard_address) > 0
     assert provider._wallet_verified is True
     # Guard verification reads policySigner() and paymentToken() and compares both onsite.
     provider._verify_guard()
@@ -179,7 +173,7 @@ def test_entity_secret_is_encrypted_with_rsa_oaep_per_request(chain, circle):
 
 def test_payment_executes_through_the_real_guard_and_settles_the_supplier(tmp_path, chain, circle):
     settings, store, provider, workflow, invoice_id, _ = _workflow(tmp_path, chain, api=circle)
-    start_wallet = chain.erc20_balance(chain.wallet.address)
+    start_contract = chain.erc20_balance(chain.guard_address)
     start_supplier = chain.erc20_balance(SUPPLIER)
 
     assert workflow.evaluate(invoice_id)["decision"]["action"] == "PAY_NOW"
@@ -188,14 +182,12 @@ def test_payment_executes_through_the_real_guard_and_settles_the_supplier(tmp_pa
     assert result["state"] == WorkflowState.ERP_RECORDED.value
     payment = result["payment"]
     assert payment["confirmation_status"] == "CONFIRMED"
-    # Settling took two Circle operations - the exact allowance and the guarded call - and Circle
-    # charges for each. The booked fee is the total cost we absorbed, not only the last operation.
-    assert payment["fee_units"] == 2 * circle.state.fee_units
-    assert payment["fee_breakdown"] == {"approve": circle.state.fee_units, "guard": circle.state.fee_units}
+    assert payment["fee_units"] == circle.state.fee_units
+    assert payment["fee_breakdown"] == {"guard": circle.state.fee_units}
 
     # The supplier received exactly the authorized amount; we paid the fee on top of it.
     assert chain.erc20_balance(SUPPLIER) - start_supplier == 250 * USDC_SCALE
-    assert start_wallet - chain.erc20_balance(chain.wallet.address) == 250 * USDC_SCALE
+    assert start_contract - chain.erc20_balance(chain.guard_address) == 250 * USDC_SCALE
 
     stored = store.get_payment(invoice_id)
     assert stored["permit"]["recipient"] == SUPPLIER
@@ -205,9 +197,37 @@ def test_payment_executes_through_the_real_guard_and_settles_the_supplier(tmp_pa
     # Replay protection consumed the payment id on chain.
     assert chain.guard_used(stored["permit"]["payment_id"]) is True
 
-    # Two contract executions: the exact allowance, then the guard call.
-    assert len(circle.state.submitted_calls) == 2
-    assert chain.erc20_allowance(chain.wallet.address, chain.guard_address) == 0
+    # One contract call, and the wallet itself never held or approved anything.
+    assert len(circle.state.submitted_calls) == 1
+    assert chain.erc20_balance(chain.wallet.address) == 0
+
+
+def test_a_stop_reaches_circle_before_the_money_moves(tmp_path, chain, circle, monkeypatch):
+    """Someone stops payments during the last checks. The payment itself is never requested."""
+    _, store, provider, workflow, invoice_id, _ = _workflow(tmp_path, chain, api=circle)
+    before = chain.erc20_balance(SUPPLIER)
+    was_used = provider._guard_used
+
+    def stop_then_ask(*asked):
+        workflow.stop_payments({"reviewer": "Dana"})
+        return was_used(*asked)
+
+    workflow.evaluate(invoice_id)
+    monkeypatch.setattr(provider, "_guard_used", stop_then_ask)
+    held = workflow.submit_payment(invoice_id)
+    monkeypatch.setattr(provider, "_guard_used", was_used)
+    payment = store.get_payment(invoice_id)
+    assert (held["state"], payment["withheld_reason"]) == ("NEEDS_RECONCILIATION", "WITHHELD_STOPPED")
+    workflow.reconcile_payment(invoice_id)
+    assert circle.state.submitted_calls == []
+    assert chain.erc20_balance(SUPPLIER) == before
+    assert chain.guard_used(payment["permit"]["payment_id"]) is False
+
+    workflow.allow_payments({"reviewer": "Dana"})
+    paid = workflow.reconcile_payment(invoice_id)
+    assert paid["state"] == WorkflowState.ERP_RECORDED.value
+    assert chain.erc20_balance(SUPPLIER) - before == 250 * USDC_SCALE
+    assert paid["payment"]["fee_breakdown"] == {"guard": circle.state.fee_units}
 
 
 def test_repeat_payment_request_does_not_pay_twice(tmp_path, chain, circle):
@@ -276,13 +296,10 @@ def test_insufficient_balance_fails_without_submitting(tmp_path, chain, circle):
         "permit": permit.to_dict(),
         "signature": signer.sign(permit),
         "idempotency_key": str(uuid.uuid4()),
-        "approve_reset_idempotency_key": str(uuid.uuid4()),
-        "approve_idempotency_key": str(uuid.uuid4()),
         "payment_idempotency_key": str(uuid.uuid4()),
     }
 
-    balance = chain.erc20_balance(chain.wallet.address)
-    chain.transfer("0x00000000000000000000000000000000000000ff", balance)
+    chain.withdraw(chain.erc20_balance(chain.guard_address))
     try:
         result = provider.submit_authorized(payment)
         assert result.status == PaymentStatus.FAILED
@@ -291,10 +308,10 @@ def test_insufficient_balance_fails_without_submitting(tmp_path, chain, circle):
         assert circle.state.submitted_calls == []
         assert chain.guard_used(permit.payment_id) is False
     finally:
-        chain.mint(chain.wallet.address, 5_000 * USDC_SCALE)
+        chain.fund_payments(5_000 * USDC_SCALE)
 
 
-def test_on_chain_budget_cannot_be_exceeded_by_the_backend(tmp_path):
+def test_on_chain_budget_cannot_be_exceeded_by_the_backend(tmp_path, monkeypatch):
     """The backend's own policy allows this payment; the contract's budget refuses it.
 
     The invoice is 250 USDC and the policy's automatic limit is 1,000 USDC, so nothing in
@@ -311,7 +328,7 @@ def test_on_chain_budget_cannot_be_exceeded_by_the_backend(tmp_path):
             epoch_length=SINGLE_EPOCH_LENGTH,
         )
         bounded.fund_native(bounded.wallet.address, 10**18)
-        bounded.mint(bounded.wallet.address, 5_000 * USDC_SCALE)
+        bounded.fund_payments(5_000 * USDC_SCALE)
         api = FakeCircleApi(bounded, FakeCircleState()).start()
         try:
             settings, store, provider, workflow, invoice_id, _ = _workflow(tmp_path, bounded, api)
@@ -319,9 +336,15 @@ def test_on_chain_budget_cannot_be_exceeded_by_the_backend(tmp_path):
             assert evaluated["state"] == WorkflowState.ELIGIBLE.value
             assert settings.max_invoice_usdc == Decimal("1000")
 
-            result = workflow.submit_payment(invoice_id)
+            with pytest.raises(WorkflowError) as refused:
+                workflow.submit_payment(invoice_id)
+            assert refused.value.code == "above_contract_limit"
+            assert store.get_payment(invoice_id) is None, "nothing is authorized, so nothing has to be retried"
 
-            # The on-chain cap wins: refused, unpaid, and the budget is untouched.
+            # A backend that doesn't ask first: the on-chain cap wins, unpaid, and the budget is untouched.
+            monkeypatch.setattr(provider, "contract_refusal", lambda _recipient, _units, _seen: None)
+            monkeypatch.setattr(provider, "guard_precondition_failure", lambda _permit: None)
+            result = workflow.submit_payment(invoice_id)
             assert result["state"] == WorkflowState.FAILED.value
             assert result["payment"]["confirmation_status"] == "FAILED"
             assert result["payment"]["failure_code"].startswith("CIRCLE_")
@@ -331,6 +354,44 @@ def test_on_chain_budget_cannot_be_exceeded_by_the_backend(tmp_path):
             assert store.get_payment(invoice_id)["confirmation_status"] == "FAILED"
         finally:
             api.stop()
+
+
+def test_a_paused_contract_is_shown_and_nothing_is_tried(tmp_path, chain, circle):
+    from fastapi.testclient import TestClient
+
+    from arc_payables import worker
+
+    settings, store, provider, workflow, invoice_id, _ = _workflow(
+        tmp_path, chain, circle, api_key="test-api-key", auth_mode="testnet_tokens"
+    )
+    app = create_app(settings=settings, store=store, accounting=workflow.accounting, payment_provider=provider)
+    headers = {"X-API-Key": "test-api-key"}
+    with TestClient(app) as client:
+        codes = lambda: {item["code"] for item in client.get("/attention", headers=headers).json()["items"]}  # noqa: E731
+        paused = lambda: client.get("/setup", headers=headers).json()["guard"]["contract_paused"]  # noqa: E731
+        caps = client.get("/forecast", headers=headers).json()["guard_caps_usdc"]
+        assert (caps["per_payment"], caps["epoch"], caps["recipient_epoch"]) == (1_000, 10_000, 5_000)
+        assert ("guard_paused" in codes(), paused()) == (False, False)
+        workflow.evaluate(invoice_id)
+
+        chain.set_guard_paused(True)
+        try:
+            assert ("guard_paused" in codes(), paused()) == (True, True)
+            answer = client.post(f"/invoices/{invoice_id}/payment", headers=headers)
+            assert (answer.status_code, answer.json()["error"]["code"]) == (409, "guard_paused")
+
+            report = worker.run_pass(workflow, autopay=True)
+            step = next(step for step in report.steps if step.name == "autopay")
+            assert (step.ok, step.acted, step.detail["stopped_reason"]) == (True, 0, "guard_paused")
+            observed = next(step for step in report.steps if step.name == "observe").detail["guard"]
+            assert (observed["paused"], observed["per_payment_cap"]) == (1, 1_000)
+            assert store.get_payment(invoice_id) is None
+            assert not circle.state.transactions
+        finally:
+            chain.set_guard_paused(False)
+
+        # Nobody has to clear a failed payment first.
+        assert workflow.submit_payment(invoice_id)["payment"]["confirmation_status"] == "CONFIRMED"
 
 
 def test_an_abandoned_chain_does_not_leave_an_evm_behind():
@@ -378,7 +439,7 @@ def test_lost_submission_response_never_double_pays_and_reconciles(tmp_path, cha
         assert second["state"] == WorkflowState.NEEDS_RECONCILIATION.value
 
 
-def test_circle_api_outage_is_uncertain_and_does_not_duplicate(tmp_path, chain, circle):
+def test_a_payment_whose_answer_from_circle_got_lost_is_found_and_not_sent_again(tmp_path, chain, circle):
     circle.state.fail_first_submission_with = 503
     settings, store, provider, workflow, invoice_id, _ = _workflow(tmp_path, chain, api=circle)
     workflow.evaluate(invoice_id)
@@ -386,8 +447,15 @@ def test_circle_api_outage_is_uncertain_and_does_not_duplicate(tmp_path, chain, 
     result = workflow.submit_payment(invoice_id)
     assert result["state"] == WorkflowState.NEEDS_RECONCILIATION.value
     assert result["payment"]["confirmation_status"] == "UNCERTAIN"
-    assert chain.erc20_balance(SUPPLIER) == before
     assert result["payment"]["failure_code"]
+    # Circle did send it, only its answer was lost. It knows the payment by our number, so nothing is sent again.
+    assert chain.erc20_balance(SUPPLIER) - before == 250 * USDC_SCALE
+    found = workflow.reconcile_payment(invoice_id)
+    assert found["state"] == WorkflowState.ERP_RECORDED.value
+    assert found["payment"]["provider_transaction_id"] and found["payment"]["fee_units"] == circle.state.fee_units
+    workflow.submit_payment(invoice_id)
+    assert chain.erc20_balance(SUPPLIER) - before == 250 * USDC_SCALE
+    assert len(circle.state.submitted_calls) == 1
 
 
 def test_idempotency_keys_are_uuid_v4_and_reused_across_retries(tmp_path, chain, circle):
@@ -399,8 +467,6 @@ def test_idempotency_keys_are_uuid_v4_and_reused_across_retries(tmp_path, chain,
     stored = store.get_payment(invoice_id)
     for key in (
         "idempotency_key",
-        "approve_reset_idempotency_key",
-        "approve_idempotency_key",
         "payment_idempotency_key",
     ):
         assert uuid.UUID(stored[key]).version == 4

@@ -30,7 +30,7 @@ from datetime import datetime
 from typing import Any
 
 from .domain import DecisionAction, utcnow
-from .service import APWorkflow, WorkflowError, intake_key
+from .service import CONTRACT_REFUSALS, APWorkflow, WorkflowError, intake_key
 
 MAX_ERROR_CHARS = 200
 """Errors go into a database column and a metric label, so they are truncated rather than trusted."""
@@ -232,9 +232,15 @@ def run_pass(
         report.steps.append(_rescreen(workflow))
 
     report.steps.append(_observe(workflow))
+    # Read before the comparison. The public node limits requests, and the comparison may use up what it allows:
+    # the alert about a low balance must not depend on what is left.
+    snapshot = _snapshot(workflow, report)
+    comparison = _compare(workflow)
+    if comparison is not None:
+        report.steps.append(comparison)
 
     report.finished_at = now()
-    _raise_alerts(workflow, report, alerts_sink)
+    _raise_alerts(workflow, report, snapshot, alerts_sink)
     report.alerts.extend(case_alerts)
     report.alert_delivery.extend(case_delivery)
     _record(workflow, report)
@@ -366,16 +372,25 @@ def _backoff_remaining(payment: dict, now: datetime) -> int | None:
     return remaining if remaining > 0 else None
 
 
-def _raise_alerts(workflow: APWorkflow, report: PassReport, sink: Any | None) -> None:
-    """Work out what is worth telling someone, record it on the pass, and send if configured."""
-    from .alerting import evaluate_alerts, log_alerts
+def _snapshot(workflow: APWorkflow, report: PassReport) -> dict[str, Any] | None:
     from .metrics import collect
 
     try:
-        snapshot = collect(workflow)
+        return collect(workflow)
     except Exception as exc:  # pragma: no cover - collect reads defensively already
         report.alert_delivery.append({"code": "snapshot_failed", "error": _bounded(exc)})
+        return None
+
+
+def _raise_alerts(workflow: APWorkflow, report: PassReport, snapshot: dict[str, Any] | None, sink: Any | None) -> None:
+    """Work out what is worth telling someone, record it on the pass, and send if configured."""
+    from .alerting import evaluate_alerts, log_alerts
+    from .metrics import marked_unknown_payments
+
+    if snapshot is None:
         return
+    # The comparison can have found some since.
+    snapshot["unknown_payments"] = marked_unknown_payments(workflow, utcnow())
     # The pass being reported is not recorded yet, so it is added to the streak the store knows.
     streak = snapshot["worker_consecutive_failures"]
     consecutive = 0 if report.outcome == "ok" else streak + 1
@@ -629,6 +644,13 @@ def _autopay(workflow: APWorkflow, invoices, remaining: int) -> StepReport:
         plan_id = None
         active_invoice_id = None
         try:
+            if workflow.store.payments_stop() is not None:
+                step.detail["stopped_reason"] = "payments_stopped"
+                break
+            paused = getattr(workflow.payment_provider, "contract_paused", None)
+            if paused and paused():
+                step.detail["stopped_reason"] = "guard_paused"
+                break
             unresolved = [
                 invoice.id
                 for invoice, _state in workflow.store.list_invoices()
@@ -702,7 +724,9 @@ def _autopay(workflow: APWorkflow, invoices, remaining: int) -> StepReport:
                 reason="replan_before_next_payment",
             )
         except WorkflowError as exc:
-            step.failed += 1
+            # The next round sees a stop and ends the step. A limit of the contract is no fault of this run.
+            waits = {"payments_stopped", *(code for code, _reason in CONTRACT_REFUSALS.values())}
+            step.failed += exc.code not in waits
             step.detail.setdefault("refusals", {})[exc.code] = step.detail.get("refusals", {}).get(exc.code, 0) + 1
             if plan_id:
                 # Recording failure is itself fail-closed; do not execute another plan without
@@ -777,7 +801,30 @@ def _observe(workflow: APWorkflow) -> StepReport:
     if hasattr(workflow.payment_provider, "guard_limits"):
         limits = workflow.payment_provider.guard_limits()
         if limits:
-            step.detail["guard"] = {key: round(value / 1_000_000, 6) for key, value in limits.items()}
+            step.detail["guard"] = {
+                key: round(value / 1_000_000, 6) if key.endswith("_cap") else value for key, value in limits.items()
+            }
+    return step
+
+
+def _compare(workflow: APWorkflow) -> StepReport | None:
+    """Read the contract's payments on and count the ones this app has no record of.
+
+    Last, because a slow node must not hold up a payment.
+    """
+    from .reconcile import LOG_CHUNK_BLOCKS, read_history, unknown_payments
+
+    step = StepReport(name="compare")
+    try:
+        # A few queries per pass, because the pages and the payments ask the same node.
+        history = read_history(workflow.store, workflow.settings, max_blocks=5 * LOG_CHUNK_BLOCKS)
+        if history is None:
+            return None
+        step.detail = {"compared_through": history["through_time"], "caught_up": bool(history["caught_up"])}
+        step.detail["unknown_payments"] = len(unknown_payments(workflow.store, workflow.settings))
+    except Exception as exc:
+        step.error = _bounded(exc)
+        step.failed += 1
     return step
 
 

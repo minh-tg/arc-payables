@@ -18,9 +18,12 @@ from __future__ import annotations
 
 from typing import Any
 
+#: Added to words that say a payment went through, for a simulated payment and no other.
+SIMULATED_NOTE = "The payment was simulated, so no money moved."
 
-def _row(plain: str, action: str | None = None) -> dict[str, Any]:
-    return {"plain": plain, "action": action}
+
+def _row(plain: str, action: str | None = None, simulated: str | None = None) -> dict[str, Any]:
+    return {"plain": plain, "action": action, "simulated": simulated}
 
 
 #: Every workflow state an invoice can be in.
@@ -35,11 +38,9 @@ STATES: dict[str, dict[str, Any]] = {
     "ESCALATED": _row("One or more checks need a person.", "Open the invoice. It shows the next step."),
     "AUTHORIZED": _row("Cleared for payment, but not sent yet."),
     "SUBMITTED": _row("Sent. Waiting for confirmation."),
-    "CONFIRMED": _row("The payment is confirmed. In mock mode it is only simulated."),
+    "CONFIRMED": _row("The payment is confirmed.", simulated=SIMULATED_NOTE),
     "ERP_PENDING": _row("The supplier is paid. The payment is not in the accounting system yet."),
-    "ERP_RECORDED": _row(
-        "The supplier is paid and the payment is in the accounting system. In mock mode, both are simulated."
-    ),
+    "ERP_RECORDED": _row("The supplier is paid and the payment is in the accounting system.", simulated=SIMULATED_NOTE),
     "FAILED": _row(
         "The payment failed. It is not tried again automatically.", "Read the error, fix the cause, and pay again."
     ),
@@ -126,10 +127,19 @@ CHECKS: dict[str, dict[str, Any]] = {
         "Check the connection to the screening provider and run the checks again, or have a reviewer decide.",
     ),
     "amount_limit": _row("Larger amounts need a reviewer.", "Have a reviewer accept the amount."),
+    "supplier_week_limit": _row(
+        "Only so much may go to one supplier in 7 days without a reviewer. A large bill split into small ones "
+        "would otherwise go through.",
+        "Look at the other payments to this supplier. Then a reviewer can accept this.",
+    ),
+    "day_limit": _row(
+        "Only so much may go out in 24 hours without a reviewer.",
+        "Look at what was paid since yesterday. Then a reviewer can accept this.",
+    ),
     "cash_reserve": _row(
         "The payment must not use up the reserve.", "Wait for more money, or have a reviewer accept it."
     ),
-    "treasury_fresh": _row("The wallet balance must be up to date.", "Run the checks again to read the balance."),
+    "treasury_fresh": _row("The balance must be up to date.", "Run the checks again to read the balance."),
     "payment_timing": _row(
         "The invoice must be due soon, or have a discount for paying early.", "Nothing is wrong. Wait until it is due."
     ),
@@ -193,18 +203,41 @@ ATTENTION: dict[str, dict[str, Any]] = {
         "Paid, but not in the accounting system yet.",
         "Read the error, then book the payment again. This never pays twice.",
     ),
+    "payments_to_book_by_hand": _row(
+        "Paid, but the invoice now has another bill or amount than the payment. The app doesn't book these.",
+        "Open the invoice. It says what was paid. Book that by hand, then enter the number of the entry there.",
+    ),
     "audit_chain_broken": _row(
         "The history did not pass its check.",
         "Open History and run the check to see why. Do not pay anything until you know the cause.",
     ),
     "reserve_breached": _row(
-        "The balance is below the reserve.", "Add money to the wallet, or lower the reserve in the settings."
+        "The balance is below the reserve.", "Send money to the payment contract, or lower the reserve in the settings."
     ),
-    "treasury_unreadable": _row(
-        "The wallet balance could not be read.", "Check the connection to the payment provider."
+    "wrong_contract": _row(
+        "The app is connected to a payment contract it cannot use.",
+        "Follow the steps in docs/operations.md under Changing to another payment contract.",
+    ),
+    "treasury_unreadable": _row("The balance could not be read.", "Check the connection to the payment provider."),
+    "wallet_gas_low": _row(
+        "The paying wallet is almost out of money for gas.",
+        "Send it a little USDC. It only needs enough for gas, the money for suppliers is in the payment contract.",
+    ),
+    "payments_stopped": _row(
+        "All payments are stopped.", "Setup shows who stopped them. An approver can allow them again there."
+    ),
+    "backup_overdue": _row(
+        "There is no recent backup.",
+        "Check whether the backup job is running. Until it does, make one by hand under Automation.",
+    ),
+    "unknown_payments": _row(
+        "The contract paid something that this app has no record of.",
+        "Stop all payments under Setup, then press Compare now on the Payments page to see them. It is harmless if "
+        "the contract was used with another database before.",
     ),
     "guard_paused": _row(
-        "All payments are stopped.", "If this was not you, find out who did it. You can allow payments again in Setup."
+        "The payment contract is paused, so no payment can go through.",
+        "If you do not know why, find out who did it. Whoever holds the contract's treasurer key can end it.",
     ),
     "screenings_due": _row(
         "Suppliers with open invoices need a new sanctions check.", "Screen them again under Cash and suppliers."
@@ -217,7 +250,7 @@ ATTENTION: dict[str, dict[str, Any]] = {
 
 #: Every payment outcome the audit report can carry.
 OUTCOMES: dict[str, dict[str, Any]] = {
-    "settled_and_recorded": _row("Paid and in the accounting system. In mock mode, both are simulated."),
+    "settled_and_recorded": _row("Paid and in the accounting system.", simulated=SIMULATED_NOTE),
     "settled_not_recorded": _row(
         "Paid, but not in the accounting system yet.",
         "Open the payment, read the error, and book it again. This never pays twice.",
@@ -234,7 +267,7 @@ OUTCOMES: dict[str, dict[str, Any]] = {
 
 #: Every settlement confirmation status the payment row can carry.
 CONFIRMATIONS: dict[str, dict[str, Any]] = {
-    "CONFIRMED": _row("The payment provider confirmed the payment. In mock mode it is simulated."),
+    "CONFIRMED": _row("The payment provider confirmed the payment.", simulated=SIMULATED_NOTE),
     "PENDING": _row("Waiting for the payment provider to confirm it."),
     "UNCERTAIN": _row(
         "It is not clear whether the money was sent.",
@@ -261,8 +294,10 @@ STEPS: dict[str, dict[str, Any]] = {
     "writeback": _row("Books finished payments and fees in the accounting system."),
     "intake": _row("Imports open bills and runs their checks."),
     "autopay": _row("Pays invoices that passed all checks."),
+    "cases": _row("Checks invoices on hold again when something about them changed."),
     "rescreen": _row("Checks suppliers against sanctions and risk lists again."),
-    "observe": _row("Reads the wallet balance and the payment limits."),
+    "observe": _row("Reads the balance and the payment limits."),
+    "compare": _row("Looks on the blockchain for payments that this app doesn't know."),
 }
 
 #: Why a settled payment is not in the books yet. An adapter can also report a code of its own, and
@@ -270,10 +305,19 @@ STEPS: dict[str, dict[str, Any]] = {
 WRITEBACK: dict[str, dict[str, Any]] = {
     "NETWORK_FEE_UNAVAILABLE": _row(
         "The network fee is not known yet, so it could not be booked.",
-        "Nothing to do. The next automatic run tries again.",
+        "The next automatic run tries again. If it stays like this and you pay with a local key, your node leaves the "
+        "fee out: set LOCAL_PAYMENT_RPC_URL to another node.",
     ),
     "ACCOUNTING_MAPPING_INCOMPLETE": _row(
         "Some accounting settings are missing.", "Complete them in the settings, then book the payment again."
+    ),
+    "PAID_FOR_ANOTHER_BILL": _row(
+        "The invoice was linked to another bill after this payment was made, so nothing was booked.",
+        "Book it by hand in the accounting system, on the bill it was made for. The invoice page names it.",
+    ),
+    "PAID_ANOTHER_AMOUNT": _row(
+        "The invoice says another amount than what was paid, so nothing was booked.",
+        "Book it by hand in the accounting system, with the amount that was paid.",
     ),
 }
 
@@ -301,7 +345,13 @@ GUARD: dict[str, dict[str, Any]] = {
     "immutable": _row("The limits cannot be changed. New limits need a new contract."),
     "refund": _row("A refund does not free up the limit again.", "Wait for the next period."),
     "permit": _row("It fixes the wallet, the amount and the expiry date. The contract refuses anything else."),
-    "pauser": _row("One address can stop and allow payments. It cannot send money or change the limits."),
+    "pauser": _row(
+        "One key can stop payments in the contract. It can't start them again, send money or change limits."
+    ),
+    "treasurer": _row(
+        "Another key starts them again. It can also take all the money out of the contract, without a limit.",
+        "Keep it away from this server.",
+    ),
 }
 
 #: Setup states, for the settings a deployment can be missing.
@@ -334,12 +384,14 @@ CONCEPTS: dict[str, dict[str, Any]] = {
     "stablecoin": _row("A digital coin with a steady price. USDC is one, tied to the US dollar."),
     "wallet": _row("An address that holds USDC, similar to a bank account number."),
     "testnet": _row(
-        "A blockchain for testing. The money on it is worth nothing. In mock mode nothing is sent at all, not even on a testnet."
+        "A blockchain for testing. The money on it is worth nothing. With simulated payments nothing is sent at all, not even on a testnet."
     ),
-    "treasury": _row("The USDC in the wallet you pay from."),
-    "reserve_floor": _row("Money that always stays in the wallet. A payment that would use it needs a reviewer."),
+    "treasury": _row("The USDC in the payment contract. Suppliers are paid from it."),
+    "reserve_floor": _row(
+        "Money that always stays in the payment contract. A payment that would use it needs a reviewer."
+    ),
     "guard": _row(
-        "A small program on the blockchain that every payment goes through. It refuses payments above your limits per payment, per period and per supplier."
+        "A small program on the blockchain that holds the money for your suppliers. It pays only what this app signed, and never more than its limits per payment, per period and per supplier."
     ),
     "policy_check": _row("A rule an invoice has to pass before it can be paid."),
     "escalation": _row("An invoice that a person has to decide on. It is not paid until then."),

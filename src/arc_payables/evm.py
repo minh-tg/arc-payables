@@ -8,6 +8,27 @@ from .domain import PaymentPermit
 PERMIT_ABI_SIGNATURE = "pay((address,address,address,uint256,bytes32,bytes32,uint64),bytes)"
 
 
+OLD_CONTRACT = (
+    "the contract at the guard address is the old kind, which does not hold the payment money itself. "
+    "Deploy PaymentVault and move the money there, the steps are in docs/operations.md"
+)
+TREASURER_IS_THE_WALLET = (
+    "the paying wallet is also the contract's treasurer, so whoever steals the wallet can take all the money out. "
+    "Deploy the contract again with another treasurer"
+)
+SIGNER_IS_THE_WALLET = (
+    "the paying wallet is also the key that signs permits, so one stolen key is enough to pay out up to the limits. "
+    "Use another wallet"
+)
+
+
+def contract_problem(error: Exception) -> str | None:
+    """What is wrong with the configured contract, if that is why the provider refused. Other errors stay in the log."""
+    return next(
+        (text for text in (OLD_CONTRACT, TREASURER_IS_THE_WALLET, SIGNER_IS_THE_WALLET) if text in str(error)), None
+    )
+
+
 def selector(signature: str) -> bytes:
     return keccak(text=signature)[:4]
 
@@ -44,14 +65,6 @@ def encode_permit_call(permit: PaymentPermit, signature: str) -> str:
         [values, signature_bytes],
     )
     return "0x" + payload.hex()
-
-
-def encode_approve(spender: str, amount: int) -> str:
-    return "0x" + (selector("approve(address,uint256)") + encode(["address", "uint256"], [spender, amount])).hex()
-
-
-def encode_allowance(owner: str, spender: str) -> str:
-    return "0x" + (selector("allowance(address,address)") + encode(["address", "address"], [owner, spender])).hex()
 
 
 def encode_balance_of(owner: str) -> str:

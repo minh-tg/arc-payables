@@ -98,6 +98,9 @@ accept the same problems on an invoice before it can be paid:
   approval that accepts using the reserve, a changed balance has the same effect.
 - Turning the rule on also applies to invoices that one person approved earlier and that are not paid yet.
 
+A bill split into smaller ones doesn't get around it: what the supplier got in the last 7 days is added to the
+invoice before it is compared with the amount.
+
 The rule covers invoices that need a reviewer. An invoice that passes every check on its own needs nobody, so
 set `MAX_INVOICE_USDC` no higher than the amount from which a person should always look.
 

@@ -47,7 +47,7 @@ class _Provider(MockPaymentProvider):
         super().__init__(store)
         self.submits = 0
 
-    def submit_authorized(self, payment, on_transaction=None):
+    def submit_authorized(self, payment, on_transaction=None, may_send=None):
         self.submits += 1
         raise AssertionError("the webhook must never submit a payment")
 
@@ -91,7 +91,7 @@ def _pending_payment(store, invoice_id, transaction_id=TRANSACTION, state=Workfl
         "decision_evidence_hash": "0x" + "ab" * 32,
     }
     store.create_payment(invoice_id, payment)
-    return payment
+    return store.get_payment(invoice_id)
 
 
 def _post(client, key, body: bytes, *, key_id=KEY_ID, signature=None):

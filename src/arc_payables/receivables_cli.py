@@ -35,6 +35,8 @@ def main() -> None:
     except Exception as exc:
         print(f"Could not read receivables: {type(exc).__name__}: {exc}")
         raise SystemExit(1) from None
+    if getattr(workflow.accounting, "configured", True):
+        store.drop_open_receivables_except([receivable.external_id for receivable in receivables])
     if not receivables:
         print("No open receivables. The forecast counts outflows only.")
         return

@@ -55,6 +55,10 @@ def create_accounting_connector(settings, store) -> FrappeAccountingConnector:
 PAGE_SIZE = 200
 
 
+#: How many cancelled bills are read back from a corrected one.
+MAX_CORRECTIONS = 20
+
+
 class FrappeAdapterError(RuntimeError):
     def __init__(self, status_code: int | None, operation: str, *, uncertain: bool | None = None):
         self.status_code = status_code
@@ -151,6 +155,7 @@ class FrappeAccountingConnector:
             settlement.settled_on,
             chain_id=settlement.chain_id,
             settled_at=settlement.settled_at,
+            paid_units=settlement.amount_units,
         )
 
     def fee_source(self) -> str:
@@ -237,9 +242,7 @@ class FrappeAccountingConnector:
             page = self.list_documents(doctype, [*filters, *after], fields, limit=PAGE_SIZE, order_by="name asc")
             names = [str(row["name"]) for row in page if row.get("name")]
             if found.keys() & set(names):
-                raise FrappeAdapterError(
-                    None, f"the {doctype} list repeated a page, so it could not be read to the end"
-                )
+                raise FrappeAdapterError(None, f"reading every {doctype} (the same page came twice)")
             found.update(zip(names, (row for row in page if row.get("name")), strict=True))
             if len(page) < PAGE_SIZE or not names:
                 return list(found.values())
@@ -292,12 +295,7 @@ class FrappeAccountingConnector:
         )
         orders = tuple(self._purchase_order(order_id) for order_id in po_ids)
         receipts = tuple(self._receipt(receipt_id) for receipt_id in receipt_ids)
-        matches = self.list_documents(
-            "Purchase Invoice",
-            [["supplier", "=", supplier_id], ["bill_no", "=", invoice_number]],
-            ["name"],
-            limit=20,
-        )
+        matches = self._bills_with_number(supplier_id, invoice_number)
         duplicate = next((row["name"] for row in matches if row.get("name") != external_id), None)
         evidence = AccountingEvidence(
             supplier=supplier,
@@ -313,18 +311,14 @@ class FrappeAccountingConnector:
             source_supplier_id=supplier_id,
             source_invoice_id=str(raw.get("name") or external_id),
             source_invoice_lines=lines,
+            corrects_invoice_ids=self._corrected_bills(raw),
         )
         return invoice, evidence
 
     def get_invoice_evidence(self, invoice: InvoiceRecord) -> AccountingEvidence:
         if not invoice.purchase_invoice_id:
             supplier = self._supplier(invoice.supplier_id)
-            matches = self.list_documents(
-                "Purchase Invoice",
-                [["supplier", "=", invoice.supplier_id], ["bill_no", "=", invoice.invoice_number]],
-                ["name"],
-                limit=20,
-            )
+            matches = self._bills_with_number(invoice.supplier_id, invoice.invoice_number)
             duplicate = next((row["name"] for row in matches), None)
             # Fail closed: without a linked Purchase Invoice there is no accounting source
             # of truth for amount, currency, lines, or payable state.
@@ -354,12 +348,7 @@ class FrappeAccountingConnector:
         source_number = str(
             raw.get("bill_no") or raw.get("supplier_invoice_no") or raw.get("name") or invoice.purchase_invoice_id
         )
-        matches = self.list_documents(
-            "Purchase Invoice",
-            [["supplier", "=", supplier_id], ["bill_no", "=", invoice.invoice_number]],
-            ["name"],
-            limit=20,
-        )
+        matches = self._bills_with_number(supplier_id, invoice.invoice_number)
         duplicate = next((row["name"] for row in matches if row.get("name") != invoice.purchase_invoice_id), None)
         return AccountingEvidence(
             supplier,
@@ -376,6 +365,26 @@ class FrappeAccountingConnector:
             str(raw.get("name") or invoice.purchase_invoice_id),
             source_lines,
         )
+
+    def _corrected_bills(self, raw: dict) -> tuple[str, ...]:
+        """The cancelled bills a corrected one replaces, newest first.
+
+        Only their names are read. A bill can be cancelled because something on it can't be paid or converted.
+        """
+        bills: list[str] = []
+        bill = str(raw.get("amended_from") or "")
+        while bill and bill not in bills and len(bills) < MAX_CORRECTIONS:
+            bills.append(bill)
+            bill = str(self.get_document("Purchase Invoice", bill).get("amended_from") or "")
+        return tuple(bills)
+
+    def _bills_with_number(self, supplier_id: str, invoice_number: str) -> list[dict]:
+        """The supplier's bills with this number, without cancelled ones.
+
+        ERPNext corrects a submitted bill by cancelling it and submitting a copy with the same number.
+        """
+        filters = [["supplier", "=", supplier_id], ["bill_no", "=", invoice_number], ["docstatus", "!=", 2]]
+        return self.list_documents("Purchase Invoice", filters, ["name"], limit=20)
 
     def list_open_payables(self) -> list[str]:
         """Submitted Purchase Invoices the company still owes money on.
@@ -398,25 +407,37 @@ class FrappeAccountingConnector:
         return [str(row["name"]) for row in rows]
 
     def list_receivables(self) -> list[Receivable]:
-        """Open Sales Invoices: money customers owe us, expected on the due date.
+        """Open Sales Invoices: money customers still owe us, expected on the due date.
 
-        Only submitted, unpaid documents count. Drafts are not promises and paid ones are
-        already in the balance. A document in another currency is skipped rather than
-        guessed at, because the forecast converts once at the configured rate.
+        Only submitted documents with an outstanding amount count, and only with that amount: a part that
+        was paid is already in the balance, and a credit note leaves less to come in. An amount in another
+        currency is skipped rather than guessed at, because the forecast converts once at the configured rate.
         """
         if not self.configured:
             return []
+        filters: list = [["docstatus", "=", 1], ["outstanding_amount", ">", 0]]
+        if self.settings.frappe_company:
+            filters.append(["company", "=", self.settings.frappe_company])
         rows = self.list_every_document(
             "Sales Invoice",
-            [["docstatus", "=", 1], ["status", "not in", ["Paid", "Cancelled", "Draft"]]],
-            ["name", "customer", "po_no", "grand_total", "currency", "due_date", "posting_date", "status"],
+            filters,
+            [
+                "name",
+                "customer",
+                "po_no",
+                "outstanding_amount",
+                "party_account_currency",
+                "currency",
+                "due_date",
+                "posting_date",
+            ],
         )
         receivables: list[Receivable] = []
         for row in rows:
+            # ERPNext keeps the outstanding amount in the currency of the customer's account.
+            currency = str(row.get("party_account_currency") or row.get("currency") or "").upper()
             try:
-                amount = self._settlement_units_from_erp(
-                    self._amount_units(row.get("grand_total")), str(row.get("currency") or "").upper()
-                )
+                amount = self._settlement_units_from_erp(self._amount_units(row.get("outstanding_amount")), currency)
             except FrappeAdapterError:
                 continue
             expected = row.get("due_date") or row.get("posting_date")
@@ -528,8 +549,11 @@ class FrappeAccountingConnector:
         *,
         chain_id: int | None = None,
         settled_at: datetime | None = None,
+        paid_units: int | None = None,
     ) -> ERPWriteResult | None:
         """Book the Arc network fee as our own expense, keyed to the transaction.
+
+        `paid_units` is what the supplier got, for the remark. The invoice can name another amount by now.
 
         The fee is deliberately not part of the Payment Entry: ERPNext subtracts a deduction from what
         the party receives, and attributes any gap between the outflow and the party amount to exchange
@@ -558,7 +582,7 @@ class FrappeAccountingConnector:
                 source_currency=mapping.source_currency,
                 smallest_unit=self._currency_smallest_unit(mapping.company_currency),
                 tx_hash=tx_hash,
-                supplier_amount_units=invoice.amount_units,
+                supplier_amount_units=invoice.amount_units if paid_units is None else paid_units,
                 fee_source=self.fee_source(),
             )
         except AccountingMappingError as exc:

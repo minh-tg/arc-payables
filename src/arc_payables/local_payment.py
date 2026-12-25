@@ -1,16 +1,16 @@
 """Arc executor that holds the payer key locally instead of at Circle.
 
-This is the same payment path as the Circle adapter — an exact-allowance ``approve`` followed
-by ``PaymentGuard.pay`` with a policy-signed permit — but the payer is an EOA whose key lives
-in the environment. It exists so the flow can be exercised on Arc Testnet, and developed
-against, without Circle credentials; it is not a replacement for Developer-Controlled Wallets
-in production, where the key should not sit next to the backend.
+This is the same payment path as the Circle adapter, one call of ``PaymentVault.pay`` with a policy-signed
+permit, but the caller is an EOA whose key lives in the environment. It exists so the flow can be exercised on
+Arc Testnet, and developed against, without Circle credentials; it is not a replacement for
+Developer-Controlled Wallets in production, where the key should not sit next to the backend.
+
+The money is in the contract. The wallet only pays for gas.
 
 What it deliberately keeps identical to the Circle path:
 
 * The configured Arc network only, asserted from the node's ``eth_chainId`` before anything is sent.
-* The guard's on-chain budget caps, which bound every payment made through it.
-* An exact allowance, so the guard can pull exactly the authorized amount and no more.
+* The contract's own limits, which bound every payment.
 * The transaction hash is persisted before waiting for a receipt, so a crash mid-submission
   is recoverable rather than a reason to send a second payment.
 * Reverts are pre-flighted with ``eth_call`` and reported with the contract's own error name
@@ -29,11 +29,12 @@ from dataclasses import replace
 from typing import Any
 
 import httpx
-from eth_abi import encode as abi_encode
 from eth_account import Account
 from eth_utils import keccak, to_checksum_address
 
+from .contract_reads import PaymentContractReads
 from .domain import (
+    PAYMENTS_STOPPED,
     PaymentPermit,
     PaymentStatus,
     PaymentSubmission,
@@ -43,13 +44,12 @@ from .domain import (
     utcnow,
 )
 from .evm import (
-    decode_bool,
+    OLD_CONTRACT,
+    SIGNER_IS_THE_WALLET,
+    TREASURER_IS_THE_WALLET,
     decode_uint256,
-    encode_allowance,
-    encode_approve,
     encode_balance_of,
     encode_permit_call,
-    encode_used,
     selector,
 )
 
@@ -62,6 +62,7 @@ GUARD_ERROR_CODES = {
     "InvalidRecipient()": "GUARD_INVALID_RECIPIENT",
     "InvalidPermit()": "GUARD_INVALID_PERMIT",
     "ExpiredPermit()": "PERMIT_EXPIRED",
+    "Paused()": "GUARD_PAUSED",
     "PaymentAlreadyUsed()": "ONCHAIN_PAYMENT_ALREADY_USED",
     "InvalidSignature()": "PERMIT_SIGNATURE_REJECTED",
     "PerPaymentCapExceeded()": "GUARD_PER_PAYMENT_CAP_EXCEEDED",
@@ -72,6 +73,9 @@ GUARD_ERROR_CODES = {
 ERROR_BY_SELECTOR = {selector(signature).hex(): code for signature, code in GUARD_ERROR_CODES.items()}
 PAYMENT_EXECUTED_TOPIC = "0x" + keccak(text="PaymentExecuted(bytes32,bytes32,address,address,address,uint256)").hex()
 
+#: Blocks asked for in one search. The public node refuses more than this.
+LOG_CHUNK_BLOCKS = 10_000
+
 
 class LocalPaymentError(RuntimeError):
     def __init__(self, message: str, *, uncertain: bool = False, code: str | None = None):
@@ -80,7 +84,7 @@ class LocalPaymentError(RuntimeError):
         super().__init__(message)
 
 
-class LocalKeyPaymentProvider:
+class LocalKeyPaymentProvider(PaymentContractReads):
     """`PaymentProvider` backed by a locally held payer key on the configured Arc network."""
 
     def __init__(self, settings, signer=None):
@@ -154,6 +158,19 @@ class LocalKeyPaymentProvider:
         code = self._rpc("eth_getCode", [self.guard_address, "latest"])
         if not code or code == "0x":
             raise LocalPaymentError("no contract code at LOCAL_PAYMENT_GUARD_ADDRESS")
+        treasurer = self._rpc(
+            "eth_call",
+            [{"to": self.guard_address, "data": "0x" + selector("treasurer()").hex()}, "latest"],
+            allow_error=True,
+        )
+        if isinstance(treasurer, dict) and "revert" not in str(treasurer.get("message") or "").lower():
+            raise LocalPaymentError(f"Arc RPC eth_call rejected the request: {treasurer.get('message', 'unknown')}")
+        if not isinstance(treasurer, str) or len(treasurer) != 66:
+            raise LocalPaymentError(OLD_CONTRACT)
+        if treasurer[-40:].lower() == self.payer_address[2:].lower():
+            raise LocalPaymentError(TREASURER_IS_THE_WALLET)
+        if self.signer.address.lower() == self.payer_address.lower():
+            raise LocalPaymentError(SIGNER_IS_THE_WALLET)
         self._chain_verified = True
 
     # The setup screen and older callers asked for this name; it checks the configured network.
@@ -163,7 +180,7 @@ class LocalKeyPaymentProvider:
 
     def get_balance(self) -> TreasurySnapshot:
         self.assert_arc_network()
-        units = decode_uint256(self._eth_call(self.token_address, encode_balance_of(self.payer_address)))
+        units = decode_uint256(self._eth_call(self.token_address, encode_balance_of(self.guard_address)))
         return TreasurySnapshot(
             units, utcnow(), f"treasury:arc-{self.network.name}:usdc-balance", f"arc_{self.network.name}_usdc_balanceOf"
         )
@@ -171,26 +188,13 @@ class LocalKeyPaymentProvider:
     def native_gas_balance(self) -> int:
         return int(self._rpc("eth_getBalance", [self.payer_address, "latest"]), 16)
 
+    def chain_time(self) -> int:
+        """The time of the newest block. Contracts go by it."""
+        return int(self._rpc("eth_getBlockByNumber", ["latest", False])["timestamp"], 16)
+
     def screen_address(self, address: str | None) -> ScreeningStatus:  # pragma: no cover - mirrors Circle adapter
         # No independent screening integration is configured here either; fail closed to review.
         return ScreeningStatus.UNAVAILABLE
-
-    def remaining_budget(self, recipient: str) -> int | None:
-        """Budget the guard still allows this epoch, read from the chain.
-
-        Informational: the contract is the authority. Returns None when the guard predates
-        the budget feature rather than guessing a number.
-        """
-        try:
-            data = (
-                "0x"
-                + selector("remainingEpochBudget(address)").hex()
-                + abi_encode(["address"], [to_checksum_address(recipient)]).hex()
-            )
-            return decode_uint256(self._eth_call(self.guard_address, data))
-        except (LocalPaymentError, ValueError):
-            # No budget view on this guard: report nothing rather than guessing a number.
-            return None
 
     def inspect_payment(self, payment: dict) -> PaymentSubmission:
         """Resolve a payment that may or may not have landed, without sending anything."""
@@ -198,177 +202,101 @@ class LocalKeyPaymentProvider:
         permit = PaymentPermit(**payment["permit"])
         tx_hash = payment.get("provider_transaction_id")
         stage = payment.get("provider_stage")
-        if tx_hash and stage == "guard":
-            return self._status_from_receipt(str(tx_hash))
         if tx_hash and stage == "approve":
-            # A completed allowance is not the supplier payment; continue below.
+            # Only payments from before PaymentVault have this step. It is not the supplier payment; continue below.
             status = self._status_from_receipt(str(tx_hash))
             if status.status in {PaymentStatus.FAILED, PaymentStatus.UNCERTAIN}:
                 return status
-        if self._guard_used(permit.payment_id):
-            recovered = self._find_payment_transaction(permit.payment_id)
-            if recovered:
-                return PaymentSubmission(PaymentStatus.CONFIRMED, recovered)
-            # The money moved but the transaction is not visible in the search window: this
-            # must be reconciled by a human, never retried.
-            return PaymentSubmission(
-                PaymentStatus.UNCERTAIN, failure_code="ONCHAIN_PAYMENT_USED_HASH_REQUIRES_RECONCILIATION"
+        return self._outcome(permit, str(tx_hash) if tx_hash and stage == "guard" else None)
+
+    def _outcome(self, permit: PaymentPermit, tx_hash: str | None = None) -> PaymentSubmission:
+        """What became of this permit, by the transaction we know and by the contract it was signed for.
+
+        The same permit can be in two transactions, when the answer to the first one got lost. The second one then
+        reverts because the first one paid, so a reverted transaction proves nothing until the contract is asked. The
+        contract asked is the one in the permit: after a change to a new contract, the new one does not know an older
+        payment, and "not found" would let it be paid a second time.
+        """
+        found = self._status_from_receipt(tx_hash) if tx_hash else PaymentSubmission(PaymentStatus.NOT_FOUND)
+        if found.status == PaymentStatus.CONFIRMED or not self._guard_used(permit.payment_id, permit.guard_address):
+            return found
+        paid_by = self._find_payment_transaction(permit)
+        if paid_by:
+            settled = self._status_from_receipt(paid_by)
+            # The contract's own log names this transaction, so it paid, whether or not its fee can be read now.
+            return (
+                settled
+                if settled.status == PaymentStatus.CONFIRMED
+                else replace(settled, status=PaymentStatus.CONFIRMED, transaction_hash=paid_by, failure_code=None)
             )
-        return PaymentSubmission(PaymentStatus.NOT_FOUND)
+        # The money moved but the transaction is not visible in the search window: this
+        # must be reconciled by a human, never retried.
+        # The transaction we know stays on record, so its receipt is asked for again.
+        return PaymentSubmission(
+            PaymentStatus.UNCERTAIN,
+            transaction_hash=tx_hash,
+            provider_transaction_id=tx_hash,
+            failure_code="ONCHAIN_PAYMENT_USED_HASH_REQUIRES_RECONCILIATION",
+        )
+
+    def _refused(self, permit: PaymentPermit, code: str) -> PaymentSubmission:
+        """A refusal before sending, unless an earlier try with this permit went through after all."""
+        outcome = self._outcome(permit)
+        if outcome.status == PaymentStatus.NOT_FOUND:
+            return PaymentSubmission(PaymentStatus.FAILED, failure_code=code)
+        return outcome
 
     def submit_authorized(
-        self, payment: dict, on_transaction: Callable[[str, str], None] | None = None
+        self,
+        payment: dict,
+        on_transaction: Callable[[str, str], None] | None = None,
+        may_send: Callable[[], bool] | None = None,
     ) -> PaymentSubmission:
         self.assert_arc_network()
         permit = PaymentPermit(**payment["permit"])
         self._validate_payment(payment, permit)
 
         if self._guard_used(permit.payment_id):
-            return PaymentSubmission(PaymentStatus.UNCERTAIN, failure_code="ONCHAIN_PAYMENT_ALREADY_USED")
+            return self._outcome(permit)
 
         balance = self.get_balance()
         if balance.balance_units < permit.amount_units:
-            return PaymentSubmission(PaymentStatus.FAILED, failure_code="INSUFFICIENT_USDC_BALANCE")
+            return self._refused(permit, "INSUFFICIENT_USDC_BALANCE")
         if self.native_gas_balance() <= 0:
-            return PaymentSubmission(PaymentStatus.FAILED, failure_code="INSUFFICIENT_ARC_NATIVE_USDC_FOR_GAS")
+            return self._refused(permit, "INSUFFICIENT_ARC_NATIVE_USDC_FOR_GAS")
 
         # Pre-flight from on-chain state, so a payment that cannot succeed is refused without
         # spending gas and is reported with the guard's own reason. The contract remains the
         # authority; these reads only describe what it would decide.
         guard_code = self.guard_precondition_failure(permit)
         if guard_code:
-            return PaymentSubmission(PaymentStatus.FAILED, failure_code=guard_code)
+            return self._refused(permit, guard_code)
 
-        # Every stage costs gas that this deployment absorbs, so each one is measured and summed.
-        # Booking only the final guarded call would understate our own cost.
-        fees: dict[str, int] = {}
-        allowance = self._allowance()
-        if allowance != permit.amount_units:
-            if allowance > 0:
-                reset = self._send_and_wait(
-                    self.token_address, encode_approve(self.guard_address, 0), on_transaction, stage="approve_reset"
-                )
-                add_operation_fee(fees, "approve_reset", reset.fee_units)
-                if reset.status != PaymentStatus.CONFIRMED:
-                    return replace(reset, fee_units=sum(fees.values()), fee_breakdown=dict(fees))
-            approval = self._send_and_wait(
-                self.token_address,
-                encode_approve(self.guard_address, permit.amount_units),
-                on_transaction,
-                stage="approve",
-            )
-            add_operation_fee(fees, "approve", approval.fee_units)
-            if approval.status != PaymentStatus.CONFIRMED:
-                return replace(approval, fee_units=sum(fees.values()), fee_breakdown=dict(fees))
-
-        # Simulate the exact call now that the allowance is in place, so anything unforeseen is
-        # caught before gas is spent on the payment itself.
+        # Simulate the exact call, so anything unforeseen is caught before gas is spent.
         call_data = encode_permit_call(permit, str(payment["signature"]))
         revert_code = self._simulate(call_data)
         if revert_code:
-            # The allowance operations above really were paid for, so they are still reported.
-            return PaymentSubmission(
-                PaymentStatus.FAILED,
-                failure_code=revert_code,
-                fee_units=sum(fees.values()),
-                fee_breakdown=dict(fees) or None,
-            )
+            return self._refused(permit, revert_code)
 
-        settled = self._send_and_wait(self.guard_address, call_data, on_transaction, stage="guard")
-        add_operation_fee(fees, "guard", settled.fee_units)
-        return replace(settled, fee_units=sum(fees.values()), fee_breakdown=dict(fees))
+        settled = self._send_and_wait(permit, call_data, on_transaction, may_send)
+        if settled.fee_units is None:
+            return settled  # Not known yet. A zero would be booked as a measured fee.
+        fees = add_operation_fee({}, "guard", settled.fee_units)
+        return replace(settled, fee_units=sum(fees.values()), fee_breakdown=fees)
 
     def guard_precondition_failure(self, permit: PaymentPermit) -> str | None:
-        """Why the guard would refuse this permit, read from the chain; or None.
-
-        Each check mirrors something the contract enforces. None of them replace it: the
-        on-chain call is still the decision, and this only avoids paying gas to learn it.
-        """
-        if self._guard_paused():
-            return "GUARD_PAUSED"
+        """Why the contract would refuse this permit, read from the chain; or None."""
         if self._guard_used(permit.payment_id):
             return "ONCHAIN_PAYMENT_ALREADY_USED"
         if self._read_address("policySigner()").lower() != str(getattr(self.signer, "address", "")).lower():
             return "GUARD_POLICY_SIGNER_MISMATCH"
         if self._read_address("paymentToken()").lower() != self.token_address.lower():
             return "GUARD_TOKEN_MISMATCH"
-        latest = self._rpc("eth_getBlockByNumber", ["latest", False]) or {}
-        if int(latest.get("timestamp", "0x0"), 16) >= permit.expiry:
-            return "PERMIT_EXPIRED"
-        cap = self._read_uint("perPaymentCap()")
-        if cap and permit.amount_units > cap:
-            return "GUARD_PER_PAYMENT_CAP_EXCEEDED"
-        remaining = self.remaining_budget(permit.recipient)
-        if remaining is not None and permit.amount_units > remaining:
-            return "GUARD_EPOCH_BUDGET_EXCEEDED"
-        return None
-
-    def _guard_paused(self) -> bool:
-        return decode_bool(self._eth_call(self.guard_address, "0x" + selector("paused()").hex()))
-
-    def guard_epoch_spent(self) -> int | None:
-        """USDC units the guard has counted in the current epoch, read from the chain."""
-        try:
-            from eth_abi import encode as abi_encode
-
-            now = int(time.time())
-            epoch_data = "0x" + selector("epochAt(uint256)").hex() + abi_encode(["uint256"], [now]).hex()
-            epoch = decode_uint256(self._eth_call(self.guard_address, epoch_data))
-            spent_data = "0x" + selector("epochSpent(uint64)").hex() + abi_encode(["uint64"], [epoch]).hex()
-            return decode_uint256(self._eth_call(self.guard_address, spent_data))
-        except (LocalPaymentError, ValueError, TypeError):
-            return None
-
-    def guard_limits(self) -> dict[str, int] | None:
-        """The deployed guard's budgets, read from the chain; None if it cannot be read.
-
-        Exposed publicly so a preflight can refuse a payment the contract would reject, rather
-        than spending gas to discover it.
-        """
-        try:
-            return {
-                "per_payment_cap": self._read_uint("perPaymentCap()"),
-                "epoch_cap": self._read_uint("epochCap()"),
-                "recipient_epoch_cap": self._read_uint("recipientEpochCap()"),
-                "epoch_length": self._read_uint("epochLength()"),
-                "paused": 1 if self._guard_paused() else 0,
-            }
-        except LocalPaymentError:
-            return None
+        return super().guard_precondition_failure(permit)
 
     def _read_address(self, signature: str) -> str:
         result = self._eth_call(self.guard_address, "0x" + selector(signature).hex())
         return to_checksum_address("0x" + result[-40:])
-
-    def _read_uint(self, signature: str) -> int:
-        return decode_uint256(self._eth_call(self.guard_address, "0x" + selector(signature).hex()))
-
-    def set_guard_paused(self, paused: bool) -> str:
-        pauser_key = getattr(self.settings, "payment_guard_pauser_key", None)
-        if not pauser_key:
-            raise RuntimeError("PAYMENT_GUARD_PAUSER_KEY is not configured")
-        from eth_account import Account
-
-        pauser_account = Account.from_key(pauser_key)
-        signature = "pause()" if paused else "unpause()"
-        data = "0x" + selector(signature).hex()
-        nonce = int(self._rpc("eth_getTransactionCount", [pauser_account.address, "pending"]), 16)
-        tx = {
-            "to": self.guard_address,
-            "data": data,
-            "value": 0,
-            "chainId": self.network.chain_id,
-            "nonce": nonce,
-            "gas": 150_000,
-            **self._fee_fields(),
-        }
-        signed = pauser_account.sign_transaction(tx)
-        raw = getattr(signed, "raw_transaction", None) or signed.rawTransaction
-        tx_hash = str(self._rpc("eth_sendRawTransaction", ["0x" + raw.hex()]))
-        receipt = self._wait_receipt(tx_hash)
-        if receipt is None or int(receipt.get("status", "0x0"), 16) != 1:
-            raise RuntimeError("Pause transaction reverted or was not observed")
-        return tx_hash
 
     # -- internals -----------------------------------------------------------------------
 
@@ -398,17 +326,10 @@ class LocalKeyPaymentProvider:
             selector_hex = candidate[2:10].lower() if candidate.startswith("0x") and len(candidate) >= 10 else ""
             if selector_hex in ERROR_BY_SELECTOR:
                 return ERROR_BY_SELECTOR[selector_hex]
-        # A plain revert, typically a token allowance/balance failure from transferFrom.
+        # A plain revert, typically the token refusing the transfer.
         if "revert" in message.lower() or data:
             return "GUARD_CALL_REVERTED"
         return None
-
-    def _allowance(self) -> int:
-        data = encode_allowance(self.payer_address, self.guard_address)
-        return decode_uint256(self._eth_call(self.token_address, data))
-
-    def _guard_used(self, payment_id: str) -> bool:
-        return decode_bool(self._eth_call(self.guard_address, encode_used(payment_id)))
 
     def _fee_fields(self) -> dict:
         latest = self._rpc("eth_getBlockByNumber", ["latest", False]) or {}
@@ -422,7 +343,8 @@ class LocalKeyPaymentProvider:
     def _nonce(self) -> int:
         return int(self._rpc("eth_getTransactionCount", [self.payer_address, "pending"]), 16)
 
-    def _send_and_wait(self, to: str, data: str, on_transaction, *, stage: str) -> PaymentSubmission:
+    def _send_and_wait(self, permit: PaymentPermit, data: str, on_transaction, may_send) -> PaymentSubmission:
+        to = self.guard_address
         try:
             estimated = int(self._rpc("eth_estimateGas", [{"from": self.payer_address, "to": to, "data": data}]), 16)
             gas = estimated * 2
@@ -441,12 +363,24 @@ class LocalKeyPaymentProvider:
         }
         signed = self._account.sign_transaction(transaction)
         raw = getattr(signed, "raw_transaction", None) or signed.rawTransaction
-        tx_hash = str(self._rpc("eth_sendRawTransaction", ["0x" + raw.hex()]))
+        # Asked last: nothing may run between this look at the stop switch and the sending.
+        if may_send and not may_send():
+            return PaymentSubmission(PaymentStatus.NOT_FOUND, failure_code=PAYMENTS_STOPPED)
+        try:
+            tx_hash = str(self._rpc("eth_sendRawTransaction", ["0x" + raw.hex()]))
+        except LocalPaymentError as exc:
+            # A node or a proxy in front of it can pass the transaction on and still answer with an error. If it was
+            # really refused, the permit stays unused, and the next look sends it again or closes it after its expiry.
+            raise LocalPaymentError(str(exc), uncertain=True, code=exc.code) from exc
         # Persist the hash before waiting: a crash from here on is recoverable, and a second
         # submission is never the answer.
         if on_transaction is not None:
-            on_transaction(stage, tx_hash)
-        return self._status_from_receipt(tx_hash)
+            on_transaction("guard", tx_hash)
+        try:
+            return self._outcome(permit, tx_hash)
+        except LocalPaymentError as exc:
+            # The transaction is out. A node that cannot be read now says nothing about it.
+            raise LocalPaymentError(str(exc), uncertain=True, code=exc.code) from exc
 
     def _status_from_receipt(self, tx_hash: str) -> PaymentSubmission:
         receipt = self._wait_receipt(tx_hash)
@@ -454,9 +388,22 @@ class LocalKeyPaymentProvider:
             return PaymentSubmission(PaymentStatus.UNCERTAIN, tx_hash, failure_code="RECEIPT_NOT_OBSERVED")
         if int(receipt.get("status", "0x0"), 16) != 1:
             return PaymentSubmission(PaymentStatus.FAILED, tx_hash, failure_code="TRANSACTION_REVERTED")
-        gas_used = int(receipt.get("gasUsed", "0x0"), 16)
-        price = int(receipt.get("effectiveGasPrice") or receipt.get("gasPrice") or "0x0", 16)
-        return PaymentSubmission(PaymentStatus.CONFIRMED, tx_hash, fee_units=self._fee_units(gas_used * price))
+        gas_used = receipt.get("gasUsed")
+        price = receipt.get("effectiveGasPrice") or receipt.get("gasPrice") or self._price_from_transaction(tx_hash)
+        # A node that leaves one of them out has not said what the payment cost. A zero would be booked as the real fee.
+        fee_units = self._fee_units(int(gas_used, 16) * int(price, 16)) if gas_used and price else None
+        return PaymentSubmission(PaymentStatus.CONFIRMED, tx_hash, fee_units=fee_units)
+
+    def _price_from_transaction(self, tx_hash: str) -> str | None:
+        """The price paid, for a node whose receipt leaves it out. Only a mined transaction names it.
+
+        Before that, the same field holds the most the sender would pay.
+        """
+        try:
+            transaction = self._rpc("eth_getTransactionByHash", [tx_hash])
+        except LocalPaymentError:
+            return None  # The payment is confirmed either way. The fee is asked for again later.
+        return transaction.get("gasPrice") if transaction and transaction.get("blockNumber") else None
 
     @staticmethod
     def _fee_units(wei: int) -> int:
@@ -475,27 +422,54 @@ class LocalKeyPaymentProvider:
     def _wait_receipt(self, tx_hash: str) -> dict | None:
         deadline = time.monotonic() + self.receipt_timeout
         while time.monotonic() < deadline:
-            receipt = self._rpc("eth_getTransactionReceipt", [tx_hash])
+            try:
+                receipt = self._rpc("eth_getTransactionReceipt", [tx_hash])
+            except LocalPaymentError:
+                receipt = None  # One refused or lost read is not an answer. It is asked again until the time is up.
             if receipt:
                 return receipt
             time.sleep(0.5)
         return None
 
-    def _find_payment_transaction(self, payment_id: str) -> str | None:
+    def _find_payment_transaction(self, permit: PaymentPermit) -> str | None:
+        """The transaction that paid this permit, from the contract's log.
+
+        The newest blocks are searched first. The contract refuses a permit after its expiry, so if the payment is not
+        there, it is in the blocks before that moment, however long ago that was.
+        """
         latest = int(self._rpc("eth_blockNumber", []), 16)
-        from_block = max(0, latest - self.lookback)
-        logs = (
-            self._rpc(
+        return self._search_payment(permit, latest) or self._search_payment(
+            permit, self._block_at(permit.expiry, latest)
+        )
+
+    def _search_payment(self, permit: PaymentPermit, last: int) -> str | None:
+        oldest = max(0, last - self.lookback)
+        while last >= oldest:
+            first = max(oldest, last - LOG_CHUNK_BLOCKS + 1)
+            logs = self._rpc(
                 "eth_getLogs",
                 [
                     {
-                        "address": self.guard_address,
-                        "topics": [PAYMENT_EXECUTED_TOPIC, "0x" + payment_id.removeprefix("0x")],
-                        "fromBlock": hex(from_block),
-                        "toBlock": "latest",
+                        "address": permit.guard_address,
+                        "topics": [PAYMENT_EXECUTED_TOPIC, "0x" + permit.payment_id.removeprefix("0x")],
+                        "fromBlock": hex(first),
+                        "toBlock": hex(last),
                     }
                 ],
             )
-            or []
-        )
-        return str(logs[0]["transactionHash"]) if logs else None
+            if logs:
+                return str(logs[0]["transactionHash"])
+            last = first - 1
+        return None
+
+    def _block_at(self, moment: int, latest: int) -> int:
+        """The first block at or after this time, or the latest one. Takes about 27 requests."""
+        first, last = 0, latest
+        while first < last:
+            middle = (first + last) // 2
+            block = self._rpc("eth_getBlockByNumber", [hex(middle), False]) or {}
+            if int(block.get("timestamp", "0x0"), 16) < moment:
+                first = middle + 1
+            else:
+                last = middle
+        return first

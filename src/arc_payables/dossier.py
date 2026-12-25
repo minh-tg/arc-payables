@@ -36,6 +36,7 @@ from .domain import (
     ScreeningStatus,
     SupplierRecord,
     TreasurySnapshot,
+    is_simulated,
     network_label,
 )
 from .policy import compute_evidence_hash
@@ -308,7 +309,7 @@ def _evidence_objects(evidence: dict) -> tuple[InvoiceRecord, AccountingEvidence
 # --------------------------------------------------------------------------------------
 
 
-def build_document(store: SQLiteEvidenceStore, settings: Any, invoice: InvoiceRecord) -> dict[str, Any]:
+def build_document(store: SQLiteEvidenceStore, invoice: InvoiceRecord) -> dict[str, Any]:
     """The dossier for one recorded settlement, or a DossierRefusal explaining why not."""
     reference = invoice.invoice_number
     payment = store.get_payment(invoice.id)
@@ -348,7 +349,7 @@ def build_document(store: SQLiteEvidenceStore, settings: Any, invoice: InvoiceRe
             reference=reference,
         )
     signer = signer.lower()
-    simulated = str(getattr(settings, "payment_provider", "") or "").lower() == "mock"
+    simulated = is_simulated(payment)
     return {
         "kind": KIND,
         "schema": SCHEMA_VERSION,
@@ -746,7 +747,6 @@ def render_refusal(exc: DossierRefusal, verb: str) -> list[str]:
 
 def export(
     store: SQLiteEvidenceStore,
-    settings: Any,
     reference: str,
     *,
     out: Path | None = None,
@@ -757,7 +757,7 @@ def export(
         refusal = DossierRefusal("invoice was not found", f"no invoice matches {reference}", reference=reference)
         return render_refusal(refusal, "export"), 2
     try:
-        document = build_document(store, settings, invoice)
+        document = build_document(store, invoice)
         filename = out or Path(f"dossier-{invoice.invoice_number}.json")
         payload = json.dumps(document, indent=2, sort_keys=True, default=_json_default) + "\n"
         filename.write_text(payload)
@@ -824,7 +824,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "export":
         settings = get_settings()
         store = SQLiteEvidenceStore(settings.database_path)
-        lines, code = export(store, settings, args.invoice, out=args.out, full_hashes=args.full_hashes)
+        lines, code = export(store, args.invoice, out=args.out, full_hashes=args.full_hashes)
     else:
         outcome = verify(args.file, full_hashes=args.full_hashes)
         lines, code = outcome.lines, outcome.exit_code

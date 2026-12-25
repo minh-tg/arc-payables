@@ -33,9 +33,43 @@ a release renames that section to the new version.
   suppliers' wallets in ERPNext, then evaluate their held invoices again. An approval that
   lists `wallet_unverified` in `acknowledged_checks` is refused with 422 `invalid_review_scope`, or
   409 `not_escalated` when the unverified wallet is the only reason the invoice is held.
+- Allowing payments again after a stop now needs an approver instead of an operator, and two different ones when
+  `SECOND_APPROVER_FROM_USDC` is set. With shared keys it needs the approval token if one is configured.
+- `POST /guard/pause` and `/guard/unpause` stop and allow payments in the app and no longer touch the contract, so
+  `PAYMENT_GUARD_PAUSER_KEY` is gone. Remove it from `.env`, or the service does not start. Keep that key off the
+  server and pause the contract with it directly, see `docs/operations.md`. The first start after the update
+  copies the history table once, so leave room for a second copy of it on the disk.
+- Without a reviewer, at most `MAX_INVOICE_USDC` now goes to one supplier in 7 days, and at most five times that
+  to everyone in 24 hours. If your suppliers send several smaller bills a week, set `MAX_SUPPLIER_WEEK_USDC` and
+  `MAX_DAY_USDC` to what is normal for you, or those bills wait for a reviewer.
+- **Payments need a new contract.** `PaymentVault` replaces `PaymentGuard` and holds the money for suppliers itself.
+  With real payments, the service refuses the old contract, and a paying wallet that is also the treasurer or the
+  signing key. Deploy the new one, point `CIRCLE_GUARD_ADDRESS` or
+  `LOCAL_PAYMENT_GUARD_ADDRESS` at it, send it the money and leave the paying wallet a little USDC for gas. The steps
+  are in `docs/operations.md`. Finish open payments first. The deploy settings are now called `PAYMENT_VAULT_*`,
+  with a treasurer and the paying wallet as new ones. They are no longer in `.env.example`: set them in the shell
+  you deploy from, and remove the `PAYMENT_GUARD_*` ones and `DEPLOYER_PRIVATE_KEY` from `.env`.
+- The balance and the reserve now count the money in the contract instead of the wallet.
+- The Compose setup has a third service, `backup`, and a second volume, `arc-payables-backups`. If you changed the file,
+  add both. Backups made before stay in `data/backups` in the old volume, and the Automation page lists the new ones.
+- With real payments, the worker now raises `backup_overdue` when the newest backup in `BACKUP_DIRECTORY` is older than
+  an hour. Outside of Compose, run the backup job (`docs/operations.md`), or set `BACKUP_ALERT_AFTER_MINUTES=0`.
+- The database file becomes readable for its owner only. If the API, the worker or your own scripts run as different
+  users, run them as the same one.
 
 ### Added
 
+- The new payment contract pays only against a signed permit, inside limits that nobody can raise. A stolen paying
+  wallet can no longer move the money for suppliers. Its pauser key can only stop payments; its treasurer key starts
+  them again and can take the money out.
+- A warning, `wallet_gas_low`, when the paying wallet has less than 0.1 USDC left for gas, and the metric
+  `arc_payables_wallet_gas_usdc`. With Circle it is only a note, because Circle can pay the gas. For the same reason
+  an empty Circle wallet no longer blocks a payment.
+- Automatic backups: a job every 15 minutes, an alert and a warning when they stop, and `copy-backup.sh` for encrypted
+  copies in another place.
+- **Stop all payments** under Setup now works with every payment provider, Circle included, and also stops the
+  worker. A payment that is being sent is held back right before the money moves. It survives a restart, is
+  written to the signed history and sends an alert. New metric: `arc_payables_payments_stopped`.
 - A second approver. With `SECOND_APPROVER_FROM_USDC`, an invoice from that amount on that needs a reviewer
   can be paid only after two different people accept it. It is off by default. To try it, run
   `bash script/manual-readiness-demo.sh --second-approver`. See [docs/identity.md](docs/identity.md).
@@ -53,6 +87,14 @@ a release renames that section to the new version.
 
 ### Changed
 
+- Overview no longer says that invoices passed all checks when nobody has run them yet. The amount is now called
+  **Can be paid**, and the line below says why if nothing can be paid.
+- The demo guide stays open until all four steps are done. Before, it closed after the first payment and hid the second
+  invoice.
+- Automation and the past pay plans say in words why a plan was made again, instead of showing codes such as
+  `replan_before_next_payment`.
+- Setup marks only the groups that still need something.
+- The browser tab has an icon.
 - **Check before you upgrade:** mainnet and `ENVIRONMENT=production` no longer start with the simulated sanctions
   check (`SCREENING_PROVIDER=fixture`, the default). Set `opensanctions`, or `unavailable` to have a person review
   every invoice. Production also refuses simulated payments and accounting.
@@ -87,6 +129,103 @@ a release renames that section to the new version.
 
 ### Fixed
 
+- After a real payment, the console no longer adds "With simulated payments, no money moved." to a paid invoice. The
+  note now shows only for simulated payments.
+- A payment stays marked as simulated or real when `PAYMENT_PROVIDER` changes later. Before, all old payments in the
+  database took the mark of the new setting, also in the exported payment proof.
+- With `PAYMENT_PROVIDER=circle`, the app now sees when the payment contract is paused and shows the contract's limits.
+  Before, it only did so with a local key.
+- A bill the contract would refuse, because it is paused or the amount is above its limits, is no longer authorized and
+  marked as failed. **Pay** says why. The pay order lists a bill above the limits under **Not payable now**, and
+  the automation pays the ones behind it. While the contract is paused, it waits.
+- Errors in the console are shown as a sentence, without a code like `payment_not_eligible:` in front.
+- With `PAYMENT_PROVIDER=local`, a network fee the node leaves out of its answer is now unknown instead of 0. The app
+  asks again later, and ERPNext books the payment once the fee is known.
+- A paid bill that isn't booked because its network fee stays unknown is now listed under **Needs attention** and
+  raises the `payments_not_in_ledger` alert. Before, nobody was told.
+- After a failed payment, an invoice could be linked to another bill while that payment could still go through. The first
+  bill could then be imported and paid again. The link now waits until the failed payment is certain to be dead.
+- **A bill could be paid twice with a local key.** It took two network faults in a row and a person who paid the
+  "failed" bill again. The app now asks the contract before it calls any payment failed, and finds the transaction that paid.
+- A paid bill was marked as failed when Circle or the node didn't answer one question after the sending. It now stays
+  open until the result is known.
+- When Circle's answer to a payment got lost, the payment stayed unclear for good and held up all others. The app now
+  asks Circle for it by its own number.
+- A stop pressed while a payment was being prepared didn't always hold it.
+- A second click on **Pay** could mark a finished payment as unclear or failed. The second click now sends nothing, and a
+  confirmed payment can't be taken back.
+- With a server clock that ran more than two minutes ahead, a permit could be closed while the contract still accepted it,
+  and a new payment could then pay the bill twice. The app now goes by the time of the blockchain too.
+- **Compare now** and the other reads gave up when the public Arc node limited requests with "rate limit exceeded" inside
+  a normal answer. They now wait and ask again, as they already did after an HTTP 429.
+- A paid invoice still said "The invoice is not approved or paid yet." in the box about solved problems.
+- An invoice number such as `=1+1` ran as a formula when someone opened the CSV export in a spreadsheet. Such a text
+  now gets an apostrophe in front. Numbers and dates stay as they are.
+- The CSV export of the payments stopped after 200 rows and didn't say so. It now has every payment.
+- The cash forecast counted customer invoices from ERPNext with their full amount, also when a part was already paid or
+  credited. It now counts only what the customer still owes.
+- A bill corrected in ERPNext with **Cancel** and **Amend** could not be paid, because the cancelled original counted as
+  a duplicate. Cancelled bills no longer count. If the original was already imported, its invoice now moves on to the
+  corrected bill and runs all checks again, also after several corrections in a row. It stays as it is if a reviewer
+  rejected it or it is already paid.
+- **Compare now** and `arc-payables-reconcile` said that everything matches when a payment had gone through but the app
+  still counted it as open. They also said nothing when the app named another transaction than the one that paid. Both
+  are reported now.
+- A payment could be booked on the wrong bill and with the wrong amount. That happened when a payment counted as
+  failed, someone linked the invoice to another bill, and the payment turned out to be paid after all. The app now
+  books nothing in that case. **Needs attention** lists the payment, and the invoice says what to book by hand. Enter
+  the number of your entry there (or send it to `POST /invoices/{id}/payment/booked-by-hand`), and the app books the
+  network fee and closes the case. It doesn't look the entry up. For payments authorized before this update, only the
+  amount is compared.
+- An approval could count for a result the reviewer never saw. If the checks ran again while the page was open, for
+  example after the supplier's wallet changed, the approval went to the new wallet. The page now sends which result it
+  showed. If there is a newer one, nothing is approved, and the page shows the new result and says so. Scripts can send
+  `review_hash` or `evidence_hash` from the decision to `POST /invoices/{id}/approval` and get 409 `result_changed`.
+  Both are optional, and without them an approval works as before.
+- The payment dialog had the same problem: it could show one wallet or amount and pay another. It now pays only what it
+  shows. Scripts can send `review_hash` or `evidence_hash` to `POST /invoices/{id}/payment`, and without them nothing
+  changes for them.
+  That request used to ignore its body. Now it refuses fields it doesn't know with 422.
+- When an alert could not be delivered, the Automation page and `/worker/status` showed the full `ALERT_WEBHOOK_URL`, with
+  the password many services put in it, to everyone who may read. They now show only the kind of error, such as
+  `HTTPStatusError: HTTP 404`. If your alerts ever failed, get a new webhook address: older runs and backups still have
+  the old one in them.
+- `POST /invoices/{id}/evaluate` also ran on a paid invoice and replaced the result it was paid on. If the accounting
+  system was down at that moment, a booked payment was shown as unclear and stayed that way. It now answers 409
+  `invoice_already_settled`, and so does an approval or a rejection. A payment that goes through while the checks run
+  keeps its result too. While a payment has failed or is unclear, the checks can still run.
+- Linking an invoice to another bill while it was being paid replaced its amount and bill afterwards, so the Payments
+  page showed an amount that was never paid. The link is now refused with 409 `invoice_already_settled`.
+- **Paid** on the Payments page, `totals.value_usdc` in `GET /payments`, also added up failed and unclear payments. It now
+  counts only money that went out.
+- With more than 25 payments the History page could say "Nothing open" although one was unclear, and with more than 200
+  the Payments page left out the open ones first. Open payments are now on top in both, then the failed ones, and both
+  pages say when they don't show everything. `GET /payments` has the same order and a new count, `totals.in_flight`.
+- With two approvers needed to allow payments again, the agreement of someone who is no longer an approver still counted,
+  so one person was enough. It no longer counts, and Setup no longer shows it.
+- With single sign-on nobody could use `POST /invoices/upload`, not even an operator. Operators can now.
+- With single sign-on the history didn't say who added an invoice through `POST /invoices`, `/invoices/upload` or
+  `/invoices/import`. It does now.
+- A payment that the provider confirmed without a transaction hash was shown as failed, which invites paying it again.
+  It is now shown as unclear, and the text says not to send it again.
+- The Overview ended in "Internal Server Error" when the balance could not be read. It opens now, and **Needs attention**
+  names the reason if the payment contract is the wrong one.
+- After a change to another payment contract, a payment still open on the old one was looked up on the new one and
+  reported as not sent. It is now looked up on the contract it was signed for. **Compare now** also checks older
+  payments against that contract, and no longer calls an unclear one unpaid because the new contract doesn't know it.
+- `arc-payables-verify-arc` and `arc-payables-live-run` passed although the paying wallet of a local key had
+  no USDC for gas.
+- The service did not start with an unchanged copy of `.env.example`, because two empty lines in it could not be read.
+- The database file could be read by every user of the machine.
+- **Compare now** and `arc-payables-reconcile` looked at the newest 28 hours only, so an older payment without a
+  record was never found. They now cover everything since the contract was created. The worker reads on with every
+  pass, the Payments page says up to which date everything was compared, and a payment this app doesn't know
+  raises an alert.
+- Several matching bills from one supplier could be paid automatically although together they were far above the
+  automatic limit. The new limits per supplier and per day stop that, and `SECOND_APPROVER_FROM_USDC` counts
+  what the supplier got in the last 7 days too.
+- **Needs attention** lists suppliers that need a new sanctions check. It did so only while payments were
+  stopped.
 - Many started sign-ins no longer stop other people from signing in. A started sign-in now lives in the browser
   instead of a list with 1,000 places.
 - The server refuses a request above 4 MB while it is still arriving. Before, it read the whole request into
@@ -94,6 +233,9 @@ a release renames that section to the new version.
 - **Compare now** failed against the public Arc node, which refuses quick requests in a row. The app now waits and
   asks again, for at most 30 seconds in total. If the blockchain still can't be read, the page says that nothing was compared
   instead of showing 0 payments.
+- The forecast counted open customer invoices of every company in ERPNext. It now counts only those of
+  `FRAPPE_COMPANY`. **Load from accounting** also removes invoices from the list that ERPNext no longer reports as
+  open.
 - The app read only the first 200 open bills and customer invoices from ERPNext and did not say that there were
   more. It now reads all of them, 200 at a time. The worker takes in the bills that are due first, and with
   `WORKER_AUTOPAY` on it keeps half of its actions for payments.

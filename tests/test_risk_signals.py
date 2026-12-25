@@ -344,10 +344,6 @@ def test_an_amount_of_zero_resembles_nothing_even_with_the_widest_tolerance(runt
 def test_confidence_is_medium_from_exactly_seventy_percent_of_the_checks(runtime):
     invoice = replace(runtime["invoice"], due_date=TODAY + timedelta(days=60), invoice_payee_address="0x" + "66" * 20)
     history = InvoiceHistory(
-        other_invoices=(
-            replace(invoice, id="similar", invoice_number="ACME-INV-2026-009"),
-            replace(invoice, id="same-number", supplier_id="SUP-OTHER-1"),
-        ),
         settled_payments=(replace(_settled(runtime, ["250"])[0], recipient="0x" + "77" * 20),),
     )
     settings = Settings(

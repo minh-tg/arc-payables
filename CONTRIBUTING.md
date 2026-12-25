@@ -171,7 +171,7 @@ Types in use: `feat`, `fix`, `chore`, `docs`, `test`, `ci`, `refactor`, `perf`, 
 ```
 feat(contracts): budget limits the agent cannot exceed, fixed at deployment
 
-PaymentGuard previously bounded a single payment. It now also enforces cumulative
+The payment contract previously bounded a single payment. It now also enforces cumulative
 budgets, all immutable and set at deployment so no key can raise them afterwards.
 ...
 Verified: 19 Foundry tests, including boundaries at the exact cap and epoch rollover.

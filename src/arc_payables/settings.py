@@ -28,7 +28,6 @@ HOSTED_FORBIDDEN_FIELDS = (
     "alert_webhook_url",
     "permit_signing_private_key",
     "local_payment_private_key",
-    "payment_guard_pauser_key",
     "pkcs11_user_pin",
 )
 
@@ -182,8 +181,16 @@ class Settings(BaseSettings):
     # the console never ships data anywhere on its own.
     backup_directory: Path = Path("data/backups")
     backup_keep: int = 48
+    # On top of the newest ones, one backup per day stays for this many days. A mistake is often noticed late.
+    backup_keep_days: int = Field(default=14, ge=0)
+    # With real payments, someone is told when the newest good backup is older than this. 0 turns it off.
+    backup_alert_after_minutes: int = Field(default=60, ge=0)
 
     max_invoice_usdc: Decimal = Decimal("1000")
+    # The limit above is per invoice. These two stop many small ones from adding up without a reviewer. Empty
+    # means the limit per invoice for a supplier in 7 days, and five times that for everyone in 24 hours.
+    max_supplier_week_usdc: Decimal | None = Field(default=None, ge=0)
+    max_day_usdc: Decimal | None = Field(default=None, ge=0)
     min_reserve_usdc: Decimal = Decimal("2000")
     # From this amount on, an invoice that needs a reviewer needs two different ones. Empty turns the rule off,
     # and 0 applies it to every invoice that needs a reviewer.
@@ -295,9 +302,9 @@ class Settings(BaseSettings):
             raise ValueError("SECOND_APPROVER_FROM_USDC needs at least two people with the approver role.")
         return self
 
-    @field_validator("second_approver_from_usdc", mode="before")
+    @field_validator("second_approver_from_usdc", "max_supplier_week_usdc", "max_day_usdc", mode="before")
     @classmethod
-    def empty_turns_the_second_approver_off(cls, value: object) -> object:
+    def empty_means_not_set(cls, value: object) -> object:
         return None if isinstance(value, str) and not value.strip() else value
 
     @field_validator("frappe_time_zone")
@@ -335,7 +342,7 @@ class Settings(BaseSettings):
         if self.arc_network == "mainnet":
             if not self.arc_mainnet_acknowledge_unaudited_guard:
                 raise ValueError(
-                    "ARC_NETWORK=mainnet moves real USDC through a PaymentGuard contract that has not been "
+                    "ARC_NETWORK=mainnet moves real USDC through a PaymentVault contract that has not been "
                     "audited. Set ARC_MAINNET_ACKNOWLEDGE_UNAUDITED_GUARD=true to accept that."
                 )
             if self.payment_provider == "mock":
@@ -497,7 +504,6 @@ class Settings(BaseSettings):
     local_payment_timeout_seconds: float = 20.0
     local_payment_receipt_timeout_seconds: float = 90.0
     local_payment_log_lookback_blocks: int = 20_000
-    payment_guard_pauser_key: str | None = Field(default=None, repr=False)
 
     # Frappe API v1. Live writeback is disabled unless every accounting mapping value below
     # is explicitly configured and verified against the sandbox chart of accounts.
@@ -536,6 +542,16 @@ class Settings(BaseSettings):
     @property
     def max_invoice_units(self) -> int:
         return int(self.max_invoice_usdc * Decimal(1_000_000))
+
+    @property
+    def max_supplier_week_units(self) -> int:
+        amount = self.max_supplier_week_usdc
+        return self.max_invoice_units if amount is None else int(amount * Decimal(1_000_000))
+
+    @property
+    def max_day_units(self) -> int:
+        amount = self.max_day_usdc
+        return 5 * self.max_invoice_units if amount is None else int(amount * Decimal(1_000_000))
 
     @property
     def second_approver_from_units(self) -> int | None:

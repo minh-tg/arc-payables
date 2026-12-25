@@ -62,3 +62,23 @@ assert.equal(a.evaluate, false); assert.equal(a.pay, false); assert.equal(a.appr
 assert.equal(a.reconcile, true);
 """),
     )
+
+
+@pytest.mark.skipif(NODE is None, reason="node is required for console behavior checks")
+def test_a_payment_to_book_by_hand_has_no_button_and_says_what_to_do(tmp_path):
+    text = re.search(r"export function nextActionText\(.*?\n\}\n", (WEB / "invoice.js").read_text(), re.S)
+    assert text, "nextActionText not found"
+    _run(
+        tmp_path,
+        _actions_harness(
+            text.group().replace("export ", "", 1)
+            + f"""
+const detail = {{state: 'ERP_PENDING', decision: {PAY_NOW}, payment: {{state: 'ERP_PENDING', confirmation_status: 'CONFIRMED'}}}};
+assert.equal(invoiceActions(detail).writeback, true);
+detail.next_actions = [{{action: 'book_by_hand', reason: 'Book it by hand.'}}];
+const a = invoiceActions(detail);
+assert.equal(a.writeback, false); assert.equal(a.pay, false); assert.equal(a.evaluate, false);
+assert.equal(nextActionText(detail, a, false, 'on'), 'Book it by hand.');
+"""
+        ),
+    )

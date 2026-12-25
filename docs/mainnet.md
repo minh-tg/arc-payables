@@ -5,14 +5,14 @@ where payments move real USDC. Read this whole page before you set `ARC_NETWORK=
 
 ## What you are accepting
 
-- **The PaymentGuard contract has not had an external audit.** It has unit tests, an invariant
-  fuzzing suite and mutation checks that prove those invariants catch broken caps, but nobody
-  outside this project has reviewed it. Its caps limit what a wrong decision or a bug in the checks
-  can pay, so deploy it with caps you can afford to lose.
-- **The caps do not protect the wallet.** Someone who takes over the server has its Circle credentials
-  or its payer key, and can transfer USDC without calling the guard. Keep the wallet at what upcoming
-  payments need plus `MIN_RESERVE_USDC` (2,000 USDC by default), and lower the reserve if that is more
-  than you can afford to lose.
+- **The PaymentVault contract has not had an external audit, and it holds all the money for suppliers.** It has unit
+  tests, random-sequence tests and a check that breaks each rule and expects a failing test, but nobody outside
+  this project has reviewed it. A mistake in it could lose the whole balance, so keep only what upcoming payments
+  need plus `MIN_RESERVE_USDC` (2,000 USDC by default) in it.
+- **Someone who takes over the server can pay out up to the caps.** It has the signing key, or can use it, and the
+  paying wallet. See [what a stolen server can still do](how-it-works.md#what-a-stolen-server-can-still-do).
+- **It has made two payments with Arc's own USDC contract**, 0.01 test USDC each on Arc Testnet, and was paused,
+  started again and emptied there, once each. Try all of that with your own keys on Arc Testnet before you use mainnet.
 - **No mainnet payment has been made by this project.** The mainnet path is tested end to end
   against a local chain that carries mainnet's chain ID, through both the Circle and the local-key
   executors. That proves the code paths, not Arc mainnet or Circle's production API.
@@ -43,23 +43,31 @@ reports degraded and alerts fire; nothing is paid.
 
 ## Set it up
 
-1. Deploy a guard on mainnet. The deploy script accepts chain IDs `5042` and `5042002` and refuses
+1. Deploy the payment contract on mainnet. The deploy script accepts chain IDs `5042` and `5042002` and refuses
     every other chain. Name the policy signer by address, so a key on a hardware token never has to
     be exported. Choose small caps for a first deployment:
 
     ```sh
     export DEPLOYER_PRIVATE_KEY=<a funded mainnet key that pays for the deployment, not the policy key>
     export PERMIT_SIGNING_ADDRESS=<the policy signer's address>
-    export PAYMENT_GUARD_PER_PAYMENT_CAP=50000000        # 50 USDC, in 6-decimal units
-    export PAYMENT_GUARD_EPOCH_CAP=200000000             # 200 USDC per epoch
-    export PAYMENT_GUARD_RECIPIENT_EPOCH_CAP=100000000   # 100 USDC per supplier per epoch
-    export PAYMENT_GUARD_EPOCH_LENGTH_SECONDS=86400
-    export PAYMENT_GUARD_PAUSER=<an address you control that may pause payments>
-    forge script script/DeployPaymentGuard.s.sol:DeployPaymentGuard --rpc-url https://rpc.mainnet.arc.io --broadcast
+    export PAYMENT_VAULT_PER_PAYMENT_CAP=50000000        # 50 USDC, in 6-decimal units
+    export PAYMENT_VAULT_EPOCH_CAP=200000000             # 200 USDC per epoch
+    export PAYMENT_VAULT_RECIPIENT_EPOCH_CAP=100000000   # 100 USDC per supplier per epoch
+    export PAYMENT_VAULT_EPOCH_LENGTH_SECONDS=86400
+    export PAYMENT_VAULT_PAUSER=<an address that may stop payments, and nothing else>
+    export PAYMENT_VAULT_TREASURER=<an address whose key stays offline; it can take all the money out>
+    export PAYMENT_VAULT_PAYING_WALLET=<the wallet that will send the payments>
+    forge script script/DeployPaymentVault.s.sol:DeployPaymentVault --rpc-url https://rpc.mainnet.arc.io --broadcast
     ```
 
-    The script refuses a deployer that is also the policy signer, and a pauser that is the policy
-    signer. A guard's caps are fixed at deployment. Raising them means deploying a new guard.
+    The script refuses keys that share two of these roles. Caps and keys are fixed at deployment. Changing one
+    means deploying a new contract and moving the money with the treasurer key. Nobody can replace a lost
+    treasurer key: the money can then only leave as payments.
+
+    Send the money for suppliers to the contract with a normal USDC token transfer (the ERC-20 `transfer`), first a
+    small amount. A plain native transfer is refused. The paying wallet only needs a little USDC for gas.
+    Circle can pay that for you, on mainnet only after you set up a Gas Station policy in its console. We have not
+    tested that on Arc mainnet, so keep some USDC in the wallet.
 
 2. Configure the service:
 
@@ -69,7 +77,7 @@ reports degraded and alerts fire; nothing is paid.
     AUTH_MODE=oidc                     # plus the OIDC_* settings in docs/identity.md
     SCREENING_PROVIDER=opensanctions   # plus OPENSANCTIONS_API_KEY; or unavailable, then a person reviews every invoice
     PAYMENT_PROVIDER=circle            # or local
-    CIRCLE_GUARD_ADDRESS=<the guard from step 1>
+    CIRCLE_GUARD_ADDRESS=<the contract from step 1>
     ```
 
     [docs/identity.md](identity.md) covers the identity provider, MFA and the roles that separate
@@ -82,7 +90,7 @@ reports degraded and alerts fire; nothing is paid.
 3. Check the deployment without sending anything:
 
     ```sh
-    uv run arc-payables-verify-arc                      # chain ID, USDC, guard signer, token and caps
+    uv run arc-payables-verify-arc                      # chain ID, USDC, the contract's keys, caps and balance
     uv run arc-payables-live-run --invoice <invoice-id> # preflight only, nothing is signed
     ```
 

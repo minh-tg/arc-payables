@@ -1,5 +1,5 @@
 // The guided demo uses real workflow records. Merely opening this view never changes them.
-import { actionButton, api, badge, can, explain, h, humanizeCode, panel, refresh } from './app.js';
+import { actionButton, api, badge, can, explain, h, humanizeCode, refresh } from './app.js';
 
 export function journeyProgress(invoices) {
   const eligible = invoices.find((row) => row.invoice.id === 'demo-invoice-legitimate');
@@ -44,12 +44,15 @@ export function demoJourney(invoices, deployment, invoiceCount = invoices.length
           }
         }, feedback)],
   ];
-  return panel('Try a payment',
-    h('ol', { class: 'journey' }, steps.map(([title, done, description, action], index) =>
+  // Open until every step is done, so paying the good invoice does not hide the bad one.
+  const finished = steps.every(([, done]) => done);
+  return h('details', { class: 'demo-guide', open: !finished },
+    h('summary', {}, finished ? 'All four steps are done. Show them again' : 'Try it with two example invoices'),
+    h('div', { class: 'card' }, h('ol', { class: 'journey' }, steps.map(([title, done, description, action], index) =>
       h('li', { class: done ? 'journey-step done' : 'journey-step' },
         h('span', { class: 'step-number', 'aria-label': done ? `Step ${index + 1} complete` : `Step ${index + 1}` }, done ? '✓' : index + 1),
         h('div', {}, h('h3', {}, title), h('p', { class: 'muted' }, description), action),
       ),
-    )), feedback,
+    )), feedback),
   );
 }

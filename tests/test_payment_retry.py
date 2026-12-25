@@ -477,3 +477,223 @@ def test_a_failure_a_retry_closed_does_not_count_as_needing_attention(runtime):
 
     assert totals["failed"] == 0
     assert totals["replaced_failures"] == 1
+
+
+def test_the_link_changes_only_once_the_failed_payment_is_dead(runtime):
+    """Otherwise the first bill could be imported again and paid a second time."""
+    from arc_payables.domain import PaymentStatus, PaymentSubmission
+    from arc_payables.service import WorkflowError
+
+    store, workflow = runtime["store"], runtime["workflow"]
+    invoice_id = _fail_first_attempt(runtime)
+    bill = store.get_invoice(invoice_id).purchase_invoice_id
+    store.seed_fixture("erp_payable", "PINV-OTHER", {**runtime["accounting"].payable(bill), "invoice_id": "PINV-OTHER"})
+
+    def refused():
+        with pytest.raises(WorkflowError) as error:
+            workflow.link_to_purchase_invoice(invoice_id, "PINV-OTHER", "controller")
+        assert store.get_invoice(invoice_id).purchase_invoice_id == bill
+        return error.value.code
+
+    assert refused() == "failed_permit_still_valid"
+    _expire_permit(runtime, invoice_id)
+    payment = store.get_payment(invoice_id)
+    runtime["payment"]._payments_by_id[payment["payment_id"]] = PaymentSubmission(
+        PaymentStatus.CONFIRMED, "0x" + "ab" * 32, "mock-op"
+    )
+    assert refused() == "invoice_already_settled"
+    # What was paid is booked on the bill it was paid for.
+    assert store.get_payment(invoice_id)["state"] == WorkflowState.ERP_RECORDED.value
+    assert runtime["accounting"].payable(bill)["status"] == "PAID"
+
+
+def _settles_after_linking_another_bill(runtime, *, extra_units: int) -> str:
+    """The payment counts as failed, the invoice gets another bill, and then the payment turns out to be paid."""
+    from arc_payables.domain import PaymentStatus, PaymentSubmission
+
+    store, workflow = runtime["store"], runtime["workflow"]
+    invoice_id = _fail_first_attempt(runtime)
+    _expire_permit(runtime, invoice_id)
+    first = runtime["accounting"].payable(store.get_invoice(invoice_id).purchase_invoice_id)
+    lines = [dict(line) for line in first["lines"]]
+    lines[0]["amount_units"] += extra_units
+    amount = first["amount_units"] + extra_units
+    other = {"invoice_id": "PINV-OTHER", "invoice_number": "OTHER-9", "amount_units": amount, "lines": lines}
+    store.seed_fixture("erp_payable", "PINV-OTHER", {**first, **other})
+    workflow.link_to_purchase_invoice(invoice_id, "PINV-OTHER", "controller")
+    payment = store.get_payment(invoice_id)
+    runtime["payment"]._payments_by_id[payment["payment_id"]] = PaymentSubmission(
+        PaymentStatus.CONFIRMED, "0x" + "ab" * 32, "mock-op"
+    )
+    return invoice_id
+
+
+def _assert_left_for_a_person(runtime, invoice_id: str, code: str) -> str:
+    from arc_payables.attention import build_attention
+    from arc_payables.metrics import collect
+
+    store, workflow = runtime["store"], runtime["workflow"]
+    payment = store.get_payment(invoice_id)
+    assert runtime["accounting"].entries == {}
+    assert (payment["confirmation_status"], payment["erp_status"], payment["erp_error_code"]) == (
+        "CONFIRMED",
+        "DISABLED",
+        code,
+    )
+    items = {item["code"]: item for item in build_attention(workflow)["items"]}
+    assert [row["invoice_id"] for row in items["payments_to_book_by_hand"]["detail"]["payments"]] == [invoice_id]
+    assert collect(workflow)["payments_awaiting_ledger"] == 1  # An alert goes by this number.
+    # The worker leaves it alone, and a person who presses the button anyway books nothing either.
+    before = len(store.events(invoice_id))
+    worker.run_pass(workflow)
+    assert len(store.events(invoice_id)) == before
+    workflow.retry_erp_writeback(invoice_id)
+    assert runtime["accounting"].entries == {}
+    action = workflow.get_invoice(invoice_id)["next_actions"][0]
+    assert action["action"] == "book_by_hand"
+    return action["reason"]
+
+
+@pytest.mark.parametrize("extra_units", [0, 10_000_000])
+def test_a_payment_for_another_bill_is_never_booked(runtime, extra_units):
+    invoice_id = _settles_after_linking_another_bill(runtime, extra_units=extra_units)
+
+    runtime["workflow"].submit_payment(invoice_id)
+
+    reason = _assert_left_for_a_person(runtime, invoice_id, "PAID_FOR_ANOTHER_BILL")
+    assert "250 USDC was made for bill PINV-ACME-2026-001" in reason
+    assert "now linked to PINV-OTHER" in reason
+    assert runtime["accounting"].payable("PINV-OTHER")["status"] != "PAID"
+
+
+@pytest.mark.parametrize("fee_units", [0, 20_000])
+def test_a_payment_booked_by_hand_is_finished_once_a_person_says_so(runtime, monkeypatch, fee_units):
+    from arc_payables.attention import build_attention
+    from arc_payables.metrics import collect
+
+    store, client = runtime["store"], runtime["client"]
+    invoice_id = _settles_after_linking_another_bill(runtime, extra_units=0)
+    url = f"/invoices/{invoice_id}/payment/booked-by-hand"
+    assert client.post(url, json={"entry_id": "PAY-7"}).json()["error"]["code"] == "nothing_to_book_by_hand"
+    runtime["workflow"].submit_payment(invoice_id)
+    payment = store.get_payment(invoice_id)
+    store.update_payment(invoice_id, {"fee_units": fee_units}, payment["state"], "TEST_SETUP")
+    fees = []
+    real = runtime["accounting"].record_fee
+    monkeypatch.setattr(
+        runtime["accounting"], "record_fee", lambda *given: (fees.append(given[1].fee_units), real(*given))[1]
+    )
+
+    action = client.get(f"/invoices/{invoice_id}").json()["next_actions"][0]
+    assert (action["method"], action["path"]) == ("POST", url)
+    assert "The app does not pay PINV-OTHER any more" in action["reason"]
+    assert ("books the network fee itself" in action["reason"]) is bool(fee_units)
+    assert client.post(url, json={"entry_id": "  "}).status_code == 422
+
+    done = client.post(url, json={"entry_id": " PAY-7 "})
+
+    assert (done.status_code, done.json()["state"]) == (200, WorkflowState.ERP_RECORDED.value)
+    assert store.get_payment(invoice_id)["erp_entry_id"] == "PAY-7"
+    assert fees == ([fee_units] if fee_units else [])
+    assert "PAY-7" in str([e["payload"] for e in store.events(invoice_id) if e["type"] == "ERP_BOOKED_BY_HAND"])
+    assert "payments_to_book_by_hand" not in {i["code"] for i in build_attention(runtime["workflow"])["items"]}
+    assert collect(runtime["workflow"])["payments_awaiting_ledger"] == 0
+    assert client.post(url, json={"entry_id": "PAY-8"}).status_code == 409
+    assert store.get_payment(invoice_id)["erp_entry_id"] == "PAY-7"
+
+
+def test_a_payment_booked_by_hand_waits_for_a_fee_that_is_not_known_yet(runtime, monkeypatch):
+    from arc_payables.domain import PaymentStatus, PaymentSubmission
+
+    store, workflow = runtime["store"], runtime["workflow"]
+    invoice_id = _settles_after_linking_another_bill(runtime, extra_units=0)
+    workflow.submit_payment(invoice_id)
+    monkeypatch.setattr(runtime["accounting"], "requires_measured_fee", True, raising=False)
+    store.update_payment(invoice_id, {"fee_units": None}, store.get_payment(invoice_id)["state"], "TEST_SETUP")
+    fee = {"units": None}
+    monkeypatch.setattr(
+        runtime["payment"],
+        "inspect_payment",
+        lambda _payment: PaymentSubmission(PaymentStatus.CONFIRMED, "0x" + "ab" * 32, "op", fee_units=fee["units"]),
+    )
+
+    waiting = workflow.booked_by_hand(invoice_id, "PAY-7")
+
+    assert waiting["state"] == WorkflowState.ERP_PENDING.value
+    payment = store.get_payment(invoice_id)
+    assert (payment["erp_entry_id"], payment["erp_error_code"]) == ("PAY-7", "NETWORK_FEE_UNAVAILABLE")
+    assert worker._needs_writeback(payment, waiting["state"])
+    fee["units"] = 20_000
+    assert workflow.retry_erp_writeback(invoice_id)["state"] == WorkflowState.ERP_RECORDED.value
+    payment = store.get_payment(invoice_id)
+    assert (payment["erp_entry_id"], payment["fee_units"], payment["erp_fee_status"]) == ("PAY-7", 20_000, "RECORDED")
+
+
+def test_linking_while_another_request_confirms_the_payment_is_refused(runtime, monkeypatch):
+    from arc_payables.service import WorkflowError
+    from arc_payables.store import PaymentAlreadySettled
+
+    invoice_id = _fail_first_attempt(runtime)
+
+    def confirmed_meanwhile(*_args):
+        raise PaymentAlreadySettled("confirmed by another request")
+
+    monkeypatch.setattr(runtime["workflow"], "_check_failed_attempt_is_dead", confirmed_meanwhile)
+    with pytest.raises(WorkflowError) as refused:
+        runtime["workflow"].link_to_purchase_invoice(invoice_id, "PINV-OTHER", "controller")
+    assert refused.value.code == "invoice_already_settled"
+
+
+@pytest.mark.parametrize("extra_units", [0, 10_000_000])
+def test_a_payment_for_a_bill_corrected_since_belongs_to_the_corrected_one(runtime, monkeypatch, extra_units):
+    """It is the same debt. Saying that the corrected bill is still open would get it paid twice."""
+    from dataclasses import replace
+
+    real = runtime["accounting"].import_invoice
+
+    def corrected(bill):
+        invoice, evidence = real(bill)
+        return invoice, replace(evidence, corrects_invoice_ids=("PINV-BETWEEN", "PINV-ACME-2026-001"))
+
+    monkeypatch.setattr(runtime["accounting"], "import_invoice", corrected)
+    invoice_id = _settles_after_linking_another_bill(runtime, extra_units=extra_units)
+
+    paid = runtime["workflow"].submit_payment(invoice_id)
+
+    if extra_units:
+        reason = _assert_left_for_a_person(runtime, invoice_id, "PAID_ANOTHER_AMOUNT")
+        assert "250 USDC was paid, but the invoice says 260 USDC" in reason
+        assert "another way" not in reason
+    else:
+        assert paid["state"] == WorkflowState.ERP_RECORDED.value
+        assert runtime["accounting"].payable("PINV-OTHER")["status"] == "PAID"
+
+
+def test_a_payment_from_before_the_bill_was_stored_is_compared_by_amount(runtime):
+    invoice_id = _settles_after_linking_another_bill(runtime, extra_units=10_000_000)
+    _forget_bill(runtime, invoice_id)
+
+    runtime["workflow"].submit_payment(invoice_id)
+
+    reason = _assert_left_for_a_person(runtime, invoice_id, "PAID_ANOTHER_AMOUNT")
+    assert "250 USDC was paid, but the invoice says 260 USDC" in reason
+
+
+def test_a_payment_from_before_the_bill_was_stored_is_booked_when_the_amount_fits(runtime):
+    invoice_id = _fail_first_attempt(runtime)
+    _forget_bill(runtime, invoice_id)
+    payment = runtime["store"].get_payment(invoice_id)
+    runtime["store"].update_payment(
+        invoice_id,
+        {"confirmation_status": "CONFIRMED", "transaction_hash": "0x" + "ab" * 32},
+        "CONFIRMED",
+        "TEST_SETUP",
+    )
+
+    assert runtime["workflow"].retry_erp_writeback(invoice_id)["state"] == WorkflowState.ERP_RECORDED.value
+    assert payment["purchase_invoice_id"] is None
+
+
+def _forget_bill(runtime, invoice_id: str) -> None:
+    payment = runtime["store"].get_payment(invoice_id)
+    runtime["store"].update_payment(invoice_id, {"purchase_invoice_id": None}, payment["state"], "TEST_SETUP")

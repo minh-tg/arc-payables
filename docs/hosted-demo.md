@@ -3,11 +3,13 @@
 A public deployment of the console and API, running only the mock payment and accounting
 providers with fixture screening.
 
-Live at <https://arc-payables-hosted-demo.onrender.com/console/> on Render's free plan. It was opened signed out in a fresh browser on
-2026-10-15: the console loads, the header reads "Hosted demo · simulated payments & ledger", the
-banner shows on Overview, and `/health`, `/setup`, `/invoices` and `/payments` answer. A free
-instance sleeps after about 15 minutes idle. The next request takes about a minute while it starts,
-and the data is recreated from the seed. Open the URL a minute before showing it to anyone.
+Live at <https://arc-payables-hosted-demo.onrender.com/console/> on Render's free plan. It was last checked on
+2026-12-25, signed out in a fresh browser at desktop and phone size: every page loads, the header reads
+"Demo · no real money", the good invoice can be checked and paid, the bad one is held, and the history check finds no
+changes.
+
+A free instance sleeps after about 15 minutes without visitors. The first page then took 48 seconds, and the data starts
+over. Open the URL a minute before you show it to anyone.
 
 It was created from this repository with a Docker web service using `deploy/hosted-demo/Dockerfile`,
 the free plan, auto deploy off and `HOSTED_DEMO=1`. No secret is set on the service.
@@ -21,7 +23,7 @@ the free plan, auto deploy off and `HOSTED_DEMO=1`. No secret is set on the serv
 - `SCREENING_PROVIDER` is not `fixture`
 - any live credential or endpoint is set: the Circle fields, the Frappe fields, the planner URL,
   model or key, `OPENSANCTIONS_API_KEY`, `ALERT_WEBHOOK_URL`, `PERMIT_SIGNING_PRIVATE_KEY`,
-  `LOCAL_PAYMENT_PRIVATE_KEY`, `PAYMENT_GUARD_PAUSER_KEY` or `PKCS11_USER_PIN`
+  `LOCAL_PAYMENT_PRIVATE_KEY` or `PKCS11_USER_PIN`
 
 The failure message names the variable and never prints its value. A host that injects its own
 environment variables therefore stops the container instead of starting a console that could reach
