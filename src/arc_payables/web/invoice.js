@@ -327,6 +327,14 @@ async function renderInvoice(root, [invoiceId]) {
     if (await confirmPayment(invoice, supplier, deployment)) await mutate(`${base}/payment`);
   }, feedback, { class: 'btn-primary', disabled: !supplier?.wallet_verified, 'data-action': 'review-payment' }));
   if (actions.writeback && can('operate')) controls.append(actionButton('Book the payment again', () => mutate(`${base}/payment/erp-writeback`), feedback, { class: 'btn-primary' }));
+  if (actions.byHand && can('operate')) {
+    const entry = field('Number of the entry', 'by-hand-entry', 'ACC-PAY-2026-00012');
+    copy.append(entry.node);
+    controls.append(actionButton('I booked it by hand', async () => {
+      if (!entry.input.reportValidity()) return;
+      await mutate(`${base}/payment/booked-by-hand`, { body: { entry_id: entry.input.value.trim() } });
+    }, feedback, { class: 'btn-primary', 'data-action': 'booked-by-hand' }));
+  }
   if (actions.reconcile && can('pay')) controls.append(actionButton('Check or finish payment', () => mutate(`${base}/payment/reconcile`), feedback));
   if (detail.payment) controls.append(h('a', { class: 'btn', href: `#/payments/${encodeURIComponent(invoice.id)}` }, 'Payment details'));
   copy.append(feedback);

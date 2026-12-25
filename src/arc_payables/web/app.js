@@ -489,6 +489,7 @@ const HUMAN_TERMS = {
   PAYMENT_CONFIRMED: 'Payment confirmed',
   ERP_WRITEBACK_CLAIMED: 'Booking started',
   ERP_WRITEBACK_RECORDED: 'Booked',
+  ERP_BOOKED_BY_HAND: 'Booked by hand',
   EVALUATED: 'Checked',
 
   // Case history

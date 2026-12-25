@@ -566,6 +566,42 @@ def test_a_payment_for_another_bill_is_never_booked(runtime, extra_units):
     assert runtime["accounting"].payable("PINV-OTHER")["status"] != "PAID"
 
 
+@pytest.mark.parametrize("fee_units", [0, 20_000])
+def test_a_payment_booked_by_hand_is_finished_once_a_person_says_so(runtime, monkeypatch, fee_units):
+    from arc_payables.attention import build_attention
+    from arc_payables.metrics import collect
+
+    store, client = runtime["store"], runtime["client"]
+    invoice_id = _settles_after_linking_another_bill(runtime, extra_units=0)
+    url = f"/invoices/{invoice_id}/payment/booked-by-hand"
+    assert client.post(url, json={"entry_id": "PAY-7"}).json()["error"]["code"] == "nothing_to_book_by_hand"
+    runtime["workflow"].submit_payment(invoice_id)
+    payment = store.get_payment(invoice_id)
+    store.update_payment(invoice_id, {"fee_units": fee_units}, payment["state"], "TEST_SETUP")
+    fees = []
+    real = runtime["accounting"].record_fee
+    monkeypatch.setattr(
+        runtime["accounting"], "record_fee", lambda *given: (fees.append(given[1].fee_units), real(*given))[1]
+    )
+
+    action = client.get(f"/invoices/{invoice_id}").json()["next_actions"][0]
+    assert (action["method"], action["path"]) == ("POST", url)
+    assert "The app does not pay PINV-OTHER any more" in action["reason"]
+    assert ("books the network fee itself" in action["reason"]) is bool(fee_units)
+    assert client.post(url, json={"entry_id": "  "}).status_code == 422
+
+    done = client.post(url, json={"entry_id": " PAY-7 "})
+
+    assert (done.status_code, done.json()["state"]) == (200, WorkflowState.ERP_RECORDED.value)
+    assert store.get_payment(invoice_id)["erp_entry_id"] == "PAY-7"
+    assert fees == ([fee_units] if fee_units else [])
+    assert "PAY-7" in str([e["payload"] for e in store.events(invoice_id) if e["type"] == "ERP_BOOKED_BY_HAND"])
+    assert "payments_to_book_by_hand" not in {i["code"] for i in build_attention(runtime["workflow"])["items"]}
+    assert collect(runtime["workflow"])["payments_awaiting_ledger"] == 0
+    assert client.post(url, json={"entry_id": "PAY-8"}).status_code == 409
+    assert store.get_payment(invoice_id)["erp_entry_id"] == "PAY-7"
+
+
 def test_linking_while_another_request_confirms_the_payment_is_refused(runtime, monkeypatch):
     from arc_payables.service import WorkflowError
     from arc_payables.store import PaymentAlreadySettled

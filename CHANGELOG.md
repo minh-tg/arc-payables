@@ -151,8 +151,10 @@ a release renames that section to the new version.
   are reported now.
 - A payment could be booked on the wrong bill and with the wrong amount. That happened when a payment counted as
   failed, someone linked the invoice to another bill, and the payment turned out to be paid after all. The app now
-  books nothing in that case. **Needs attention** lists the payment, and the invoice says what to book by hand. For
-  payments authorized before this update, only the amount is compared.
+  books nothing in that case. **Needs attention** lists the payment, and the invoice says what to book by hand. Enter
+  the number of your entry there (or send it to `POST /invoices/{id}/payment/booked-by-hand`), and the app books the
+  network fee and closes the case. It doesn't look the entry up. For payments authorized before this update, only the
+  amount is compared.
 - The Overview ended in "Internal Server Error" when the balance could not be read. It opens now, and **Needs attention**
   names the reason if the payment contract is the wrong one.
 - After a change to another payment contract, a payment still open on the old one was looked up on the new one and

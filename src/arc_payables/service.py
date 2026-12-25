@@ -918,13 +918,13 @@ class APWorkflow:
             differences.append("purchase_order_ids")
         if sorted(invoice.receipt_ids) != sorted(payable.receipt_ids):
             differences.append("receipt_ids")
+        if adopt_payee and invoice.invoice_payee_address != payable.invoice_payee_address:
+            captured["invoice_payee_address"] = invoice.invoice_payee_address
+            differences.append("invoice_payee_address")
 
         linked = replace(
             invoice,
             invoice_number=payable.invoice_number,
-        if adopt_payee and invoice.invoice_payee_address != payable.invoice_payee_address:
-            captured["invoice_payee_address"] = invoice.invoice_payee_address
-            differences.append("invoice_payee_address")
             invoice_date=payable.invoice_date,
             due_date=payable.due_date,
             amount_units=payable.amount_units,
@@ -936,11 +936,11 @@ class APWorkflow:
             discount_percent=payable.discount_percent,
             discount_deadline=payable.discount_deadline,
             payment_terms=payable.payment_terms,
+            invoice_payee_address=payable.invoice_payee_address if adopt_payee else invoice.invoice_payee_address,
             # The captured document hashes and the untrusted payee field are retained: the
             # payable is the accounting record, but the capture stays comparable evidence.
             source_text_hash=invoice.source_text_hash,
             source_document_hash=invoice.source_document_hash,
-            invoice_payee_address=payable.invoice_payee_address if adopt_payee else invoice.invoice_payee_address,
             created_at=invoice.created_at,
         )
         try:
@@ -961,11 +961,11 @@ class APWorkflow:
                         "lines",
                         "purchase_order_ids",
                         "receipt_ids",
+                        *(["invoice_payee_address"] if adopt_payee else []),
                     ],
                     "differences": sorted(differences),
                 },
                 unless_rejected=True,
-                        *(["invoice_payee_address"] if adopt_payee else []),
             )
         except InvoiceMovedOn as exc:
             raise self._rejected_error() from exc
@@ -1681,6 +1681,33 @@ class APWorkflow:
             )
         return self.get_invoice(invoice_id)
 
+    @_refuse_on_replaced_attempt
+    def booked_by_hand(self, invoice_id: str, entry_id: str) -> dict[str, Any]:
+        """Take a person's word that they booked a payment the app must not book, then book what is left of it.
+
+        The entry is not looked up. What is left is the network fee, which does not depend on the bill.
+        """
+        invoice = self._invoice_or_404(invoice_id)
+        payment = self.store.get_payment(invoice_id)
+        if (
+            not payment
+            or payment.get("confirmation_status") != "CONFIRMED"
+            or payment.get("erp_entry_id")
+            or payment.get("erp_error_code") not in BOOKING_MISMATCHES
+            or not self._booking_mismatch(invoice, payment)
+        ):
+            raise WorkflowError(409, "nothing_to_book_by_hand", "This invoice has no payment to book by hand.")
+        self._update_payment(
+            invoice_id,
+            payment,
+            {"erp_status": "PENDING", "erp_error_code": None, "erp_blocked": None, "erp_entry_id": entry_id},
+            WorkflowState.ERP_PENDING.value,
+            "ERP_BOOKED_BY_HAND",
+            {"payment_entry_id": entry_id, "error_code": payment["erp_error_code"]},
+            unchanged_since=payment,
+        )
+        return self.retry_erp_writeback(invoice_id)
+
     def _reread_settlement_fee(self, invoice: InvoiceRecord, payment: dict) -> dict[str, Any] | None:
         """Ask the provider for a network fee it could not name when the payment settled.
 
@@ -1907,20 +1934,24 @@ class APWorkflow:
         before the bill was stored with them can only be compared by amount.
         """
         by_hand = " Nothing was booked. Book it by hand in the accounting system"
+        then = ", then enter the number of that entry here."
+        if payment.get("fee_units"):
+            then += " The app books the network fee itself after that."
         paid = int(payment["permit"]["amount_units"])
         bill = payment.get("purchase_invoice_id")
         if bill and bill != invoice.purchase_invoice_id:
             return (
                 PAID_FOR_ANOTHER_BILL,
                 f"This payment of {units_to_usdc(paid)} USDC was made for bill {bill}, but the invoice is now linked "
-                f"to {invoice.purchase_invoice_id}.{by_hand}, on bill {bill}.",
+                f"to {invoice.purchase_invoice_id}.{by_hand}, on bill {bill}{then} The app does not pay "
+                f"{invoice.purchase_invoice_id} any more. If that bill is still open, pay it another way.",
             )
         owed = self.policy.converter.settlement_amount_usdc(invoice.amount_units, invoice.currency)
         if owed is not None and owed != paid:
             return (
                 PAID_ANOTHER_AMOUNT,
                 f"{units_to_usdc(paid)} USDC was paid, but the invoice says {units_to_usdc(owed)} USDC.{by_hand}, "
-                "with the amount that was paid.",
+                f"with the amount that was paid{then}",
             )
         return None
 
@@ -2068,7 +2099,15 @@ class APWorkflow:
         if payment and payment.get("confirmation_status") == "CONFIRMED" and payment.get("erp_status") != "RECORDED":
             mismatch = self._booking_mismatch(self._invoice_or_404(invoice_id), payment)
             if mismatch and payment.get("erp_error_code") in BOOKING_MISMATCHES:
-                return [{"action": "book_by_hand", "method": None, "path": None, "reason": mismatch[1]}]
+                return [
+                    {
+                        "action": "book_by_hand",
+                        "method": "POST",
+                        "path": f"{base}/payment/booked-by-hand",
+                        "reason": mismatch[1],
+                        "body": {"entry_id": "<number of the entry>"},
+                    }
+                ]
             return [
                 {
                     "action": "retry_erp_writeback",

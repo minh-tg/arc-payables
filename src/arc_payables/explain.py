@@ -204,7 +204,7 @@ ATTENTION: dict[str, dict[str, Any]] = {
     ),
     "payments_to_book_by_hand": _row(
         "Paid, but the invoice now has another bill or amount than the payment. The app doesn't book these.",
-        "Open the invoice. It says what was paid. Book that by hand in the accounting system.",
+        "Open the invoice. It says what was paid. Book that by hand, then enter the number of the entry there.",
     ),
     "audit_chain_broken": _row(
         "The history did not pass its check.",

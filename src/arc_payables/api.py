@@ -209,6 +209,12 @@ class ReopenInput(StrictModel):
     note: str = Field(min_length=1, max_length=1000)
 
 
+class BookedByHandInput(StrictModel):
+    entry_id: str = Field(
+        min_length=1, max_length=140, pattern=r"\S", description="The number of the entry in the accounting system."
+    )
+
+
 class AllowPaymentsInput(StrictModel):
     reviewer: str | None = Field(default=None, min_length=1, max_length=120)
 
@@ -871,6 +877,16 @@ def create_app(
     )
     def retry_erp_writeback(invoice_id: str) -> dict[str, Any]:
         return workflow.retry_erp_writeback(invoice_id)
+
+    @app.post(
+        "/invoices/{invoice_id}/payment/booked-by-hand", tags=["accounting"], dependencies=[Depends(require_api_key)]
+    )
+    def booked_by_hand(invoice_id: str, body: BookedByHandInput) -> dict[str, Any]:
+        """Say that you booked a payment by hand, for a payment the app must not book on the invoice's bill.
+
+        The app does not look the entry up. It books the network fee, if there is one.
+        """
+        return workflow.booked_by_hand(invoice_id, body.entry_id.strip())
 
     @app.get("/invoices/{invoice_id}/case", tags=["invoices"], dependencies=[Depends(require_api_key)])
     def invoice_case(invoice_id: str):
